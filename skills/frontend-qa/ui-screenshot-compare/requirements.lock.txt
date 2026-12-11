@@ -5,7 +5,7 @@
 # Direct dependencies
 numpy==2.4.6                    # BSD-3-Clause (with bundled 0BSD/MIT/Zlib/CC0 components)
 opencv-python-headless==5.0.0.93  # Apache-2.0
-Pillow==12.3.0                  # MIT-CMU
+Pillow==13.0.0                  # MIT-CMU
 scikit-image==0.26.0            # BSD-3-Clause / BSD-2-Clause / MIT
 scipy==1.18.1                   # BSD-3-Clause
 
