@@ -3,17 +3,21 @@ set -euo pipefail
 
 # Symlink skills from skills/<category>/<skill-name>/ into flat local Agent skill directories.
 # Usage:
-#   ./scripts/install.sh                                  # install all skills to ~/.agents/skills
-#   ./scripts/install.sh --list                           # list available categories and skills
-#   ./scripts/install.sh --targets agents,claude,codex    # install all to multiple clients
-#   ./scripts/install.sh --category git-workflow,writing  # install only selected categories
-#   ./scripts/install.sh grill yagni-ladder               # install only named skills
+#   ./scripts/install.sh                                      # install all skills to ~/.agents/skills
+#   ./scripts/install.sh --list                               # list available categories and skills
+#   ./scripts/install.sh --dry-run                            # preview link/unlink actions without modifying disk
+#   ./scripts/install.sh --uninstall                          # remove symlinks pointing into this repository only
+#   ./scripts/install.sh --targets agents,claude,codex        # install/uninstall for multiple clients
+#   ./scripts/install.sh --category git-workflow,writing      # filter by categories
+#   ./scripts/install.sh grill yagni-ladder                   # filter by skill names
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_DIR="$REPO_ROOT/skills"
 TARGETS="agents"
 CATEGORIES=""
 LIST_ONLY=0
+DRY_RUN=0
+UNINSTALL=0
 SELECTED=()
 
 while [[ $# -gt 0 ]]; do
@@ -30,8 +34,16 @@ while [[ $# -gt 0 ]]; do
       LIST_ONLY=1
       shift
       ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --uninstall)
+      UNINSTALL=1
+      shift
+      ;;
     -h|--help)
-      sed -n '3,10p' "$0"
+      sed -n '3,12p' "$0"
       exit 0
       ;;
     *)
@@ -108,11 +120,61 @@ resolve_target_dir() {
 
 for target in "${TARGET_LIST[@]}"; do
   dest_root="$(resolve_target_dir "$target")"
-  mkdir -p "$dest_root"
+  if [[ "$UNINSTALL" -eq 1 ]]; then
+    if [[ ! -d "$dest_root" ]]; then
+      echo "[skip] target directory does not exist: $dest_root"
+      continue
+    fi
+    for item in "${MATCHED[@]}"; do
+      sname="${item#*/}"
+      dest="$dest_root/$sname"
+      expected_src="$SKILLS_DIR/$item"
+      if [[ -L "$dest" ]]; then
+        current_target="$(readlink "$dest" || true)"
+        if [[ "$current_target" == "$expected_src" || "$current_target" == "$SKILLS_DIR/"* ]]; then
+          if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] Would unlink $dest (currently -> $current_target)"
+          else
+            rm "$dest"
+            echo "Unlinked $dest (was -> $current_target)"
+          fi
+        else
+          echo "[preserve] $dest points outside this repo (-> $current_target); back up or remove manually if intended." >&2
+        fi
+      elif [[ -e "$dest" ]]; then
+        echo "[preserve] $dest is not a symlink (regular file/directory); back up or remove manually if intended." >&2
+      else
+        echo "[skip] not installed: $dest"
+      fi
+    done
+    continue
+  fi
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[dry-run] Ensure directory $dest_root"
+  else
+    mkdir -p "$dest_root"
+  fi
+
   for item in "${MATCHED[@]}"; do
     sname="${item#*/}"
     src="$SKILLS_DIR/$item"
-    ln -sfn "$src" "$dest_root/$sname"
-    echo "Linked $item -> $dest_root/$sname"
+    dest="$dest_root/$sname"
+    if [[ -e "$dest" && ! -L "$dest" ]]; then
+      echo "[preserve] $dest already exists and is not a symlink; back it up (e.g. mv \"$dest\" \"${dest}.bak\") before re-running." >&2
+      continue
+    fi
+    if [[ -L "$dest" ]]; then
+      prev_target="$(readlink "$dest" || true)"
+      if [[ "$prev_target" != "$src" ]]; then
+        echo "[notice] $dest currently points to $prev_target (re-run with --uninstall or restore target if needed)"
+      fi
+    fi
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      echo "[dry-run] Would link $item -> $dest"
+    else
+      ln -sfn "$src" "$dest"
+      echo "Linked $item -> $dest"
+    fi
   done
 done

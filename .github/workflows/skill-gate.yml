@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   gate:
@@ -11,6 +15,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -22,5 +29,16 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Run Skill Quality Gate
-        run: python3 -B scripts/gate.py --run-tests
+      - name: Install ui-screenshot-compare dependencies
+        run: python3 -m pip install --disable-pip-version-check -r skills/frontend-qa/ui-screenshot-compare/requirements.txt
+
+      - name: Run Skill Quality Gate (strict + full tests)
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -B scripts/gate.py --strict
+
+      - name: Run Anti-Tampering Meta-Gate (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -B scripts/meta_gate.py --base "origin/${{ github.base_ref }}"

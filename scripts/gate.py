@@ -5,10 +5,11 @@ Validates:
   L1. Structure, taxonomy allowlist, unique naming, frontmatter contract,
       internal relative links, line budgets, forbidden artifacts, README sync.
   L2. Decoupling & OpSec: personal home paths, credentials/tokens, corporate
-      intranet markers, optional local denylist (.gate-denylist.local.txt),
-      and hardcoded model-version warnings.
-  L3. Executable quality: Python AST syntax check, bash -n, node --check,
-      and optional unit test execution (--run-tests).
+      intranet/env-header/LAN markers, optional local denylist
+      (.gate-denylist.local.txt), and hardcoded model-version warnings.
+  L3. Executable quality: Python AST syntax check, bash -n (Windows Git Bash
+      aware), node --check, Python CLI --help smoke checks, and full unit test
+      execution (scripts/test_*.py and tests/test_*.py) by default.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ BINARY_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".pdf", ".zip", ".tar", ".gz", ".woff", ".woff2",
 }
 
-# Generic portability & secret rules (safe for public repositories).
+# Generic portability & OpSec rules (safe for public repositories; no company names hardcoded).
 HARD_SECRET_AND_PATH_PATTERNS = [
     ("personal_macos_home", re.compile(r"/Users/(?!<|\$|your[-_]?user|username|user\b|example\b)[A-Za-z0-9._-]+/")),
     ("personal_linux_home", re.compile(r"/home/(?!<|\$|your[-_]?user|username|user\b|example\b)[A-Za-z0-9._-]+/")),
@@ -55,7 +56,16 @@ HARD_SECRET_AND_PATH_PATTERNS = [
     ("openai_like_key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9]{20,}\b")),
     ("github_pat", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b")),
     ("aws_access_key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
-    ("intranet_corp_domain", re.compile(r"\b[A-Za-z0-9-]+\.(?:corp|internal|intranet)\.[A-Za-z]{2,}\b", re.I)),
+    ("intranet_corp_domain", re.compile(r"\b[A-Za-z0-9-]+\.(?:corp|internal|intranet|private|lan)\.[A-Za-z]{2,}\b", re.I)),
+    ("internal_env_header", re.compile(r"\bx-[a-z0-9]{2,4}-env(?:-[a-z0-9]+)?\b", re.I)),
+    ("internal_boe_marker", re.compile(r"\bboe_[A-Za-z0-9_]+\b", re.I)),
+    (
+        "private_lan_endpoint",
+        re.compile(
+            r"https?://(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+            r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?\b"
+        ),
+    ),
     ("chat_entity_id", re.compile(r"\b(?:cli|oc|ou|om)_[a-f0-9]{12,}\b")),
 ]
 
@@ -68,6 +78,89 @@ NON_TRIGGER_RE = re.compile(r"(不适用|不要使用|Do Not Use|When not to use
 VERIFY_RE = re.compile(r"(验收|验证|自检|检查清单|校验|Verify|Verification|Checklist|断言)", re.I)
 
 MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+RAN_TESTS_RE = re.compile(r"^Ran (\d+) tests? in ", re.M)
+
+# Key Python CLI entrypoints under skills/ for import/CLI smoke checks.
+# Tuple of (relative_path, posix_only).
+KEY_PYTHON_CLIS: tuple[tuple[str, bool], ...] = (
+    ("skills/frontend-qa/ui-screenshot-compare/scripts/compare_ui.py", False),
+    ("skills/frontend-qa/ui-screenshot-compare/scripts/calibrate.py", False),
+    ("skills/frontend-qa/ui-screenshot-compare/scripts/check_prerequisites.py", False),
+    ("skills/meta/custom-skill-creator/scripts/validate_skill.py", False),
+    ("skills/meta/custom-skill-creator/scripts/scaffold_skill.py", False),
+    ("skills/engineering/agent-collaboration/scripts/agent-collaboration.py", True),
+)
+
+
+def python_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def to_msys_path(path: Path) -> str:
+    resolved = path.resolve()
+    drive = resolved.drive.rstrip(":").lower()
+    posix = resolved.as_posix()
+    if drive and len(posix) >= 2 and posix[1] == ":":
+        return f"/{drive}{posix[2:]}"
+    return posix
+
+
+def to_wsl_path(path: Path) -> str:
+    resolved = path.resolve()
+    drive = resolved.drive.rstrip(":").lower()
+    posix = resolved.as_posix()
+    if drive and len(posix) >= 2 and posix[1] == ":":
+        return f"/mnt/{drive}{posix[2:]}"
+    return posix
+
+
+def resolve_bash_runner() -> tuple[str | None, str]:
+    """Return (bash_executable, path_style) where path_style is 'native', 'msys', or 'wsl'."""
+    if os.name != "nt":
+        return shutil.which("bash"), "native"
+
+    candidates: list[Path] = []
+    git_exe = shutil.which("git")
+    if git_exe:
+        git_root = Path(git_exe).resolve().parent.parent
+        candidates.extend([
+            git_root / "bin" / "bash.exe",
+            git_root / "usr" / "bin" / "bash.exe",
+        ])
+    candidates.extend([
+        Path(r"C:\Program Files\Git\bin\bash.exe"),
+        Path(r"C:\Program Files\Git\usr\bin\bash.exe"),
+        Path(r"C:\Program Files (x86)\Git\bin\bash.exe"),
+        Path(r"C:\Program Files (x86)\Git\usr\bin\bash.exe"),
+    ])
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate), "msys"
+
+    fallback = shutil.which("bash")
+    if fallback:
+        lower = fallback.lower()
+        if "system32" in lower or "windowsapps" in lower:
+            return fallback, "wsl"
+        return fallback, "msys"
+    return None, "native"
+
+
+def check_shell_syntax(script_path: Path, bash_exe: str | None, path_style: str) -> str | None:
+    if not bash_exe:
+        return "bash executable not found"
+    if path_style == "msys":
+        target = to_msys_path(script_path)
+    elif path_style == "wsl":
+        target = to_wsl_path(script_path)
+    else:
+        target = str(script_path)
+    res = subprocess.run([bash_exe, "-n", target], capture_output=True, text=True)
+    if res.returncode != 0:
+        return (res.stderr or res.stdout).strip()
+    return None
 
 
 def load_local_denylist(repo_root: Path) -> list[tuple[str, re.Pattern[str]]]:
@@ -103,14 +196,12 @@ def parse_frontmatter(text: str) -> tuple[str | None, str | None, str | None]:
 
 
 def extract_relative_links(md_text: str) -> list[str]:
-    # Strip fenced code blocks to avoid false positives on code examples.
     stripped = re.sub(r"```.*?```", "", md_text, flags=re.S)
     links: list[str] = []
     for m in MD_LINK_RE.finditer(stripped):
         target = m.group(1).strip()
         if not target or target.startswith(("http://", "https://", "mailto:", "#", "file://")):
             continue
-        # Remove optional title or anchor
         target = target.split()[0].split("#")[0]
         if target:
             links.append(target)
@@ -121,22 +212,33 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run admission quality gate on personal-skills.")
     parser.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="Repository root")
     parser.add_argument("--strict", action="store_true", help="Treat warnings as failures")
-    parser.add_argument("--run-tests", action="store_true", help="Execute bundled test_*.py scripts")
+    parser.add_argument(
+        "--run-tests",
+        action="store_true",
+        help="Execute bundled unit tests (enabled by default; retained for compatibility)",
+    )
+    parser.add_argument("--skip-tests", action="store_true", help="Explicitly skip bundled unit tests")
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args()
+
+    should_run_tests = not args.skip_tests or args.run_tests
 
     repo = Path(args.repo).resolve()
     skills_root = repo / "skills"
     readme_path = repo / "README.md"
+    bash_exe, bash_path_style = resolve_bash_runner()
+    py_env = python_env()
 
     errors: list[str] = []
     warnings: list[str] = []
     discovered: list[dict[str, str]] = []
     seen_names: dict[str, str] = {}
+    cli_smokes: list[str] = []
+    test_suites: list[dict[str, object]] = []
 
     if not skills_root.is_dir():
         errors.append("L1: missing skills/ directory")
-        return finish(errors, warnings, discovered, args)
+        return finish(errors, warnings, discovered, cli_smokes, test_suites, args)
 
     local_deny = load_local_denylist(repo)
     all_secret_patterns = HARD_SECRET_AND_PATH_PATTERNS + local_deny
@@ -144,10 +246,10 @@ def main() -> int:
     # L1: Check top-level entries under skills/
     for entry in sorted(skills_root.iterdir()):
         if entry.name in FORBIDDEN_NAMES:
-            errors.append(f"L1: forbidden artifact at {entry.relative_to(repo)}")
+            errors.append(f"L1: forbidden artifact at {entry.relative_to(repo).as_posix()}")
             continue
         if not entry.is_dir():
-            errors.append(f"L1: unexpected file directly under skills/: {entry.relative_to(repo)}")
+            errors.append(f"L1: unexpected file directly under skills/: {entry.relative_to(repo).as_posix()}")
             continue
         if entry.name not in ALLOWED_CATEGORIES:
             errors.append(
@@ -159,7 +261,7 @@ def main() -> int:
         cat = entry.name
         for skill_dir in sorted(entry.iterdir()):
             if skill_dir.name in FORBIDDEN_NAMES:
-                errors.append(f"L1: forbidden artifact at {skill_dir.relative_to(repo)}")
+                errors.append(f"L1: forbidden artifact at {skill_dir.relative_to(repo).as_posix()}")
                 continue
             if not skill_dir.is_dir():
                 errors.append(f"L1: unexpected file directly under skills/{cat}/: {skill_dir.name}")
@@ -168,9 +270,11 @@ def main() -> int:
             sname = skill_dir.name
             rel_skill = f"skills/{cat}/{sname}"
 
-            # Naming & global uniqueness
             if not SKILL_NAME_RE.match(sname) or len(sname) > MAX_SKILL_NAME_LEN:
-                errors.append(f"L1 [{rel_skill}]: invalid skill name '{sname}' (must be kebab-case, <= {MAX_SKILL_NAME_LEN} chars)")
+                errors.append(
+                    f"L1 [{rel_skill}]: invalid skill name '{sname}' "
+                    f"(must be kebab-case, <= {MAX_SKILL_NAME_LEN} chars)"
+                )
             if sname in seen_names:
                 errors.append(f"L1 [{rel_skill}]: duplicate skill name '{sname}' (also in {seen_names[sname]})")
             else:
@@ -184,7 +288,6 @@ def main() -> int:
             md_text = skill_md.read_text(encoding="utf-8", errors="replace")
             line_count = len(md_text.splitlines())
 
-            # Frontmatter checks
             fm_name, fm_desc, fm_err = parse_frontmatter(md_text)
             if fm_err:
                 errors.append(f"L1 [{rel_skill}]: {fm_err}")
@@ -198,22 +301,21 @@ def main() -> int:
                 elif len(fm_desc) > MAX_DESC_LEN:
                     warnings.append(f"L1 [{rel_skill}]: description is long ({len(fm_desc)} > {MAX_DESC_LEN} chars)")
 
-            # Line budget (progressive disclosure)
             if line_count > HARD_MAX_SKILL_LINES:
-                errors.append(f"L1 [{rel_skill}]: SKILL.md exceeds hard limit ({line_count} > {HARD_MAX_SKILL_LINES} lines)")
+                errors.append(
+                    f"L1 [{rel_skill}]: SKILL.md exceeds hard limit ({line_count} > {HARD_MAX_SKILL_LINES} lines)"
+                )
             elif line_count > WARN_SKILL_LINES:
                 warnings.append(
                     f"L1 [{rel_skill}]: SKILL.md is {line_count} lines (> {WARN_SKILL_LINES}); "
                     "consider moving detail to references/"
                 )
 
-            # Relative link check inside SKILL.md
             for rel_link in extract_relative_links(md_text):
                 resolved = (skill_dir / rel_link).resolve()
                 if not resolved.exists():
                     errors.append(f"L1 [{rel_skill}]: broken relative link '{rel_link}' in SKILL.md")
 
-            # L4 hygiene warnings: explicit non-trigger boundary, verification section, portable script paths
             if not NON_TRIGGER_RE.search(md_text):
                 warnings.append(f"L4 [{rel_skill}]: SKILL.md lacks explicit non-trigger/boundary guidance")
             if not VERIFY_RE.search(md_text):
@@ -230,55 +332,53 @@ def main() -> int:
                 "lines": str(line_count),
             })
 
-            # Walk all files in skill directory for L1 artifacts, L2 decoupling/secrets, L3 syntax
             for f in sorted(skill_dir.rglob("*")):
+                rel_posix = f.relative_to(repo).as_posix()
                 if f.name in FORBIDDEN_NAMES or f.suffix in FORBIDDEN_SUFFIXES:
-                    errors.append(f"L1 [{rel_skill}]: forbidden cache/junk artifact '{f.relative_to(repo)}'")
+                    errors.append(f"L1 [{rel_skill}]: forbidden cache/junk artifact '{rel_posix}'")
                     continue
                 if not f.is_file():
                     continue
                 if f.stat().st_size > MAX_FILE_BYTES:
-                    errors.append(f"L1 [{rel_skill}]: file exceeds 2 MiB limit '{f.relative_to(repo)}'")
+                    errors.append(f"L1 [{rel_skill}]: file exceeds 2 MiB limit '{rel_posix}'")
 
                 if f.suffix.lower() not in BINARY_SUFFIXES:
                     txt = f.read_text(encoding="utf-8", errors="replace")
                     for lineno, line in enumerate(txt.splitlines(), 1):
                         for label, pat in all_secret_patterns:
                             if pat.search(line):
-                                errors.append(
-                                    f"L2 [{f.relative_to(repo)}:{lineno}]: matched '{label}' -> {line.strip()[:100]}"
-                                )
+                                errors.append(f"L2 [{rel_posix}:{lineno}]: matched '{label}' -> {line.strip()[:100]}")
                         if WARN_MODEL_HARDCODE_RE.search(line):
                             warnings.append(
-                                f"L2 [{f.relative_to(repo)}:{lineno}]: hardcoded model version -> {line.strip()[:100]}"
+                                f"L2 [{rel_posix}:{lineno}]: hardcoded model version -> {line.strip()[:100]}"
                             )
 
-                # L3 syntax checks
                 if f.suffix == ".py":
                     try:
                         ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
                     except SyntaxError as exc:
-                        errors.append(f"L3 [{f.relative_to(repo)}]: Python syntax error: {exc}")
+                        errors.append(f"L3 [{rel_posix}]: Python syntax error: {exc}")
                 elif f.suffix == ".sh":
-                    res = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
-                    if res.returncode != 0:
-                        errors.append(f"L3 [{f.relative_to(repo)}]: shell syntax error: {res.stderr.strip()}")
+                    sh_err = check_shell_syntax(f, bash_exe, bash_path_style)
+                    if sh_err:
+                        errors.append(f"L3 [{rel_posix}]: shell syntax error: {sh_err}")
                 elif f.suffix in (".js", ".mjs") and shutil.which("node"):
                     res = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
                     if res.returncode != 0:
-                        errors.append(f"L3 [{f.relative_to(repo)}]: JS syntax error: {res.stderr.strip()}")
+                        errors.append(f"L3 [{rel_posix}]: JS syntax error: {res.stderr.strip()}")
 
-    # Check scripts/install.sh and scripts/gate.py syntax too
+    # Check repo-level scripts/ syntax
     for script_file in sorted((repo / "scripts").glob("*")):
+        rel_posix = script_file.relative_to(repo).as_posix()
         if script_file.suffix == ".sh":
-            res = subprocess.run(["bash", "-n", str(script_file)], capture_output=True, text=True)
-            if res.returncode != 0:
-                errors.append(f"L3 [{script_file.relative_to(repo)}]: shell syntax error: {res.stderr.strip()}")
+            sh_err = check_shell_syntax(script_file, bash_exe, bash_path_style)
+            if sh_err:
+                errors.append(f"L3 [{rel_posix}]: shell syntax error: {sh_err}")
         elif script_file.suffix == ".py":
             try:
                 ast.parse(script_file.read_text(encoding="utf-8"), filename=str(script_file))
             except SyntaxError as exc:
-                errors.append(f"L3 [{script_file.relative_to(repo)}]: Python syntax error: {exc}")
+                errors.append(f"L3 [{rel_posix}]: Python syntax error: {exc}")
 
     # L1: Verify README.md indexes every skill path
     if readme_path.is_file():
@@ -290,37 +390,100 @@ def main() -> int:
     else:
         errors.append("L1: missing README.md")
 
-    # L3 optional: run self-contained test scripts inside skills/*/scripts/test_*.py
-    if args.run_tests:
+    # L3: Import & CLI --help smoke checks for key Python scripts under skills/
+    for rel_cli, posix_only in KEY_PYTHON_CLIS:
+        if posix_only and os.name == "nt":
+            continue
+        cli_path = repo / rel_cli
+        if not cli_path.is_file():
+            continue
+        res = subprocess.run(
+            [sys.executable, "-B", str(cli_path), "--help"],
+            cwd=str(cli_path.parent.parent),
+            capture_output=True,
+            text=True,
+            env=py_env,
+        )
+        if res.returncode != 0:
+            errors.append(f"L3 [CLI smoke failed: {rel_cli}]: {(res.stderr or res.stdout).strip()[:200]}")
+        else:
+            cli_smokes.append(rel_cli)
+
+    # L3: Execute bundled unit tests in both scripts/test_*.py and tests/test_*.py
+    if should_run_tests:
         for test_script in sorted(skills_root.rglob("scripts/test_*.py")):
+            rel_posix = test_script.relative_to(repo).as_posix()
             res = subprocess.run(
                 [sys.executable, "-B", str(test_script)],
                 cwd=str(test_script.parent.parent),
                 capture_output=True,
                 text=True,
-                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+                env=py_env,
             )
+            combined = f"{res.stdout}\n{res.stderr}"
+            m = RAN_TESTS_RE.search(combined)
+            count = int(m.group(1)) if m else 0
+            test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
             if res.returncode != 0:
-                errors.append(
-                    f"L3 [test failed: {test_script.relative_to(repo)}]: "
-                    f"{(res.stderr or res.stdout).strip()[:200]}"
-                )
+                errors.append(f"L3 [test failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:300]}")
 
-    return finish(errors, warnings, discovered, args)
+        test_dirs = sorted({p.parent for p in skills_root.rglob("tests/test_*.py")})
+        for tests_dir in test_dirs:
+            rel_posix = tests_dir.relative_to(repo).as_posix()
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-B",
+                    "-m",
+                    "unittest",
+                    "discover",
+                    "-s",
+                    str(tests_dir),
+                    "-p",
+                    "test_*.py",
+                ],
+                cwd=str(tests_dir.parent),
+                capture_output=True,
+                text=True,
+                env=py_env,
+            )
+            combined = f"{res.stdout}\n{res.stderr}"
+            m = RAN_TESTS_RE.search(combined)
+            count = int(m.group(1)) if m else 0
+            test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
+            if res.returncode != 0:
+                errors.append(f"L3 [test suite failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:300]}")
+
+    return finish(errors, warnings, discovered, cli_smokes, test_suites, args)
 
 
-def finish(errors: list[str], warnings: list[str], discovered: list[dict[str, str]], args: argparse.Namespace) -> int:
+def finish(
+    errors: list[str],
+    warnings: list[str],
+    discovered: list[dict[str, str]],
+    cli_smokes: list[str],
+    test_suites: list[dict[str, object]],
+    args: argparse.Namespace,
+) -> int:
     passed = (len(errors) == 0) and (not args.strict or len(warnings) == 0)
+    total_tests = sum(int(s["tests"]) for s in test_suites)
     if args.json:
         print(json.dumps({
             "passed": passed,
             "skills_checked": len(discovered),
+            "cli_smokes_passed": len(cli_smokes),
+            "tests_executed": total_tests,
+            "test_suites": test_suites,
             "errors": errors,
             "warnings": warnings,
             "skills": discovered,
         }, ensure_ascii=False, indent=2))
     else:
         print(f"Skills checked: {len(discovered)} across {len(ALLOWED_CATEGORIES)} allowed categories")
+        print(f"CLI smokes passed: {len(cli_smokes)}")
+        if test_suites:
+            suites_ok = sum(1 for s in test_suites if s["passed"])
+            print(f"Unit tests: {total_tests} tests across {suites_ok}/{len(test_suites)} suites")
         if warnings:
             print(f"\nWarnings ({len(warnings)}):")
             for w in warnings:

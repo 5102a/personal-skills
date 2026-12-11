@@ -39,8 +39,11 @@
 4. **模型中立提示（Warning）**：检测硬编码特定商业模型版本（如 `gpt-5.4`），建议改为能力描述（如“强推理子 Agent”）。
 
 ### Layer 3：可执行与可验证门禁（Hard Fail）
-1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`、`.js/.mjs` 通过 `node --check`。
-2. **自测执行**：携带 `scripts/test_*.py` 的 Skill 在 `python3 -B scripts/gate.py --run-tests` 中必须全部跑绿。
+1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。
+2. **CLI 烟测与全量单测**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，所有 Python 子进程强制注入 `PYTHONDONTWRITEBYTECODE=1`。
+
+### 防改闸元门禁（`scripts/meta_gate.py`）
+PR 阶段由 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 对变更 diff 自动拦截：新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，以及未声明治理意图的受保护门禁路径修改。分区边界见 [`docs/control-partition.md`](control-partition.md)。
 
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
@@ -55,12 +58,18 @@
 ## 三、本地运行门禁
 
 ```bash
-# 标准检查（含自带单测）
-python3 -B scripts/gate.py --run-tests
+# 默认零参数一键验真（含全量结构/脱敏/语法/CLI 烟测/全部单测）
+python3 -B scripts/gate.py
 
 # 严格模式（Warning 也视为不通过）
-python3 -B scripts/gate.py --run-tests --strict
+python3 -B scripts/gate.py --strict
+
+# 仅跳过单测（用于文档快速预览）
+python3 -B scripts/gate.py --skip-tests
 
 # JSON 输出（便于脚本集成）
 python3 -B scripts/gate.py --json
+
+# PR 防改闸元门禁校验
+python3 -B scripts/meta_gate.py --base main
 ```

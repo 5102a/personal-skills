@@ -1,0 +1,13 @@
+# Protected state kernel, quality gates, and CI governance paths.
+# Changes to these files require explicit maintainer review and must be
+# separated from ordinary skill/business commits.
+
+/scripts/gate.py @5102a
+/scripts/meta_gate.py @5102a
+/scripts/install.sh @5102a
+/.github/workflows/ @5102a
+/.github/CODEOWNERS @5102a
+/docs/admission-gate.md @5102a
+/docs/control-partition.md @5102a
+/LICENSE @5102a
+/SECURITY.md @5102a
