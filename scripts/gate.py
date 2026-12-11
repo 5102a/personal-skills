@@ -425,7 +425,7 @@ def main() -> int:
             count = int(m.group(1)) if m else 0
             test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
             if res.returncode != 0:
-                errors.append(f"L3 [test failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:300]}")
+                errors.append(f"L3 [test failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:2000]}")
 
         test_dirs = sorted({p.parent for p in skills_root.rglob("tests/test_*.py")})
         for tests_dir in test_dirs:
@@ -452,7 +452,7 @@ def main() -> int:
             count = int(m.group(1)) if m else 0
             test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
             if res.returncode != 0:
-                errors.append(f"L3 [test suite failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:300]}")
+                errors.append(f"L3 [test suite failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:2000]}")
 
     return finish(errors, warnings, discovered, cli_smokes, test_suites, args)
 

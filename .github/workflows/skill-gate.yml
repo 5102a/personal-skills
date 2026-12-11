@@ -22,15 +22,15 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
 
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install ui-screenshot-compare dependencies
-        run: python3 -m pip install --disable-pip-version-check -r skills/frontend-qa/ui-screenshot-compare/requirements.txt
+      - name: Install ui-screenshot-compare locked dependencies
+        run: python3 -m pip install --disable-pip-version-check -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 
       - name: Run Skill Quality Gate (strict + full tests)
         env:
