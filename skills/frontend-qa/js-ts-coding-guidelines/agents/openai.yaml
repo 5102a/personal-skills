@@ -1,0 +1,7 @@
+interface:
+  display_name: "JS/TS 编码规范"
+  short_description: "指导 JavaScript/TypeScript 编写低耦合代码"
+  default_prompt: "使用 $js-ts-coding-guidelines 指导我编写或重构 JavaScript/TypeScript 代码，保证类型清晰、职责单一、低耦合、可测试并完成自审。"
+
+policy:
+  allow_implicit_invocation: true

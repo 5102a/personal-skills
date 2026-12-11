@@ -1,0 +1,54 @@
+{
+  "profile_name": "my-ui-project",
+  "renderer_profile": {
+    "path": "profiles/web-web-strict.json",
+    "schema_version": "1.1",
+    "profile_name": "web-web-strict"
+  },
+  "activation_proof": {
+    "accepted_required": true,
+    "calibration_report_path_required": true,
+    "calibration_report_sha256_required": true,
+    "calibration_profile_path_required": true,
+    "calibration_profile_sha256_required": true
+  },
+  "alignment": {
+    "mode": "auto",
+    "max_shift": 32,
+    "min_overlap_ratio": 0.8,
+    "min_alignment_score": 0.1
+  },
+  "cases": [
+    {
+      "id": "train-pass-1",
+      "split": "train",
+      "reference": "images/train-pass-reference.png",
+      "actual": "images/train-pass-actual.png",
+      "expected": "pass"
+    },
+    {
+      "id": "train-fail-1",
+      "split": "train",
+      "reference": "images/train-fail-reference.png",
+      "actual": "images/train-fail-actual.png",
+      "expected": "fail",
+      "defect_mask": "masks/train-fail-defect.png"
+    },
+    {
+      "id": "validation-pass-1",
+      "split": "validation",
+      "reference": "images/validation-pass-reference.png",
+      "actual": "images/validation-pass-actual.png",
+      "expected": "pass"
+    },
+    {
+      "id": "validation-fail-1",
+      "split": "validation",
+      "reference": "images/validation-fail-reference.png",
+      "actual": "images/validation-fail-actual.png",
+      "expected": "fail",
+      "defect_mask": "masks/validation-fail-defect.png",
+      "masks": ["masks/validation-ignore.png"]
+    }
+  ]
+}

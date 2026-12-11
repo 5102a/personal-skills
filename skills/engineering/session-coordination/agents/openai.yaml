@@ -1,0 +1,4 @@
+interface:
+  display_name: "Session Coordination"
+  short_description: "Coordinate active agent tasks and handoffs"
+  default_prompt: "Use $session-coordination to inspect or update active task coordination state."

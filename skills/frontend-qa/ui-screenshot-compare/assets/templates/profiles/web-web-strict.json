@@ -1,0 +1,142 @@
+{
+  "schema_version": "1.1",
+  "profile_name": "web-web-strict",
+  "metric_registry": {
+    "registry_id": "ui-atomic-metrics",
+    "schema_version": "1.1",
+    "algorithm_version": "ui-atomic-v1.3.1",
+    "path": "references/metric-registry.md"
+  },
+  "renderer_pair": {
+    "reference": "web",
+    "actual": "web"
+  },
+  "alignment": {
+    "mode": "auto",
+    "max_shift": {"value": 32, "unit": "image_px"},
+    "min_overlap_ratio": 0.8,
+    "min_alignment_score": 0.1,
+    "scale_consistency": {
+      "candidate_min": 0.95,
+      "candidate_max": 1.05,
+      "candidate_step": 0.005,
+      "identity_scale": 1.0,
+      "min_scale_delta": 0.005,
+      "min_correlation_gain": 0.03,
+      "confirmation_mode": "axis_consensus_v1",
+      "max_axis_scale_disagreement": 0.005,
+      "min_axis_correlation_gain": 0.005,
+      "ambiguous_action": "pass",
+      "common_support_required": false,
+      "diagnostic_resample_only": true,
+      "mismatch_action": "blocked"
+    },
+    "allowed_transforms": ["integer_translation", "intersection_crop"]
+  },
+  "legacy_pixel_parameters": {
+    "weights": {"structure": 0.55, "color": 0.3, "edge": 0.15},
+    "normalization": {
+      "structure": {"divisor": 0.25, "input": "ssim_dissimilarity", "unit": "ratio"},
+      "delta_e": {"divisor": 15.0, "input": "cie_de2000", "unit": "delta_e00"}
+    },
+    "thresholds": {
+      "combined_error_threshold": {"value": 0.1, "unit": "ratio"},
+      "min_defect_pixels": {"value": 20, "unit": "aligned_px_count"},
+      "failure_changed_pixel_ratio": {"value": 0.002, "unit": "ratio"}
+    },
+    "purpose": "legacy_evidence_only"
+  },
+  "atomic_acceptance": {
+    "entity_contract": {"roles": ["canvas", "container", "control", "text_line", "icon", "divider"], "exclusive_roles": true, "phase_dag": ["geometry_tree", "leaf_roles", "controls", "remaining_containers"], "leaf_role_priority": ["divider", "text_line", "icon"], "matching": "parent_role_aware_v1.1", "unmatched_hard_signal_min_role_confidence": 0.8, "glyph_components_can_hard_signal": false, "max_entities_per_side": 1000, "max_candidates_per_entity": 32, "max_charged_local_pixel_visits_ratio": 4, "golden_gate": "references/metric-registry.md#golden-release-gate"},
+    "algorithm_parameters": {"finite_sample_estimator": {"id": "sorted_linear_interpolation_type7", "empty": "not_evaluated", "singleton": "identity", "nonfinite": "contract_error"}, "geometry_proposals": {"anchor": "foreground_pixel_center_arithmetic_mean", "primitive_kind_order": ["closed_contour", "flat_surface", "glyph_group", "raw_edge"], "sort": ["y", "x", "width", "height", "kind_order", "anchor_y", "anchor_x"], "merge_iou_min": 0.9, "merge_max_edge_delta_aligned_px": 1}, "role_evidence": {"formula_id": "exclusive_role_evidence_v1.1", "closed_coverage_threshold": 0.8, "divider_input_mask": "raw_edge_union_flat_foreground", "divider_bbox": "tight_half_open_foreground_bbox", "divider_horizontal_when": "width_gte_height", "divider_zero_dimension": "reject", "divider_long_axis_bin_occupied_min_pixels": 1, "divider_aspect_origin": 8, "divider_aspect_scale": 8, "divider_max_short_side": 3, "divider_thickness_origin_aligned_px": 3, "divider_thickness_scale_aligned_px": 2, "text_baseline_dispersion_scale": 0.25, "text_min_overlap": 0.5, "text_gap_min_aligned_px": 4, "text_gap_height_multiple": 1.5, "icon_compactness_normalizer": 0.15, "icon_max_parent_area_ratio": 0.05, "icon_max_parent_extent_ratio": 0.35, "control_max_parent_area_ratio": 0.25, "flat_minimum_samples": 16, "flat_spread_scale_delta_e00": 2}, "role_acceptance": {"divider": 0.8, "text_line": 0.75, "icon": 0.75, "control": 0.75, "container": 0.65}, "matching_acceptance": {"container_control": 0.25, "leaf": 0.35, "icon_mask_iou_min": 0.35}, "color_clustering": {"space": "cie_lab_d65", "distance": "squared_cie76", "estimator_id": "sorted_linear_interpolation_type7", "initial_quantiles": [0.1, 0.9], "seed_selector": "nearest_quantile_sample", "seed_tie_break": ["y", "x"], "centroid": "arithmetic_mean_lab", "max_iterations": 8, "convergence_epsilon": 0.000001, "assignment_tie_cluster": 0, "empty_cluster": "farthest_from_nonempty_centroid", "empty_cluster_tie_break": ["y", "x"], "foreground_selector": "max_glyph_overlap_then_lower_linear_luminance_then_cluster_index"}, "aa_endpoint": {"projection_space": "linear_srgb", "estimator_id": "sorted_linear_interpolation_type7", "quantile": 0.95, "clamp_min": 0, "clamp_max": 1.25, "epsilon": 1e-12}, "flat_core": {"estimator_id": "sorted_linear_interpolation_type7", "median_quantile": 0.5, "erosion_aligned_px": 2, "child_exclusion_dilation_aligned_px": 1, "minimum_samples": 16, "max_delta_e00_spread": 2}, "border_rings": {"width_aligned_px": 2, "connectivity": 8, "padding": "constant_0"}, "shadow": {"estimator_id": "sorted_linear_interpolation_type7", "bin_statistic_quantile": 0.5, "halo_inner_aligned_px": 1, "halo_outer_aligned_px": 8, "gaussian_kernel": 5, "gaussian_sigma": 1, "padding": "reflect_101", "directions": 8, "radial_bins": 8, "neighbor_exclusion_dilation_aligned_px": 1, "minimum_samples": 16}, "glyph_weight": {"estimator_id": "distance_transform_l2_mask_quantile_v1", "stroke_radius_quantile": 0.75, "stroke_width_multiplier": 2, "ink_coverage_denominator": "glyph_group_bbox_area", "minimum_foreground_samples": 16}, "distance_metrics": {"estimator_id": "sorted_linear_interpolation_type7", "quantile": 0.95}},
+    "category_thresholds": {
+      "geometry": {
+        "entity_position_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "entity_size_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "entity_spacing_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0}
+      },
+      "typography": {
+        "text_line_anchor_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "text_line_box_size_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "text_baseline_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "text_visual_height_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "glyph_edge_distance_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.75, "warn_max": 1.5},
+        "glyph_ink_coverage_ratio_delta": {"value_domain": {"unit": "ratio", "minimum": 0, "maximum": 1}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.015, "warn_max": 0.04},
+        "glyph_stroke_width_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.25, "warn_max": 0.75},
+        "text_foreground_color_delta_e00": {"value_domain": {"unit": "delta_e00", "minimum": 0, "color_space": "cie_lab_d65"}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.5, "warn_max": 3.0}
+      },
+      "surface/background": {
+        "surface_core_color_delta_e00": {"value_domain": {"unit": "delta_e00", "minimum": 0, "color_space": "cie_lab_d65"}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.5, "warn_max": 3.0},
+        "surface_coverage_ratio_delta": {"value_domain": {"unit": "ratio", "minimum": 0, "maximum": 1}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.005, "warn_max": 0.015}
+      },
+      "border/radius": {
+        "border_edge_distance_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.75, "warn_max": 1.5},
+        "radius_edge_distance_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "border_core_color_delta_e00": {"value_domain": {"unit": "delta_e00", "minimum": 0, "color_space": "cie_lab_d65"}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.5, "warn_max": 3.0}
+      },
+      "shadow/effect": {
+        "shadow_offset_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.0, "warn_max": 2.0},
+        "shadow_extent_delta_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 2.0, "warn_max": 4.0},
+        "shadow_opacity_profile_rmse": {"value_domain": {"unit": "ratio", "minimum": 0, "maximum": 1}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.03, "warn_max": 0.08}
+      },
+      "icon": {
+        "icon_edge_distance_aligned_px": {"value_domain": {"unit": "aligned_px", "minimum": 0}, "scope": {"space_id": "aligned_px"}, "pass_max": 0.75, "warn_max": 1.5},
+        "icon_core_color_delta_e00": {"value_domain": {"unit": "delta_e00", "minimum": 0, "color_space": "cie_lab_d65"}, "scope": {"space_id": "aligned_px"}, "pass_max": 1.5, "warn_max": 3.0}
+      }
+    },
+    "source_normalization": {
+      "steps": [
+        {
+          "id": "icc_to_srgb_v1",
+          "scope": {"kind": "metric_names", "values": ["text_foreground_color_delta_e00", "surface_core_color_delta_e00", "border_core_color_delta_e00", "icon_core_color_delta_e00"]},
+          "applicability": {"kind": "both_source_color_profiles_verified", "params": {}},
+          "formula": "recompute_delta_e00_after_relative_colorimetric_icc_to_srgb_d65",
+          "parameters": {"target_color_space": "srgb", "rendering_intent": "relative_colorimetric", "illuminant": "d65"},
+          "max_correction": {"value": 5.0, "unit": "delta_e00"},
+          "affects_atomic_verdict": true
+        }
+      ],
+      "legacy_evidence_only": [
+        {
+          "id": "full_image_gaussian_blur",
+          "scope": {"kind": "full_image"},
+          "parameters": {"kernel_size": 5, "kernel_unit": "image_px", "sigma": 0},
+          "affects_atomic_verdict": false
+        }
+      ],
+      "forbidden_for_atomic_verdict": ["full_image_blur", "resize", "rotate", "perspective", "non_rigid_transform", "content_removal"]
+    },
+    "confidence_policy": {
+      "formula": "clamp(0.30*alignment + 0.30*region_localization + 0.25*valid_pixel_coverage + 0.15*renderer_certainty - sum(applied_penalties.value), 0, 1)",
+      "levels": {"high_min": 0.8, "medium_min": 0.5},
+      "penalty_rules": [
+        {"id": "normalization_at_max_correction", "value": 0.15, "applies_to_metrics": ["text_foreground_color_delta_e00", "surface_core_color_delta_e00", "border_core_color_delta_e00", "icon_core_color_delta_e00"], "applies_to_categories": [], "side_aggregation": "once_per_atom", "affects_atomic_verdict": true, "not_applicable": {"when": [], "reason": "none"}},
+        {"id": "metadata_pixel_conflict", "value": 0.2, "applies_to_metrics": [], "applies_to_categories": ["geometry", "typography", "surface/background", "border/radius", "shadow/effect", "icon"], "side_aggregation": "once_per_atom", "affects_atomic_verdict": true, "not_applicable": {"when": ["value_comparability_unverified"], "reason": "uncomparable_values_are_unverified_not_conflicting"}},
+        {"id": "unknown_viewport", "value": 0.05, "applies_to_metrics": [], "applies_to_categories": [], "side_aggregation": "not_applicable", "affects_atomic_verdict": false, "not_applicable": {"when": ["canonical_aligned_px"], "reason": "supplemental_projection_only"}},
+        {"id": "unknown_dpr", "value": 0.05, "applies_to_metrics": [], "applies_to_categories": [], "side_aggregation": "not_applicable", "affects_atomic_verdict": false, "not_applicable": {"when": ["canonical_aligned_px"], "reason": "supplemental_projection_only"}},
+        {"id": "unknown_fonts", "value": 0.15, "applies_to_metrics": [], "applies_to_categories": ["typography"], "side_aggregation": "once_if_any_side_unknown", "affects_atomic_verdict": true, "not_applicable": {"when": ["category_is_not_typography"], "reason": "font_state_only_affects_typography"}},
+        {"id": "unknown_locale", "value": 0.05, "applies_to_metrics": [], "applies_to_categories": ["typography"], "side_aggregation": "once_if_any_side_unknown", "affects_atomic_verdict": true, "not_applicable": {"when": ["category_is_not_typography"], "reason": "locale_state_only_affects_typography"}},
+        {"id": "unknown_theme", "value": 0.05, "applies_to_metrics": ["text_foreground_color_delta_e00", "surface_core_color_delta_e00", "border_core_color_delta_e00", "icon_core_color_delta_e00"], "applies_to_categories": [], "side_aggregation": "once_if_any_side_unknown", "affects_atomic_verdict": true, "not_applicable": {"when": ["atom_has_no_listed_metric"], "reason": "theme_penalty_is_color_metric_scoped"}},
+        {"id": "unknown_color_profile", "value": 0.1, "applies_to_metrics": ["text_foreground_color_delta_e00", "surface_core_color_delta_e00", "border_core_color_delta_e00", "icon_core_color_delta_e00"], "applies_to_categories": [], "side_aggregation": "once_if_any_side_unknown", "affects_atomic_verdict": true, "not_applicable": {"when": ["atom_has_no_listed_metric"], "reason": "color_profile_penalty_is_delta_e00_scoped"}},
+        {"id": "unknown_renderer", "value": 0.15, "applies_to_metrics": [], "applies_to_categories": ["geometry", "typography", "surface/background", "border/radius", "shadow/effect", "icon"], "side_aggregation": "once_if_any_side_unknown", "affects_atomic_verdict": true, "not_applicable": {"when": ["both_renderers_known"], "reason": "renderer_identity_verified"}}
+      ],
+      "low_confidence_pass_action": "not_evaluated",
+      "low_confidence_nonpass_action": "warn",
+      "minimum_fail_confidence": 0.5
+    },
+    "blocking_rules": [
+      {"id": "execution_error", "priority": 10, "scope": "execution", "condition": {"kind": "execution_status_in", "params": {"values": ["error"]}}, "action": {"set_overall_verdict": "error", "short_circuit": true}},
+      {"id": "execution_status_blocked", "priority": 15, "scope": "execution", "condition": {"kind": "execution_status_in", "params": {"values": ["blocked"]}}, "action": {"set_overall_verdict": "blocked", "short_circuit": true}},
+      {"id": "gate_error", "priority": 20, "scope": "gates", "condition": {"kind": "any_gate_status_in", "params": {"values": ["error"]}}, "action": {"set_overall_verdict": "error", "short_circuit": true}},
+      {"id": "execution_blocked", "priority": 30, "scope": "gates", "condition": {"kind": "any_gate_status_in", "params": {"values": ["blocked"]}}, "action": {"set_overall_verdict": "blocked", "short_circuit": true}},
+      {"id": "visible_semantic_break", "priority": 40, "scope": "atoms", "condition": {"kind": "any_hard_signal", "params": {"min_confidence": 0.5, "raw_evidence_required": true}}, "action": {"set_overall_verdict": "fail", "short_circuit": true}},
+      {"id": "atomic_failure", "priority": 50, "scope": "atoms", "condition": {"kind": "any_atom_verdict", "params": {"values": ["fail"], "min_confidence": 0.5}}, "action": {"set_overall_verdict": "fail", "short_circuit": true}},
+      {"id": "atomic_warning", "priority": 60, "scope": "atoms", "condition": {"kind": "any_atom_verdict", "params": {"values": ["warn"]}}, "action": {"set_overall_verdict": "warn", "short_circuit": true}},
+      {"id": "all_atoms_not_evaluated", "priority": 70, "scope": "atoms", "condition": {"kind": "all_atom_verdict", "params": {"value": "not_evaluated", "min_atom_count": 1}}, "action": {"set_overall_verdict": "not_evaluated", "short_circuit": true}},
+      {"id": "partial_evaluation", "priority": 75, "scope": "atoms", "condition": {"kind": "any_atom_verdict", "params": {"values": ["not_evaluated"]}}, "action": {"set_overall_verdict": "warn", "short_circuit": true}},
+      {"id": "all_atoms_pass", "priority": 80, "scope": "atoms", "condition": {"kind": "all_atom_verdict", "params": {"value": "pass", "min_atom_count": 1}}, "action": {"set_overall_verdict": "pass", "short_circuit": true}},
+      {"id": "no_atoms", "priority": 90, "scope": "atoms", "condition": {"kind": "atom_count_equals", "params": {"value": 0}}, "action": {"set_overall_verdict": "not_evaluated", "short_circuit": true}},
+      {"id": "unmatched_state", "priority": 100, "scope": "execution", "condition": {"kind": "always", "params": {}}, "action": {"set_overall_verdict": "error", "short_circuit": true}}
+    ]
+  }
+}
