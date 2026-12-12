@@ -1,3 +1,6 @@
+import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,6 +25,22 @@ class SkillEvalTest(unittest.TestCase):
     def score(self, selections):
         return skill_eval.score(self.deck, self.cases,
                                 {"fingerprint": self.deck["fingerprint"], "choices": selections})
+
+    def test_redirected_json_is_portable_across_code_pages(self):
+        def run_cli(*args):
+            result = subprocess.run([sys.executable, "-B", str(ROOT / "scripts/skill_eval.py"),
+                                     "--seed", "17", *args],
+                                    env={**os.environ, "PYTHONIOENCODING": "gbk:strict"},
+                                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout.decode("utf-8", errors="strict"))
+
+        self.assertEqual(run_cli(), self.deck)
+        with tempfile.TemporaryDirectory() as tmp:
+            answers = Path(tmp) / "answers.json"
+            answers.write_text(json.dumps(dict(fingerprint=self.deck["fingerprint"], choices=self.answers)),
+                               encoding="utf-8")
+            self.assertEqual(run_cli("--answers", str(answers)), self.score(self.answers))
 
     def test_every_skill_has_three_cases_and_only_requests_are_exposed(self):
         self.assertEqual(len(self.cases), 3 * len(self.choices))

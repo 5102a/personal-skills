@@ -129,12 +129,12 @@ def main():
         if args.installed is not None:
             check_installation(args.catalog, args.installed)
         if args.answers is None:
-            print(json.dumps(deck, ensure_ascii=False))
+            print(json.dumps(deck))
             return 0
         result = score(deck, cases, json.loads(args.answers.read_text(encoding="utf-8")))
     except (KeyError, TypeError, ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
-    print(json.dumps(result, ensure_ascii=False))
+    print(json.dumps(result))
     return int(bool(result["violations"] or result["unobserved"]))
 
 
