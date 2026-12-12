@@ -70,32 +70,18 @@ def declared_name(file):
     return None
 
 
-def selectors(entries):
-    names = {name: name for name in entries}
-    for name, entry in entries.items():
-        names[entry["source"].removeprefix("skills/")] = name
-    for line in (ROOT / "scripts/skill-names.tsv").read_text(encoding="utf-8").splitlines():
-        category, old, current = line.split("\t")
-        if names.get(f"{category}/{current}") == current:
-            names.setdefault(old, current)
-            names.setdefault(f"{category}/{old}", current)
-    return names
-
-
 def report(root, profiles=None, installed=None, exact=False, *, skill_names=None):
     if exact and installed is None:
         raise ValueError("--exact requires --installed")
     entries = catalog(root)
     groups = list(dict.fromkeys(profiles or PROFILES))
-    aliases = selectors(entries) if skill_names or exact else {}
-    requested = set()
-    if skill_names:
+    requested = set(skill_names or ())
+    if requested:
         if profiles:
             raise ValueError("choose either --profile or --skill")
-        unknown = sorted(set(skill_names) - aliases.keys())
+        unknown = requested - entries.keys()
         if unknown:
-            raise ValueError(f"unknown skills: {unknown}")
-        requested = {aliases[name] for name in skill_names}
+            raise ValueError(f"unknown skills: {sorted(unknown)}")
         groups = [group for group in groups if requested.intersection(PROFILES[group])]
     # Only load the trusted implementation next to this script, never a client copy.
     version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
@@ -115,7 +101,12 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
                     errors.append(f"{name}: version mismatch")
     if exact:
         # Old copied installations can remain active under the original name.
-        known = {name for name in aliases if "/" not in name}
+        migrations = (ROOT / "scripts/skill-names.tsv").read_text(encoding="utf-8").splitlines()
+        known = set(entries)
+        for line in migrations:
+            _, old, new = line.split("\t")
+            if new in entries:
+                known.add(old)
         selected = {skill["name"] for skill in skills}
         for folder in sorted(installed.iterdir()) if installed.is_dir() else ():
             file = folder / "SKILL.md"
@@ -134,8 +125,7 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--skill", action="append",
-                           help="repeat a name or category/name, including legacy names")
+    selection.add_argument("--skill", action="append", help="repeat a canonical skill name for a union")
     selection.add_argument("--profile", action="append", choices=PROFILES, help="repeat for a union, default all")
     parser.add_argument("--installed", type=Path, help="compare selected versions with this flat directory")
     parser.add_argument("--exact", action="store_true", help="also reject unselected entries from this catalog")

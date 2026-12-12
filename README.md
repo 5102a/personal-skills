@@ -2,7 +2,7 @@
 
 这里收录 19 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收和写作。使用前请核对[客户端扫描目录和调用限制](docs/install.md#客户端差异)。
 
-首次使用可先[固定一个提交并安装单个 Skill](docs/install.md)，已有安装可直接[核验版本](docs/install.md#只读核验)或[升级与回退](docs/install.md#升级回退和卸载)。
+首次使用可先[固定一个提交并安装单个 Skill](docs/install.md)，已有安装可直接[核验版本](docs/install.md#只读核验)或[恢复与卸载](docs/install.md#恢复和卸载)。
 
 ## 按任务选择
 
@@ -14,7 +14,7 @@
 | 多个会话同时推进 | `session-coordinator` 交接状态 | 在同一工作树编辑前用 `worktree-coordinator` 检查占用 |
 | 任务反复返工 | `engineering-controls-auditor` 核查环境 | 能复现 Skill 漏判时用 `skill-evaluator`，确认缺少可复用能力后用 `custom-skill-creator` |
 
-名称统一为“对象 + 职责”，见[命名规则和旧名迁移表](docs/skill-naming.md)。安装脚本接受旧名，客户端点名调用请使用新名。已有链接请按迁移表处理。两个 Git 写操作入口仅在明确调用时使用。
+使用清单里的[规范名](docs/skill-naming.md#一眼看懂职责)安装、核验和点名调用。两个 Git 写操作入口仅在明确调用时使用。
 
 ## 目录结构
 

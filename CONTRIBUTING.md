@@ -37,7 +37,7 @@
 
 ### 复现单技能副本损坏
 
-在当前检出根目录使用 Bash、Python 3.12 和 PyYAML 6.0.3。这个例子只修改临时副本。先验证旧选择器只选中一个新入口，再模拟辅助脚本内容变化。正常副本应通过，损坏副本应报告 `version mismatch`，恢复原文件后应再次通过。
+在当前检出根目录使用 Bash、Python 3.12 和 PyYAML 6.0.3。这个例子只修改临时副本。先验证规范名只选中一个入口，再模拟辅助脚本内容变化。正常副本应通过，损坏副本应报告 `version mismatch`，恢复原文件后应再次通过。
 
 ```bash
 python -B - <<'PY'
@@ -53,22 +53,27 @@ with tempfile.TemporaryDirectory() as tmp:
     target = Path(tmp) / source.name
     shutil.copytree(source, target)
     cmd = [sys.executable, "-B", "scripts/skill_profiles.py",
-           "--skill", "engineering/project-open-source-gate", "--skill", source.name,
+           "--skill", source.name,
            "--installed", tmp, "--exact"]
     first = json.loads(subprocess.check_output(cmd))
     assert first["count"] == 1 and first["skills"][0]["name"] == source.name
+    unknown = subprocess.run(cmd + ["--skill", "not-a-catalog-skill"], capture_output=True)
+    assert unknown.returncode == 2 and b"unknown skills" in unknown.stderr
     helper = target / "scripts/assess.py"
     helper.write_bytes(b"changed\n")
     bad = subprocess.run(cmd, capture_output=True)
     assert bad.returncode == 2 and b"version mismatch" in bad.stderr
     assert helper.read_bytes() == b"changed\n"
+    helper.unlink()
+    partial = subprocess.run(cmd, capture_output=True)
+    assert partial.returncode == 2 and b"version mismatch" in partial.stderr
     shutil.copyfile(source / "scripts/assess.py", helper)
     assert json.loads(subprocess.check_output(cmd)) == first
     print("PASS", first["skills"][0]["version"])
 PY
 ```
 
-反馈时附提交号、环境、选择器、三次结果和首个偏差。不要上传真实安装目录。涉及选路问题时，另附未点名输入、可见候选、实际加载证据和执行副作用，无法观测的项目写明未知。
+反馈时附提交号、环境、选择器、各步结果和首个偏差。不要上传真实安装目录。涉及选路问题时，另附未点名输入、可见候选、实际加载证据和执行副作用，无法观测的项目写明未知。
 
 ## 4. PR 规范与 Red/Green/Dispute 约定
 
