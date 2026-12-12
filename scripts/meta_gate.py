@@ -61,7 +61,7 @@ ASSERTION_RE = re.compile(r"(?:^\s*assert\b|\bself\.assert\w*\s*\(|\bexpect\s*\(
 def run_git(repo: Path, args: list[str]) -> str:
     res = subprocess.run(
         ["git", "-C", str(repo), *args],
-        capture_output=True,
+        capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
@@ -90,7 +90,7 @@ def is_test_file(rel_path: str) -> bool:
 def discovered_test_runner(rel_path: str) -> str | None:
     *directories, name = rel_path.split("/")
     if name.startswith("test_") and name.endswith(".py") and (
-        "tests" in directories or directories[-1:] == ["scripts"]
+        directories == ["tests"] or (directories[:1] == ["skills"] and directories[-1] in {"tests", "scripts"})
     ):
         return "python"
     if (

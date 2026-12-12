@@ -14,7 +14,7 @@
 | `frontend-qa/` | 前端语言规范、Web 性能优化闭环、UI 视觉验收与录制分析 | `js-ts-coding-guidelines`, `browser-perf-optimization`, `ui-screenshot-compare` |
 | `git-workflow/` | Git 分支同步、单提交 rebase、大型脏工作区分桶与提交防错 | `single-commit-rebase`, `safe-git-fast-forward-sync`, `git-dirty-worktree-bucketing` |
 | `writing/` | 通用技术方案、架构文档、RFC/ADR 与工程协作写作风格 | `technical-proposal-writing`, `work-writing-style` |
-| `meta/` | Skill 设计、重构、质量审查与自身治理元能力 | `custom-skill-creator` |
+| `meta/` | Skill 设计、重构、质量审查与自身治理元能力 | `custom-skill-creator`, `skill-evolution` |
 
 > **分类扩展原则**：有重复出现的实际需求且现有分类均无法自然容纳时，评估新增分类并同步更新 `scripts/gate.py` 白名单。
 
@@ -42,7 +42,7 @@
 
 ### Layer 3：可执行与可验证门禁（Hard Fail）
 1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。存在 JavaScript 脚本时需要安装 Node.js。
-2. **CLI 烟测与行为回归**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，Node.js 22 使用内置测试运行器逐文件执行 `skills/**/tests/*.test.mjs`。已发现的 Python 或 Node.js 测试套件必须实际运行至少一个用例，不计跳过的用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过测试和 Windows 下跳过的 POSIX 专用 CLI。
+2. **CLI 烟测与行为回归**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，Node.js 22 使用内置测试运行器逐文件执行 `skills/**/tests/*.test.mjs`。已发现的 Python 或 Node.js 测试套件必须实际运行至少一个用例，不计跳过的用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过项。文件占用、只读 Git 分桶与演进回执均纳入 CLI 烟测，Windows 原生占用表与 POSIX 分别使用平台文件锁。
 3. **Bash 行为测试**：CI 另行执行 `skills/*/*/tests/test_*.sh`。没有匹配测试时跳过，任何一项执行失败都会阻断。
 
 ### 防改闸元门禁（`scripts/meta_gate.py`）

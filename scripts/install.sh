@@ -57,10 +57,12 @@ done
 ALL_PATHS=()
 for cat_dir in "$SKILLS_DIR"/*/; do
   [[ -d "$cat_dir" ]] || continue
-  cat_name="$(basename "$cat_dir")"
+  cat_name="${cat_dir%/}"
+  cat_name="${cat_name##*/}"
   for skill_dir in "$cat_dir"*/; do
     [[ -f "${skill_dir}SKILL.md" ]] || continue
-    skill_name="$(basename "$skill_dir")"
+    skill_name="${skill_dir%/}"
+    skill_name="${skill_name##*/}"
     ALL_PATHS+=("${cat_name}/${skill_name}")
   done
 done
@@ -118,13 +120,23 @@ resolve_target_dir() {
   esac
 }
 
+# Resolve the entire request before touching even the first client.
+if [[ -z "$TARGETS" || "$TARGETS" == ,* || "$TARGETS" == *, || "$TARGETS" == *,,* || "$TARGETS" == *$'\n'* ]]; then
+  echo "Expected non-empty comma-separated client targets" >&2
+  exit 1
+fi
+DESTINATIONS=()
+for target in "${TARGET_LIST[@]}"; do
+  directory="$(resolve_target_dir "$target")"
+  DESTINATIONS+=("$directory")
+done
+
 # Git Bash's default ln can copy the source when it cannot create a symlink.
 if [[ ( "$OSTYPE" == cygwin || "$OSTYPE" == msys* ) && " ${MSYS-} " != *" winsymlinks:sys "* ]]; then
   export MSYS=winsymlinks:nativestrict
 fi
 
-for target in "${TARGET_LIST[@]}"; do
-  dest_root="$(resolve_target_dir "$target")"
+for dest_root in "${DESTINATIONS[@]}"; do
   if [[ "$UNINSTALL" -eq 1 ]]; then
     if [[ ! -d "$dest_root" ]]; then
       echo "[skip] target directory does not exist: $dest_root"

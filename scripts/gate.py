@@ -91,7 +91,9 @@ KEY_PYTHON_CLIS: tuple[tuple[str, bool], ...] = (
     ("skills/frontend-qa/ui-screenshot-compare/scripts/check_prerequisites.py", False),
     ("skills/meta/custom-skill-creator/scripts/validate_skill.py", False),
     ("skills/meta/custom-skill-creator/scripts/scaffold_skill.py", False),
-    ("skills/engineering/agent-collaboration/scripts/agent-collaboration.py", True),
+    ("skills/engineering/agent-collaboration/scripts/agent-collaboration.py", False),
+    ("skills/meta/skill-evolution/scripts/evidence.py", False),
+    ("skills/git-workflow/git-dirty-worktree-bucketing/scripts/bucket.py", False),
 )
 
 
@@ -160,7 +162,7 @@ def check_shell_syntax(script_path: Path, bash_exe: str | None, path_style: str)
         target = to_wsl_path(script_path)
     else:
         target = str(script_path)
-    res = subprocess.run([bash_exe, "-n", target], capture_output=True, text=True)
+    res = subprocess.run([bash_exe, "-n", target], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), text=True)
     if res.returncode != 0:
         return (res.stderr or res.stdout).strip()
     return None
@@ -320,7 +322,7 @@ def main() -> int:
                     errors.append(f"L1 [{rel_skill}]: file exceeds 2 MiB limit '{rel_posix}'")
 
                 if f.suffix.lower() not in BINARY_SUFFIXES:
-                    txt = f.read_text(encoding="utf-8", errors="replace")
+                    txt = md_text if f == skill_md else f.read_text(encoding="utf-8", errors="replace")
                     for lineno, line in enumerate(txt.splitlines(), 1):
                         for label, pat in all_secret_patterns:
                             if pat.search(line):
@@ -343,7 +345,7 @@ def main() -> int:
                     if not node_exe:
                         errors.append(f"L3 [{rel_posix}]: node executable not found")
                         continue
-                    res = subprocess.run([node_exe, "--check", str(f)], capture_output=True, text=True)
+                    res = subprocess.run([node_exe, "--check", str(f)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), text=True)
                     if res.returncode != 0:
                         errors.append(f"L3 [{rel_posix}]: JS syntax error: {diagnostic(res.stderr.strip())}")
 
@@ -384,7 +386,7 @@ def main() -> int:
         res = subprocess.run(
             [sys.executable, "-B", str(cli_path), "--help"],
             cwd=str(cli_path.parent.parent),
-            capture_output=True,
+            capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             text=True,
             env=py_env,
         )
@@ -413,7 +415,7 @@ def main() -> int:
             res = subprocess.run(
                 [sys.executable, "-B", str(test_script)],
                 cwd=str(test_script.parent.parent),
-                capture_output=True,
+                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 text=True,
                 env=py_env,
             )
@@ -435,7 +437,7 @@ def main() -> int:
                     "test_*.py",
                 ],
                 cwd=str(tests_dir.parent),
-                capture_output=True,
+                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 text=True,
                 env=py_env,
             )
@@ -447,7 +449,7 @@ def main() -> int:
                 res = subprocess.run(
                     [node_exe, "--test", "--experimental-test-isolation=none", "--test-reporter=junit", str(test_script)],
                     cwd=test_script.parent.parent,
-                    capture_output=True,
+                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                     text=True,
                     encoding="utf-8",
                     errors="replace",

@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""List skill profiles and optionally verify a flat client directory without changing it."""
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import runpy
+
+import yaml
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PROFILES: dict[str, tuple[str, ...]] = {
+    "personal": ("grill", "work-writing-style"),
+    "engineering": ("design-audit-implement", "yagni-ladder", "git-dirty-worktree-bucketing",
+                    "technical-proposal-writing"),
+    "coordination": ("session-coordination", "agent-collaboration"),
+    "frontend": ("js-ts-coding-guidelines", "browser-perf-optimization", "ui-screenshot-compare"),
+    "governance": ("ai-native-engineering-control", "project-open-source-gate"),
+    "manual-git": ("safe-git-fast-forward-sync", "single-commit-rebase"),
+    "maintainer": ("custom-skill-creator", "skill-evolution"),
+}
+
+
+def catalog(root):
+    counts = Counter(name for group in PROFILES.values() for name in group)
+    duplicates = sorted(name for name, count in counts.items() if count > 1)
+    if duplicates:
+        raise ValueError(f"duplicate profile assignments: {duplicates}")
+    entries = {}
+    for file in sorted((root / "skills").glob("*/*/SKILL.md")):
+        name = file.parent.name
+        if name in entries:
+            raise ValueError(f"duplicate catalog entry: {name}")
+        header = re.match(r"\A---[ \t]*\n(.*?)^---[ \t]*$", file.read_text(encoding="utf-8"), re.M | re.S)
+        meta = yaml.safe_load(header[1]) if header else None
+        if not isinstance(meta, dict) or meta.get("name") != name:
+            raise ValueError(f"invalid skill metadata in {file}")
+        description = meta.get("description")
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError(f"invalid description in {file}")
+        explicit = meta.get("disable-model-invocation", False)
+        if explicit is not (name in PROFILES["manual-git"]):
+            raise ValueError(f"{name}: disable-model-invocation must match manual-git membership")
+        entries[name] = dict(source=file.parent.relative_to(root).as_posix(),
+                             description_chars=len(description), explicit_only=explicit)
+    if entries.keys() != counts.keys():
+        raise ValueError(f"unassigned skills: {sorted(entries.keys() - counts.keys())}, "
+                         f"missing skills: {sorted(counts.keys() - entries.keys())}")
+    return entries
+
+
+def declared_name(file):
+    # Foreign skills may use other frontmatter dialects. Only inspect a local
+    # YAML header; do not evaluate helpers from other installed packages.
+    with file.open("r", encoding="utf-8-sig", errors="replace") as stream:
+        if stream.readline().strip() != "---":
+            return None
+        lines = []
+        for line in stream:
+            if line.rstrip() == "---":
+                try:
+                    meta = yaml.safe_load("".join(lines))
+                except yaml.YAMLError:
+                    return None
+                return meta.get("name") if isinstance(meta, dict) else None
+            lines.append(line)
+    return None
+
+
+def report(root, profiles=None, installed=None, exact=False):
+    if exact and installed is None:
+        raise ValueError("--exact requires --installed")
+    entries = catalog(root)
+    groups = list(dict.fromkeys(profiles or PROFILES))
+    # Only load the trusted implementation next to this script, never a client copy.
+    version = runpy.run_path(str(ROOT / "skills/meta/skill-evolution/scripts/evidence.py"))["skill_version"]
+    skills, errors = [], []
+    for group in groups:
+        for name in PROFILES[group]:
+            entry = entries[name]
+            expected = version(root / entry["source"])
+            skills.append(dict(profile=group, name=name, **entry, version=expected[1]))
+            if installed is not None:
+                target = installed / name
+                if not (target / "SKILL.md").is_file():
+                    errors.append(f"{name}: missing")
+                elif version(target) != expected:
+                    errors.append(f"{name}: version mismatch")
+    if exact:
+        selected = {skill["name"] for skill in skills}
+        for folder in sorted(installed.iterdir()) if installed.is_dir() else ():
+            file = folder / "SKILL.md"
+            if not file.is_file() or folder.name in selected:
+                continue
+            name = folder.name if folder.name in entries else declared_name(file)
+            if isinstance(name, str) and name in entries:
+                errors.append(f"{name}: unexpected skill in {folder.name}")
+    if errors:
+        raise ValueError(", ".join(errors))
+    return dict(profiles=groups, count=len(skills), skills=skills,
+                description_chars=sum(s["description_chars"] for s in skills),
+                installed=str(installed) if installed is not None else None, exact=exact)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", action="append", choices=PROFILES, help="repeat for a union, default all")
+    parser.add_argument("--installed", type=Path, help="compare selected versions with this flat directory")
+    parser.add_argument("--exact", action="store_true", help="also reject unselected entries from this catalog")
+    args = parser.parse_args()
+    try:
+        result = report(ROOT, args.profile, args.installed, args.exact)
+    except (ValueError, OSError, yaml.YAMLError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

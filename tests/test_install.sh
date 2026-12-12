@@ -14,6 +14,10 @@ agents="$test_home/.agents/skills"
 codex="$test_home/.codex/skills"
 skill="$repo/skills/engineering/grill"
 
+if install_skills --targets agents,invalid grill; then
+  fail "invalid target accepted"
+fi
+[[ ! -e "$agents" ]] || fail "partial install before target validation"
 install_skills --dry-run grill
 [[ ! -e "$agents" ]] || fail "dry-run created a client directory"
 mkdir -p "$external/skill" "$agents/yagni-ladder"
@@ -32,6 +36,10 @@ install_skills yagni-ladder design-audit-implement
 
 install_skills --targets codex grill
 [[ -L "$codex/grill" && "$codex/grill" -ef "$skill" ]] || fail "reinstall changed the existing link"
+if install_skills --targets codex,invalid --uninstall grill; then
+  fail "invalid uninstall target accepted"
+fi
+[[ -L "$codex/grill" ]] || fail "partial uninstall before target validation"
 install_skills --targets codex --uninstall --dry-run grill
 [[ -L "$codex/grill" ]] || fail "uninstall dry-run removed the link"
 install_skills --targets agents,codex --uninstall grill yagni-ladder design-audit-implement ai-native-engineering-control

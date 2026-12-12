@@ -81,6 +81,14 @@ class MetaGateTest(unittest.TestCase):
                 self.assertEqual(self.rules(), {"net_assertion_decrease"})
                 source = destination
 
+    def test_moving_test_below_an_uncollected_directory_is_a_removal(self):
+        source = self.repo / "skills/demo/tests/test_example.py"
+        folder = source.parent / "not_a_package"
+        folder.mkdir()
+        source.rename(folder / source.name)
+        self.commit("test: move outside discovery")
+        self.assertEqual(self.rules(), {"net_assertion_decrease"})
+
     def test_renaming_test_within_collection_preserves_assertions(self):
         (self.repo / "skills/demo/tests/test_example.py").rename(self.repo / "skills/demo/tests/test_moved.py")
         self.commit("fix: move fixture")
