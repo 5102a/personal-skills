@@ -2,15 +2,15 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-19 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
+20 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
 
-[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 19 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
+[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 20 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
 
 **Manual invocation only.** `fast-forward-synchronizer` and `single-commit-rebaser` can change Git state. If you cannot verify that your client disables automatic invocation for these skills, keep both outside its discovery paths and read them by path when needed. Installing a skill grants no permission to change a repository, publish, or send data.
 
 ## Try one skill
 
-Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 19 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
+Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 20 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
 
 ```bash
 git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
@@ -74,6 +74,7 @@ The installer maps `agents`, `claude`, `codex`, and `trae` to `~/.agents/skills`
 | Investigate a mismatch | `design-reviewer` | Use `bug-diagnostician` for intermittent failures or competing explanations. |
 | Implement a testable behavior | `test-first-developer` | Use `complexity-reviewer` to decide whether an abstraction is warranted. |
 | Coordinate concurrent work | `session-coordinator` | Use `worktree-coordinator` before editing in a shared worktree. |
+| Build a quality assurance process in stages | `quality-assurance-coordinator` | Use `engineering-controls-auditor` for repository controls or `test-first-developer` for a single behavior. |
 | Reduce recurring rework | `engineering-controls-auditor` | Use `skill-evaluator` for a reproducible skill failure. Use `custom-skill-creator` only after identifying a gap that spans projects. |
 
 Use the [canonical names (naming guide in Chinese)](docs/skill-naming.md#一眼看懂职责) below for installation, verification, and explicit invocation.
@@ -93,6 +94,7 @@ The five categories describe where skills live. [Profiles](#check-an-installatio
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | Check overlapping file, line, or symbol claims in a shared worktree. | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | Inspect active sessions and hand off work across worktrees. | `scripts/`, `tests/` |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Assess readiness for public release and review documentation, governance, CI, and maintenance. | `SKILL.md` + [Assessment guide (Chinese)](skills/engineering/open-source-maintainer/references/project-assessment.md) |
+| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | Start with one risk, test whether checks catch it, and decide where to reuse them. | [Principles](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [Examples](skills/engineering/quality-assurance-coordinator/references/examples.md) · [Coverage](skills/engineering/quality-assurance-coordinator/references/coverage.md) (Chinese) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | Audit engineering controls, prioritize gaps, and verify improvements with targeted checks. | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — Frontend quality and performance
@@ -156,7 +158,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 19 versions and prints a routing exercise. These checks leave the installation unchanged.
+Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 20 versions and prints a routing exercise. These checks leave the installation unchanged.
 
 ## Repository layout
 

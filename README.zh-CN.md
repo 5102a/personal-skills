@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-这里收录 19 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
+这里收录 20 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
 
 [安装一个 Skill](#安装与跨设备同步) · [按任务选择](#按任务选择) · [查看清单](#技能清单) · [按角色核验](#按角色核验) · [贡献与安全](#贡献与安全)
 
@@ -12,7 +12,7 @@
 
 ### 预览、安装和卸载一个 Skill
 
-使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 19 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
+使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 20 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
 
 ```bash
 git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
@@ -74,6 +74,7 @@ python -I -B "$dest/scripts/assess.py" .
 | 实现与预期不符 | `design-reviewer` 对照需求和工程规范 | 复现不稳定或根因有多种解释时用 `bug-diagnostician` |
 | 实现可独立验收的行为 | `test-first-developer` | 只评估是否需要抽象时用 `complexity-reviewer` |
 | 多个会话同时推进 | `session-coordinator` 交接状态 | 在同一工作树编辑前用 `worktree-coordinator` 检查占用 |
+| 给项目分阶段建质量保障体系 | `quality-assurance-coordinator` 从一个风险做试点，再复验和推广 | 仓库协作与防改闸体检用 `engineering-controls-auditor`，单个行为的测试先行开发用 `test-first-developer` |
 | 任务反复返工 | `engineering-controls-auditor` 核查环境 | 能复现 Skill 漏判时用 `skill-evaluator`，确认缺少可复用能力后用 `custom-skill-creator` |
 
 使用清单里的[规范名](docs/skill-naming.md#一眼看懂职责)安装、核验和点名调用。两个 Git 写操作入口仅在明确调用时使用。
@@ -93,6 +94,7 @@ python -I -B "$dest/scripts/assess.py" .
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
+| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 质量保障体系建设 SOP，从一个用户行为确定风险，用正反样本验证分层检查，再逐步纳入日常回归与验收 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — 前端规范、性能与视觉验收
@@ -156,7 +158,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 19 项版本并输出选路题包。上述检查不修改安装目录。
+重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 20 项版本并输出选路题包。上述检查不修改安装目录。
 
 ## 目录结构
 

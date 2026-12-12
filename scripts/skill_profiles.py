@@ -18,7 +18,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
                     "complexity-reviewer", "worktree-change-classifier", "technical-proposal-writer"),
     "coordination": ("session-coordinator", "worktree-coordinator"),
     "frontend": ("js-ts-reviewer", "web-performance-optimizer", "ui-screenshot-comparator"),
-    "governance": ("engineering-controls-auditor", "open-source-maintainer"),
+    "governance": ("engineering-controls-auditor", "quality-assurance-coordinator", "open-source-maintainer"),
     "manual-git": ("fast-forward-synchronizer", "single-commit-rebaser"),
     "maintainer": ("custom-skill-creator", "skill-evaluator"),
 }
