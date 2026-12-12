@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +13,70 @@ from replay import evaluate
 class ReplayTest(unittest.TestCase):
     def setUp(self):
         self.data = json.loads((ROOT / "assets/example.json").read_text(encoding="utf-8"))
+
+    def test_cli_rejects_duplicate_keys_at_any_depth(self):
+        self.data["cases"][0]["result"]["cost_usd"] = 0
+        raw = json.dumps({**self.data, "cases": self.data["cases"][:1]})
+        for key, prefix in (
+            ("labels", '"labels": [],'),
+            ("id", '"id": "shadow",'),
+            ("expected", '"expected": null,'),
+            ("result", '"result": {},'),
+            ("needs_review", '"needs_review": true,'),
+            ("cost_usd", '"cost_usd": null,'),
+            ("id", r'"\u0069d": "a",'),
+            ("cases", '"extra": [{"nested": {"x": 1, "x": 1}}],'),
+        ):
+            with self.subTest(prefix=prefix):
+                target = f'"{key}":'
+                text = raw.replace(target, prefix + target, 1)
+                result = self.run_cli(text)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"duplicate JSON key", result.stderr)
+
+    def run_cli(self, text):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "cases.json"
+            path.write_text(text, encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, "-B", str(ROOT / "scripts/replay.py"), str(path), "--threshold", "0.8"],
+                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+
+    def test_cli_preserves_missing_evidence(self):
+        first = self.data["cases"][0]
+        self.data["cases"] = [first]
+        for key in ("choice", "confidence", "needs_review", "cost_usd"):
+            with self.subTest(key=key):
+                row = {k: v for k, v in first["result"].items() if k != key}
+                data = {**self.data, "cases": [{**first, "result": row}]}
+                result = self.run_cli(json.dumps(data))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                if key == "cost_usd":
+                    self.assertIsNone(report["cost_usd"])
+                    self.assertEqual(report["cost_count"], 0)
+                else:
+                    self.assertIsNone(report["routes"]["a"])
+
+    def test_valid_zero_cost_and_exact_label(self):
+        first = self.data["cases"][0]
+        first["result"].update(choice=" 功能建议", cost_usd=0)
+        result = self.run_cli(json.dumps({**self.data, "cases": [first]}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertIsNone(report["routes"]["a"])
+        self.assertEqual(report["cost_count"], 1)
+        self.assertEqual(report["cost_usd"], 0)
+
+    def test_whitespace_collisions(self):
+        for label in (" 故障", "其他\t", "\u3000功能建议 "):
+            with self.subTest(label=label), self.assertRaises(ValueError):
+                evaluate({**self.data, "labels": self.data["labels"] + [label]}, 0.8)
+        self.data["cases"][1]["id"] = " a "
+        with self.assertRaises(ValueError):
+            evaluate(self.data, 0.8)
 
     def test_summary_and_threshold(self):
         report = evaluate(self.data, 0.8)
@@ -23,6 +89,7 @@ class ReplayTest(unittest.TestCase):
         self.assertAlmostEqual(report["known_cost_usd"], 0.00006)
         self.assertEqual(report["p95_end_to_end_ms"], 800)
         strict = evaluate(self.data, 0.9)
+        self.assertEqual(strict["p95_end_to_end_ms"], 800)
         self.assertEqual(strict["wrong_rate"], 0)
         self.assertEqual(strict["miss_rate"], 2 / 3)
 

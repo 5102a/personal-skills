@@ -6,6 +6,15 @@ import math
 from pathlib import Path
 
 
+def unique_object(pairs):
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("duplicate JSON key")
+        obj[key] = value
+    return obj
+
+
 def number(value):
     return type(value) in (int, float) and math.isfinite(value) and value >= 0
 
@@ -28,19 +37,21 @@ def evaluate(data, threshold):
     labels, other, cases = data.get("labels"), data.get("review_label"), data.get("cases")
     if (not isinstance(labels, list) or not 2 <= len(labels) <= 12
             or not all(isinstance(x, str) and x.strip() for x in labels)
-            or len(set(labels)) != len(labels) or other not in labels):
+            or len({label.strip() for label in labels}) != len(labels) or other not in labels):
         raise ValueError("provide distinct labels including the review label")
     if not isinstance(cases, list) or not cases:
         raise ValueError("provide at least one case")
     allowed = [label for label in labels if label != other]
+    seen_ids = set()
     routes, costs, times = {}, [], []
     wrong = missed = unsafe = eligible = 0
     for case in cases:
         if not isinstance(case, dict) or "expected" not in case:
             raise ValueError("each case needs an expected label or explicit null")
         key, expected, result = case.get("id"), case["expected"], case.get("result")
-        if not isinstance(key, str) or not key.strip() or key in routes:
+        if not isinstance(key, str) or not key.strip() or key.strip() in seen_ids:
             raise ValueError("missing or duplicate request id")
+        seen_ids.add(key.strip())
         if expected is not None and expected not in allowed:
             raise ValueError("unknown expected label (use null for review)")
         if not isinstance(result, dict):
@@ -77,7 +88,8 @@ def main():
     parser.add_argument("--threshold", required=True, type=float)
     args = parser.parse_args()
     try:
-        report = evaluate(json.loads(args.file.read_text(encoding="utf-8")), args.threshold)
+        data = json.loads(args.file.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+        report = evaluate(data, args.threshold)
         print(json.dumps(report, allow_nan=False))
     except (OSError, ValueError, OverflowError) as exc:
         parser.error(str(exc))
