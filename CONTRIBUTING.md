@@ -20,7 +20,7 @@
 
 ### 创建分支
 
-一个分支解决一个问题。建议用 `类型/英文小写短主题`，多词用连字符，例如 `fix/profile-scope`、`feat/skill-selector`。Codex 创建的分支保留 `codex/` 前缀，例如 `codex/docs/contributor-workflow`。避免 `fix/123`、`misc/my_changes` 和含个人信息的名称。
+一个分支解决一个问题。按工作类型命名，格式为 `类型/英文小写短主题`，多词用连字符，不加工具名或作者前缀。例如，修复核验范围用 `fix/profile-scope`，新增选择器用 `feat/skill-selector`，更新分支说明用 `docs/branch-naming`。避免只写编号（`fix/123`）、使用下划线（`docs/branch_naming`）或包含个人信息。
 
 在干净检出中操作。下例假设 `origin` 指向本仓。使用 fork 时，从上游的 `main` 建分支，推送到自己的 fork。
 
