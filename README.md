@@ -1,6 +1,8 @@
 # personal-skills
 
-个人通用 Agent Skills 沉淀仓库，聚焦**跨项目、跨设备、零业务耦合**的高频研发与协作工作流，配套细分分类体系与自动化质量准入门禁，适用于 Claude Code、Codex、OpenCode、Trae 等主流 Agent 客户端。
+这里收录 19 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收和写作。使用前请核对[客户端扫描目录和调用限制](docs/install.md#客户端差异)。
+
+首次使用可先[固定一个提交并安装单个 Skill](docs/install.md)，已有安装可直接[核验版本](docs/install.md#只读核验)或[升级与回退](docs/install.md#升级回退和卸载)。
 
 ## 按任务选择
 
@@ -20,6 +22,7 @@
 personal-skills/
 ├── README.md
 ├── docs/
+│   ├── install.md                # 固定版本、跨机安装与回退
 │   ├── admission-gate.md         # 分类与准入规范
 │   ├── control-partition.md      # 治理边界与风险分级
 │   └── skill-evals.md            # 代表性 Skill 行为评测
@@ -117,7 +120,7 @@ bash scripts/install.sh --uninstall --targets agents open-source-maintainer
 以下为 **Codex 的 PowerShell 示例**，使用 Git 和 Python 3.12。在仓库根目录逐步执行，先确认目标是当前客户端的用户技能目录。其他客户端按其实际扫描路径调整。已有同名目录时，复制会报错并保留原内容。
 
 ```powershell
-$skillRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$skillRoot = Join-Path $HOME '.agents'
 $dest = Join-Path $skillRoot 'skills/open-source-maintainer'
 python -I -B -c "import shutil,sys; shutil.copytree('skills/engineering/open-source-maintainer',sys.argv[1])" "$dest"
 if ($LASTEXITCODE -ne 0) { throw "复制失败，请检查目标目录" }
@@ -159,7 +162,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--profile` 会取并集，省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名和遗留的旧名副本。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
+只检查一个入口时，用 `--skill open-source-maintainer` 代替 `--profile personal`。重复同类选择器会取并集，两种都省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名和遗留的旧名副本。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
 
 ## 质量准入门禁
 
