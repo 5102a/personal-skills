@@ -14,6 +14,18 @@ python -I -B scripts/check_delivery.py --contract assets/examples/requirements.j
 
 第一条检查返回 0。七个项目都要验证包，追加决策把双语指南限定到四个公开项目，另外三个自动列为 `not_applicable`。第二条返回 1，在 `recheck.pub-a` 列出 `guide`，原因是远端检查未跑。删掉 `--project` 还会报缺少其余项目。摘要不符、清单无效、未知范围或 JSON 解析错误返回 2。只采信退出 0 且 `passed` 为真的对应范围，只有 `scope=all` 表示全量。
 
+如果 Windows 检出把 LF 转成 CRLF，首条检查会返回 2。可在含该示例提交的可信仓库中，从本技能目录用 Git Bash 取回原始字节。沿用上面的 `pin`，不按工作区内容重算。这里的提交只用于演示，实际交付用复核方独立提供的版本和摘要。
+
+```bash
+(
+  set -e
+  sample=$(mktemp)
+  trap 'rm -f -- "$sample"' EXIT
+  git cat-file blob eab58a470ede97ccd754f22b41298d00b3d12568:skills/engineering/engineering-controls-auditor/assets/examples/requirements.json > "$sample"
+  python -I -B scripts/check_delivery.py --contract "$sample" --sha256 "$pin" --delivery assets/examples/delivery.json
+)
+```
+
 ## 先定需求，再独立锁定验收版本
 
 1. 委派方维护[清单](../assets/examples/requirements.json)。从已确认的方案提取 `decisions`，每项有稳定的 `id`、决策出处 `source`、适用项目、交付物和要求的检查。同一 ID 从 `revision=1` 连续追加，每版完整替代前版。保留旧快照和修订依据，变更后更新清单 `version`，给受影响任务重新派单。
