@@ -85,6 +85,26 @@ python3 -I -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --he
 
 该步骤与 [PR 工作流](../.github/workflows/skill-gate.yml) 使用同一段命令。仅当退出码为 0、范围与实际变更相符且报告 `META-GATE RESULT: PASS` 才算通过。混合治理和业务 Skill 的差异应报 `mixed_governance_and_skills`。目标版本负责判断改动，候选版本仍须在实际组合上运行完整质量检查。
 
+### 核对实际测试版本
+
+基线检查只判断差异。质量测试要覆盖合入目标分支后的内容。GitHub 的 `pull_request` 作业默认检出合并预览。先对照日志里的检出提交、base、head 与本次评审版本。分支已分叉时，只测试候选 `HEAD` 无法覆盖组合结果。
+
+需要本地复验已有 PR 时，**只在可丢弃的干净克隆中**使用下面的 Bash 命令。`origin` 指向目标仓库。先设置 `PR` 为编号，`base`、`head` 为上一步输出且已核实的两个完整提交号。命令会切换此克隆到分离头指针。预览缺失、任一亲本不符或命令失败时，停止并刷新基线、候选和检查结果。没有 PR 时可在本地预检，合并前仍须核对实际组合。
+
+```bash
+(
+set -euo pipefail
+[[ "$PR" =~ ^[1-9][0-9]*$ ]]
+changes="$(git status --porcelain)"
+test -z "$changes"
+git fetch --no-tags origin "refs/pull/$PR/merge"
+preview="$(git rev-parse --verify 'FETCH_HEAD^{commit}')"
+test "$(git show -s --format=%P "$preview")" = "$base $head"
+git switch --detach "$preview"
+git rev-parse HEAD 'HEAD^{tree}'
+)
+```
+
 ### 完整质量检查
 
 ```bash

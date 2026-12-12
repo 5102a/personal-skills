@@ -12,7 +12,7 @@
 ## 验证回执
 
 - 写明验收条件、应保留的行为和改动前证据。
-- 按[基线复验](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#pr-基线复验)核对目标与候选提交，再执行[完整质量检查](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#完整质量检查)。附实际版本、命令、退出码和脱敏结果。未执行项注明原因。
+- 按[基线复验](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#pr-基线复验)核对目标与候选提交，[确认合并预览](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#核对实际测试版本)后再执行[完整质量检查](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#完整质量检查)。附实际版本、命令、退出码和脱敏结果。未执行项注明原因。
 - 新增或重大修改 Skill 时，附[行为场景](https://github.com/5102a/personal-skills/blob/main/docs/skill-evals.md)的正例、近邻反例及边界例，说明客户端和实际结果。
 
 ## 使用后复验

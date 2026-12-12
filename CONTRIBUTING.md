@@ -31,7 +31,7 @@
 
 ## 3. 本地验证
 
-从仓库根目录按[准入指南](docs/admission-gate.md#三本地运行门禁)执行。复验 PR 时先用[目标分支的元门禁](docs/admission-gate.md#pr-基线复验)检查已提交的差异，再按[完整质量检查](docs/admission-gate.md#完整质量检查)安装依赖并运行严格门禁、仓库回归、安装器及各 Skill 的 Bash 测试。外部候选在无敏感凭据的隔离环境中验证。
+从仓库根目录按[准入指南](docs/admission-gate.md#三本地运行门禁)执行。复验 PR 时先用[目标分支的元门禁](docs/admission-gate.md#pr-基线复验)检查已提交的差异，[核对实际测试版本](docs/admission-gate.md#核对实际测试版本)，再按[完整质量检查](docs/admission-gate.md#完整质量检查)安装依赖并运行严格门禁、仓库回归、安装器及各 Skill 的 Bash 测试。外部候选在无敏感凭据的隔离环境中验证。
 
 记录实际 base、head、命令、退出码和脱敏结果。基线或内容变化时重新验证。审批和合并按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)执行。
 
