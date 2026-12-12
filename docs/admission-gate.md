@@ -32,7 +32,7 @@
 3. **Frontmatter 契约**：`SKILL.md` 必须包含合法 YAML frontmatter，`name` 与目录名完全一致，`description` 长度在 `20 ~ 600` 字符之间且写清用途与触发条件。
 4. **渐进式披露预算**：`SKILL.md` 行数硬上限 **≤ 350 行**（超过 **220 行**触发 Warning，提示将长模板/细则下沉至 `references/`）。
 5. **内部链接完整**：检查 `SKILL.md` 与 `references/` 内各级 Markdown 文件中的相对链接。链接相对于所在文件的目录解析，目标必须存在于当前 Skill 目录内。入口文件也检查反引号中明确指向 `references/`、`scripts/`、`assets/` 的文件引用。围栏代码块不参与检查。未填写的已知脚手架占位内容会被拒绝。
-6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 清单中登记。
+6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 和 `README.zh-CN.md` 目录表首列各登记一次，规范名与相对路径大小写都要匹配。语言切换放在一级标题下首个非空正文行且在前八行内，英文页用 `[简体中文](README.zh-CN.md)`，中文页用 `[English](README.md)`，可并列当前语言。注释和代码示例不算入口。
 
 ### Layer 2：脱耦与安全脱敏门禁（Hard Fail）
 

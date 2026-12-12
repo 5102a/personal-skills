@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import Counter
 import json
 import os
 import re
@@ -209,6 +210,62 @@ def load_local_denylist(repo_root: Path) -> list[tuple[str, re.Pattern[str]]]:
     return patterns
 
 
+def visible_lines(text: str):
+    """Skip comments and code blocks in the catalog's narrow Markdown format."""
+    closing = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if closing:
+            if closing.search(line):
+                closing = None
+            continue
+        opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+        if opening:
+            marker = opening[1]
+            closing = re.compile(r"^ {0,3}" + marker[0] + "{" + str(len(marker)) + r",}[ \t]*$")
+            continue
+        if line.startswith(("    ", "\t")):
+            continue
+        if "<!--" in line:
+            if "-->" not in line.rsplit("<!--", 1)[1]:
+                closing = re.compile("-->")
+            continue
+        block = re.match(r" {0,3}<(pre|script|style|textarea)\b", line, re.I)
+        if block:
+            end = re.compile(r"</" + block[1] + ">", re.I)
+            if not end.search(line):
+                closing = end
+            continue
+        if line.strip():
+            yield number, line.rstrip()
+
+
+def check_indexes(repo: Path, discovered: list[dict[str, str]], errors: list[str]) -> None:
+    expected = Counter((item["name"], item["path"] + "/SKILL.md") for item in discovered)
+    switches = {"README.md": "[简体中文](README.zh-CN.md)", "README.zh-CN.md": "[English](README.md)"}
+    for filename, switch in switches.items():
+        path = repo / filename
+        if not path.is_file():
+            errors.append(f"L1: missing {filename}")
+            continue
+        lines = list(visible_lines(path.read_text(encoding="utf-8", errors="replace")))
+        top = [line for number, line in lines if number <= 8]
+        # Keep the switch on its own line, optionally next to the current language.
+        label = r"(?:\*\*)?(?:English|简体中文)(?:\*\*)?"
+        separator = r"\s*[·|/]\s*"
+        nav = rf"(?:{label}{separator})?{re.escape(switch)}(?:{separator}{label})?"
+        if len(top) < 2 or not top[0].startswith("# ") or not re.fullmatch(nav, top[1]):
+            errors.append(f"L1 [{filename}]: expected visible language switch below title: {switch}")
+        actual = Counter()
+        for _, line in lines:
+            entry = re.match(r"^\|\s*\[(`?)([^`\]]+)\1\]\(([^)]+)\)\s*\|", line)
+            if entry:
+                actual[entry[2], entry[3]] += 1
+        for entry in expected - actual:
+            errors.append(f"L1 [{filename}]: missing catalog entry for {entry}")
+        for entry in actual - expected:
+            errors.append(f"L1 [{filename}]: unexpected or duplicate catalog entry for {entry}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run admission quality gate on personal-skills.")
     parser.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="Repository root")
@@ -229,7 +286,6 @@ def main() -> int:
 
     repo = Path(args.repo).resolve()
     skills_root = repo / "skills"
-    readme_path = repo / "README.md"
     bash_exe, bash_path_style = resolve_bash_runner()
     node_exe = shutil.which("node")
     py_env = python_env()
@@ -387,15 +443,7 @@ def main() -> int:
         elif script_file.suffix == ".py":
             check_python(script_file, rel_posix, errors)
 
-    # L1: Verify README.md indexes every skill path
-    if readme_path.is_file():
-        readme_txt = readme_path.read_text(encoding="utf-8", errors="replace")
-        for item in discovered:
-            expected_link = f"{item['path']}/SKILL.md"
-            if expected_link not in readme_txt:
-                errors.append(f"L1 [README.md]: missing catalog entry for '{expected_link}'")
-    else:
-        errors.append("L1: missing README.md")
+    check_indexes(repo, discovered, errors)
 
     # L3: Import & CLI --help smoke checks for key Python scripts under skills/
     for rel_cli, posix_only in KEY_PYTHON_CLIS:

@@ -20,8 +20,56 @@ class AdmissionGateTest(unittest.TestCase):
         self.repo = Path(directory.name)
         self.skill = self.repo / "skills/engineering/sample"
         self.skill.mkdir(parents=True)
-        (self.repo / "README.md").write_text("[sample](skills/engineering/sample/SKILL.md)", encoding="utf-8")
+        self.write_indexes("sample")
         self.write_skill()
+
+    def write_indexes(self, *names):
+        for filename, switch in (("README.md", "**English** · [简体中文](README.zh-CN.md)"),
+                                 ("README.zh-CN.md", "[English](README.md) · **简体中文**")):
+            catalog = "# Sample\n\n" + switch + "\n\n| Skill | Purpose |\n| --- | --- |\n"
+            for name in names:
+                catalog += f"| [`{name}`](skills/engineering/{name}/SKILL.md) | Example |\n"
+            (self.repo / filename).write_text(catalog, encoding="utf-8")
+
+    def test_both_catalogs_require_exact_visible_entries(self):
+        for filename in ("README.md", "README.zh-CN.md"):
+            path = self.repo / filename
+            page = path.read_text(encoding="utf-8")
+            entry = page.splitlines()[-1]
+            for bad in ("", entry + "\n" + entry, entry.replace("sample/", "Sample/"),
+                        entry.replace("`sample`", "`other`"), entry.replace("/SKILL.md", "/other.md"),
+                        entry + "\n" + entry.replace("sample", "extra"),
+                        entry + "\n" + entry.replace("`", ""),
+                        entry + "\n" + entry.replace("/SKILL.md", "/wrong.md"),
+                        "<pre>\n" + entry + "\n</pre>",
+                        "<!--\n" + entry + "\n-->", "```md\n" + entry + "\n```",
+                        "~~~~\n" + entry + "\n~~~~"):
+                with self.subTest(file=filename, entry=bad):
+                    path.write_text(page.replace(entry, bad), encoding="utf-8")
+                    rc, report = self.run_gate()
+                    self.assertEqual(rc, 1)
+                    self.assertIn(filename, str(report["errors"]))
+            path.unlink()
+            self.assertEqual(self.run_gate()[0], 1)
+            path.write_text(page, encoding="utf-8")
+        self.assertEqual(self.run_gate()[0], 0)
+
+    def test_switch_must_be_visible_and_near_title(self):
+        for filename in ("README.md", "README.zh-CN.md"):
+            path = self.repo / filename
+            page = path.read_text(encoding="utf-8")
+            switch = page.splitlines()[2]
+            for bad in ("", switch.replace("README", "Readme"), switch.replace("](", "](https://example.org/"),
+                        "<!-- " + switch + " -->", "`" + switch + "`", "~~~\n" + switch + "\n~~~",
+                        "    " + switch, switch.replace("[", "!["),
+                        "<!--\n" + switch + "\n-->", "Intro\n" * 20 + switch):
+                with self.subTest(file=filename, switch=bad):
+                    path.write_text(page.replace(switch, bad), encoding="utf-8")
+                    rc, report = self.run_gate()
+                    self.assertEqual(rc, 1)
+                    self.assertIn(filename, str(report["errors"]))
+            path.write_text(page, encoding="utf-8")
+        self.assertEqual(self.run_gate()[0], 0)
 
     def write_skill(self, body="", description="Create the sample artifact when requested."):
         (self.skill / "SKILL.md").write_text(
@@ -123,13 +171,12 @@ class AdmissionGateTest(unittest.TestCase):
             tests.mkdir(parents=True)
             template = (self.skill / "SKILL.md").read_text(encoding="utf-8")
             (other / "SKILL.md").write_text(template.replace("name: sample", f"name: {name}"), encoding="utf-8")
-            with (self.repo / "README.md").open("a", encoding="utf-8") as catalog:
-                catalog.write(f"\n[{name}](skills/engineering/{name}/SKILL.md)")
             (tests / "test_example.py").write_text(
                 f"import unittest\nclass Example(unittest.TestCase):\n    def test_example(self): {body}\n",
                 encoding="utf-8",
             )
 
+        self.write_indexes("sample", "alpha", "beta", "gamma")
         serial_rc, serial = self.run_gate()
         overlap = threading.Event()
         barrier = threading.Barrier(2, action=overlap.set, timeout=5)
