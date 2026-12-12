@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "meta_gate.py"
 
 
@@ -93,6 +95,26 @@ class MetaGateTest(unittest.TestCase):
         (self.repo / "skills/demo/tests/test_example.py").rename(self.repo / "skills/demo/tests/test_moved.py")
         self.commit("fix: move fixture")
         self.assertEqual(self.rules(), set())
+
+    def test_local_pr_recipe_matches_the_trusted_workflow_step(self):
+        root = GATE.parents[1]
+        workflow = yaml.safe_load((root / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8"))
+        steps = workflow["jobs"]["gate"]["steps"]
+        step, = [item for item in steps if "PR_BASE_SHA" in item.get("env", {})]
+        self.assertEqual(step["if"], "github.event_name == 'pull_request'")
+        self.assertEqual(step["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
+        self.assertEqual(step["env"]["PR_HEAD_SHA"], "${{ github.event.pull_request.head.sha }}")
+        install = next(item for item in steps if "pip install" in item.get("run", ""))
+        self.assertLess(steps.index(step), steps.index(install))
+        self.assertFalse(step.get("continue-on-error", False))
+        commands = step["run"].strip()
+        self.assertIn('git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"', commands)
+        self.assertIn('python3 -I -B "$base_gate"', commands)
+        self.assertIn('--base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"', commands)
+        self.assertNotIn("--allow-governance", commands)
+        guide = (root / "docs/admission-gate.md").read_text(encoding="utf-8")
+        self.assertIn(f"\n{commands}\n", guide)
+        self.assertLess(guide.index(commands), guide.index("pip install"))
 
     def test_governance_prefix_does_not_allow_mixed_skill_changes(self):
         self.write("scripts/install.sh", "Changed\n")

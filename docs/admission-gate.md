@@ -62,15 +62,37 @@ CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检�
 
 使用 Python 3.12、Bash 和 Node.js 22。Windows 原生环境可用 Python 3.12 的 `python` 替代 `python3`。安装器测试需要支持 POSIX 软链的 Bash 环境。
 
+复验 PR 时，先用可信来源的下列说明核对目标版本，再安装候选依赖并测试。外部代码须在无敏感凭据的隔离环境中处理。基线检查失败时先解决原因，不能以候选脚本的结果代替。
+
+### PR 基线复验
+
+从仓库根目录用 Bash 运行。先核实并获取可信目标分支及候选提交。下例假设 `origin/main` 是最新目标，`HEAD` 为已提交的候选。使用 fork 时选上游仓库的目标引用。复验已有 PR 时先对照平台公布的两个完整提交号，不能把合并预览提交当成 head。缺少对象、引用过期或差异未提交时，先补齐再检查。Windows 可把 `python3` 换成 Python 3.12 的 `python`。
+
+```bash
+(
+set -euo pipefail
+PR_BASE_SHA="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
+PR_HEAD_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
+GITHUB_WORKSPACE="$(git rev-parse --show-toplevel)"
+printf 'base=%s head=%s\n' "$PR_BASE_SHA" "$PR_HEAD_SHA"
+base_gate="$(mktemp)"
+trap 'rm -f "$base_gate"' EXIT
+git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"
+test -s "$base_gate"
+python3 -I -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
+)
+```
+
+该步骤与 [PR 工作流](../.github/workflows/skill-gate.yml) 使用同一段命令。仅当退出码为 0、范围与实际变更相符且报告 `META-GATE RESULT: PASS` 才算通过。混合治理和业务 Skill 的差异应报 `mixed_governance_and_skills`。目标版本负责判断改动，候选版本仍须在实际组合上运行完整质量检查。
+
+### 完整质量检查
+
 ```bash
 python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 python3 -B scripts/gate.py --strict --jobs 2 --timings
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_install.sh
 bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
-
-# 比较本地分支与已获取的目标分支
-python3 -B scripts/meta_gate.py --base origin/main --head HEAD
 ```
 
 CI 在同一台运行器上用 `--jobs 2` 并行执行独立的 Python 测试目录。每个目录仍在自己的进程中完整发现和运行。脚本测试、Node.js 测试与其余步骤保持原顺序。新增测试请隔离临时目录、端口和用户状态。省略该参数或用 `--jobs 1` 可串行复查。

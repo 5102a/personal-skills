@@ -33,7 +33,8 @@ jobs:
           base_gate="$(mktemp)"
           trap 'rm -f "$base_gate"' EXIT
           git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"
-          python3 -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
+          test -s "$base_gate"
+          python3 -I -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
 
       - name: Set up Node
         uses: actions/setup-node@v4

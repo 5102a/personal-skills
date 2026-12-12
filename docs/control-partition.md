@@ -31,7 +31,29 @@
 | --- | --- | --- | --- |
 | **Low** | 单 Skill 文档/模板、`README.md` | `python3 -B scripts/gate.py --strict` | 常规 PR 审查 |
 | **Medium** | Skill 可执行脚本、测试、依赖清单 | `python3 -B scripts/gate.py --strict` + `meta_gate.py` | 禁止新增抑制/跳过注释或净减少断言 |
-| **High** | 受保护门禁、CI、CODEOWNERS、`install.sh` | `gate.py --strict` + `meta_gate.py` + 实测探针 | 独立治理 PR 与提交 + `@5102a` 审批 |
+| **High** | 受保护门禁、CI、CODEOWNERS、`install.sh` | `gate.py --strict` + `meta_gate.py` + 实测探针 | 独立治理 PR 与提交，按下文由 `@5102a` 审查确认 |
+
+### 单人维护期间如何合并
+
+本流程适用于 `5102a/personal-skills` 的 `main`。所有变更都走 PR。先确认来源，再选择审查路径。维护者要检查完整差异、治理影响和验证回执。
+
+- **本人改动**。`@5102a` 仍是唯一有写权限的维护者，且本人发起并核实了全部改动来源时，可按明确授权使用管理员例外，免除第二人批准。此例外只覆盖维护者自己的工作。GitHub 禁止作者[批准自己的 PR](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews)，平台可能仍显示需要审查。不得伪造批准或修改保护规则来消除提示。
+- **外部贡献、机器人和混合来源**。由有资格的维护者按平台与 CODEOWNERS 要求实际审阅并批准。代推、转开 PR、摘取提交或更换署名均不改变原始来源。来源不明、无人可批或平台不再允许该例外时停止合并。
+
+合并前逐项复核，任何一项缺证都暂停。
+
+1. 确认 PR 已退出草稿且无冲突。记录目标 `main`、PR 的 base、head 和待合并结果。检查来源仓库、作者、逐笔提交和最终差异。按[基线复验](admission-gate.md#pr-基线复验)确认分区和测试判据，治理变更仍需独立 PR、提交和维护者确认。
+2. 核对当前生效保护和规则集。检查本仓 `pull_request` 事件的 `Skill Admission Gate` 工作流及日志，确认 `gate` 实际从该 base 取出元门禁并检查到该 head，完整测试检出了对应的组合提交。只有同名绿灯不足以证明这些条件。所有应执行的步骤及其他检查都须成功，缺报、排队、跳过、取消和失败均阻断。处理完讨论和变更请求。只有缺少第二人批准这一项时才可使用本人例外。
+3. 合入前重读两个分支。只在目标仍是已验基线、候选可快进且 Git 树与已测组合相同时按该例外快进。基线、来源、内容或规则发生变化时重新评审和验证。禁止强推。
+4. 在维护回执记录 PR、来源判断、例外依据、检查链接、最终提交及主线结果。确认平台记录为已合并且主线内容一致。主线检查失败时暂停后续合并，按相同门禁修复或回退。
+
+可用以下只读命令交叉核对，另查分支保护、工作流检出版本与未解决的讨论。将 `PR` 设为当前编号。
+
+```bash
+gh pr view "$PR" -R 5102a/personal-skills --json author,isDraft,baseRefOid,headRefOid,commits,reviewDecision,mergeable,statusCheckRollup
+gh pr checks "$PR" -R 5102a/personal-skills
+gh api "repos/5102a/personal-skills/pulls/$PR" --jq '[.base.sha, .head.sha, .merge_commit_sha]'
+```
 
 ## 4. Red / Green / Dispute 薄契约
 
