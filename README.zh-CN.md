@@ -94,7 +94,7 @@ python -I -B "$dest/scripts/assess.py" .
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
-| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 质量保障体系建设 SOP，从一个用户行为确定风险，用正反样本验证分层检查，再逐步纳入日常回归与验收 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) |
+| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 质量保障体系建设 SOP，从一个用户行为确定风险，用正反样本验证分层检查，再逐步纳入日常回归与验收 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR 门禁引入](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — 前端规范、性能与视觉验收
