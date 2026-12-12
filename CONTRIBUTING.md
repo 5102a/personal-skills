@@ -1,6 +1,6 @@
 # Contributing to personal-skills
 
-欢迎贡献通用、高复用、零业务耦合的 Agent Skill 与工具改进。所有变更均需遵循质量准入门禁与工程控制规范。
+欢迎贡献通用、高复用、零业务耦合的 Agent Skill 与工具改进。首次贡献先查重，再从最新 `main` 建分支。按[准入标准](#2-skill-准入标准)改动并[本地验证](#3-本地验证)，最后[提交和开 PR](#4-pr-规范与-redgreendispute-约定)。
 
 ## 1. 从使用反馈到复验
 
@@ -18,6 +18,17 @@
 
 有跨项目复用价值的 Skill 问题，可用 [Skill 自我演进](skills/meta/skill-evaluator/SKILL.md) 在本地串联实际观察、候选回放和真实复验。对外仅提交已脱敏的复现及结论。
 
+### 创建分支
+
+一个分支解决一个问题。建议用 `类型/英文小写短主题`，多词用连字符，例如 `fix/profile-scope`、`feat/skill-selector`。Codex 创建的分支保留 `codex/` 前缀，例如 `codex/docs/contributor-workflow`。避免 `fix/123`、`misc/my_changes` 和含个人信息的名称。
+
+在干净检出中操作。下例假设 `origin` 指向本仓。使用 fork 时，从上游的 `main` 建分支，推送到自己的 fork。
+
+```bash
+git fetch origin main
+git switch --no-track -c docs/contributor-workflow origin/main
+```
+
 ## 2. Skill 准入标准
 
 完整细则见 [`docs/admission-gate.md`](docs/admission-gate.md)，核心要求如下：
@@ -29,11 +40,18 @@
 
 新增 Skill 时同时更新 README 索引，并在 [行为评测目录](docs/skill-evals.md)为该 Skill 补一行。正例、近邻反例、边界例各一列，每列用 `输入 → 可观察判据`，便于仓库回归测试检查覆盖。
 
+### 写代码和脚本
+
+- 按[对象与职责](docs/skill-naming.md#一眼看懂职责)命名，目录与 YAML 的 `name` 一致。把触发条件和排除场景写进 `description`，例如 `bug-diagnostician` 处理故障排查，单纯评审方案另选。入口保留操作顺序，细节用相对路径链接到本技能的 `references/`。
+- Python 函数用 `snake_case`，参数解析和退出处理留在 `main()`。例如 [分组核验](scripts/skill_profiles.py) 的 `report()` 返回数据或抛出异常，CLI 成功时输出 JSON，非法选择或指纹不符时向标准错误报告并退出 2。核验时不执行客户端副本中的代码。
+- Bash 引用路径变量时加双引号，失败时保留非零状态。按[安装器](scripts/install.sh)的实际行为验收，未知目标返回 1，遇到同名冲突可输出 `[preserve]` 并返回 0。测试还要核对链接目标和原文件内容。
+- 依赖变动同步对应清单和已有锁文件。用合成输入、临时目录和隔离的 `HOME` 测试写入，用 `TemporaryDirectory` 或 `trap` 清理自己创建的资源。日志只留脱敏复现信息，不提交 `__pycache__/`、`*.pyc`、`.DS_Store` 或临时产物。
+
 ## 3. 本地验证
 
 从仓库根目录按[准入指南](docs/admission-gate.md#三本地运行门禁)执行。复验 PR 时先用[目标分支的元门禁](docs/admission-gate.md#pr-基线复验)检查已提交的差异，[核对实际测试版本](docs/admission-gate.md#核对实际测试版本)，再按[完整质量检查](docs/admission-gate.md#完整质量检查)安装依赖并运行严格门禁、仓库回归、安装器及各 Skill 的 Bash 测试。外部候选在无敏感凭据的隔离环境中验证。
 
-记录实际 base、head、命令、退出码和脱敏结果。基线或内容变化时重新验证。审批和合并按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)执行。
+开发时可先用 `python -B -m unittest discover -s tests -p test_skill_profiles.py` 聚焦核验工具。严格门禁 `python -B scripts/gate.py --strict --jobs 2 --timings` 不含仓库级测试和 Bash 行为测试。提交后按上面的完整流程复验。记录实际 base、head、命令、退出码和脱敏结果。失败时附首个偏差和未执行项，基线或内容变化时重新验证。
 
 ### 复现单技能副本损坏
 
@@ -77,10 +95,23 @@ PY
 
 ## 4. PR 规范与 Red/Green/Dispute 约定
 
-1. **单一意图与分区隔离**：业务 Skill 改动与[受保护治理路径](docs/control-partition.md)分开提交并分别开 PR，禁止为让业务 PR 变绿而放宽门禁或添加抑制/跳过注释。
-2. **Red / Green / Dispute**：
-   - **Red**：涉及脚本行为或契约变更时，先给出可复现失败用例或断言。
-   - **Green**：实现最小修复并附上真实执行命令、退出码与关键输出。
-   - **Dispute**：若认为既有门禁规则或测试契约本身有误，先在 PR/Issue 中提出争议并由维护者确认，不直接绕过。
-3. **干净工作区**：确保不提交 `__pycache__/`、`*.pyc`、`.DS_Store` 或临时产物。
-4. **提交风格**：推荐使用 Conventional Commits（如 `feat(skills): ...`、`fix(ui-screenshot-comparator): ...`、`docs: ...`、`chore(harness): ...`）。
+### 提交标题
+
+普通提交建议按 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 写 `type(scope): summary`，范围可省略。用 `feat` 增加能力、`fix` 修正行为、`docs` 更新说明。写明可观察的变化，例如 `fix(profiles): 拒绝未知技能名`，避免 `fix: update`。按需在正文说明原因、风险和恢复办法。破坏性变化在页脚用 `BREAKING CHANGE:` 说明影响。
+
+**治理 PR 单独提交。** 修改[受保护路径](docs/control-partition.md)时，PR 内每笔非合并提交都要以 `chore(harness):`、`ci:` 或 `build(gate):` 开头。例如 `chore(harness): 覆盖副本损坏后的恢复`。只改 PR 标题或写 `test: 补回归` 无法通过。分支名和普通标题属于贡献约定，[元门禁](scripts/meta_gate.py)检查治理前缀时排除合并提交，机器人提交没有身份豁免。保留已发布历史。
+
+### 从提交到合入
+
+1. **Red / Green / Dispute**。改脚本行为或契约先复现失败，再做最小修复，复跑原例和正常近邻。涉及输入、权限或写入时加相应反例。会改变安装状态时附中断、恢复和前后内容核对结果。判据有争议先在 Issue 或 PR 说明并等维护者确认，禁止放宽门禁、削弱断言或添加抑制和跳过注释。
+2. 核对暂存差异后提交，推送分支，按 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)向 `main` 开 PR。治理与业务 Skill 分开提交、分开开 PR。以下示例只提交本指南。
+
+   ```bash
+   git add -- CONTRIBUTING.md
+   git diff --cached --check
+   git diff --cached
+   git commit -m "docs: 说明贡献分支、提交和脚本验证流程"
+   git push -u origin HEAD
+   ```
+
+3. [CI](.github/workflows/skill-gate.yml) 在 PR 上用目标版本的元门禁检查差异，再验证合并预览。确认必需的 `gate` 成功、审查和讨论已处理，按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)合入。合后核对 `main` 的实际提交和检查结果。
