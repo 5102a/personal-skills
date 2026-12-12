@@ -20,7 +20,7 @@ class DeliveryTest(unittest.TestCase):
         self.contract = json.loads((EXAMPLES / "requirements.json").read_bytes())
         self.delivery = json.loads((EXAMPLES / "delivery.json").read_bytes())
 
-    def check(self, expected, *, scope=None, pin=None, delivery=None, plan=False):
+    def check(self, expected, *, scope=None, pin=None, delivery=None, plan=False, binding=None):
         contract = self.folder / "requirements.json"
         candidate = self.folder / "delivery.json"
         contract.write_bytes(json.dumps(self.contract).encode())
@@ -28,6 +28,8 @@ class DeliveryTest(unittest.TestCase):
         digest = pin or hashlib.sha256(contract.read_bytes()).hexdigest()
         before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
         args = ["--project", scope] if scope else []
+        if binding is not None:
+            args.extend(["--assignment-sha256", binding])
         proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--contract", contract,
                                "--sha256", digest, "--assignments" if plan else "--delivery", candidate, *args],
                               cwd=self.folder, capture_output=True, text=True,
@@ -232,3 +234,49 @@ class DeliveryTest(unittest.TestCase):
         self.check(2, plan=True, scope="pub-b", pin="0" * 64)
         self.contract["projects"]["pub-b"]["source"] = ""
         self.check(2, plan=True, scope="pub-b")
+
+    def preflight_pin(self, scope=None):
+        contract, delivery = copy.deepcopy((self.contract, self.delivery))
+        self.plan()
+        pin = self.check(0, plan=True, scope=scope)["assignment_sha256"]
+        self.assertRegex(pin, r"^[0-9a-f]{64}$")
+        self.contract, self.delivery = contract, delivery
+        return pin
+
+    def test_bind_owner_and_decision_sources(self):
+        pin = self.preflight_pin()
+        self.assertEqual(self.check(0)["assignment_binding"], "unbound")
+        self.assertEqual(self.check(0, binding=pin)["assignment_binding"], "matched")
+        task = self.delivery["projects"]["pub-a"]["tasks"]["guide"]
+        for entry, key in ((task, "owner"), (self.contract["projects"]["pub-a"], "source"),
+                           (self.contract["decisions"][1], "source"), (self.contract["decisions"][2], "source")):
+            original = entry[key]
+            entry[key] = "changed"
+            self.assertEqual(self.check(1, binding=pin)["assignment_binding"], "mismatch")
+            entry[key] = original
+        self.check(2, binding="")
+        self.delivery["assignment_sha256"] = pin
+        self.check(1)
+
+    def test_binding_scope_and_failed_plan(self):
+        local = self.preflight_pin("pub-a")
+        whole = self.preflight_pin()
+        self.check(0, scope="pub-a", binding=local)
+        self.check(1, binding=local)
+        self.check(1, scope="pub-a", binding=whole)
+        self.check(1, scope="pub-b", binding=local)
+        self.plan()
+        self.check(2, plan=True, binding=whole)
+        del self.delivery["projects"]["pub-a"]
+        self.assertNotIn("assignment_sha256", self.check(1, plan=True))
+
+    def test_binding_ignores_nonsemantic_order(self):
+        pin = self.preflight_pin()
+        self.contract["decisions"].append(self.contract["decisions"].pop(0))
+        for rule in self.contract["decisions"]:
+            for key in ("checks", "projects", "outputs"):
+                rule[key].reverse()
+        self.delivery["projects"]["pub-a"]["tasks"]["guide"]["outputs"].reverse()
+        self.delivery = json.loads(json.dumps(self.delivery, sort_keys=True))
+        self.assertEqual(self.preflight_pin(), pin)
+        self.check(0, binding=pin)

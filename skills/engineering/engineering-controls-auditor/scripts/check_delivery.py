@@ -172,7 +172,26 @@ def check_receipt(rule, receipt, target, hosted):
     return failures
 
 
-def evaluate(contract, delivery, scope, *, planning=False):
+def assignment_digest(contract, projects, scope):
+    """Canonicalize only validated inputs shared by both phases."""
+    selected = {scope} if scope else set(contract["projects"])
+    tasks = {}
+    for project in selected:
+        assignments = {key: {**task, "outputs": sorted(task["outputs"])}
+                       for key, task in projects[project]["tasks"].items()}
+        tasks[project] = dict(source=contract["projects"][project]["source"], tasks=assignments)
+    history = []
+    for rule in contract["decisions"]:
+        if selected.intersection(rule["projects"]):
+            history.append({**rule, **{k: sorted(rule[k]) for k in ("projects", "checks", "outputs")}})
+    history.sort(key=lambda rule: (rule["id"], rule["revision"]))
+    snapshot = dict(version=contract["version"], scope=scope or "all", decisions=history, projects=tasks)
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def evaluate(contract, delivery, scope, *, planning=False, binding=None):
+    if binding is not None:
+        require(not planning and re.fullmatch(r"[0-9a-f]{64}", binding), "invalid delivery assignment pin")
     rules = effective_decisions(contract, planning)
     targets = contract["projects"]
     hosted = {run for target in targets.values() for run in target.get("runs", {}).values()}
@@ -180,6 +199,8 @@ def evaluate(contract, delivery, scope, *, planning=False):
     report = dict(version=contract["version"], scope=scope or "all", passed=False, projects={}, recheck={})
     if planning:
         report["assignments_valid"] = False
+    else:
+        report["assignment_binding"] = "unbound" if binding is None else "unchecked"
     sections = ("tasks",) if planning else ("tasks", "receipts")
     if not fields(delivery, ("version", "projects")) or delivery["version"] != contract["version"]:
         report["error"] = "wrong version or fields"
@@ -221,6 +242,15 @@ def evaluate(contract, delivery, scope, *, planning=False):
                 result["issues"][key] = failures
         if result["issues"]:
             report["recheck"][project] = list(result["issues"])
+    if not report["recheck"] and (planning or binding is not None):
+        digest = assignment_digest(contract, projects, scope)
+        if planning:
+            report["assignment_sha256"] = digest
+        elif binding == digest:
+            report["assignment_binding"] = "matched"
+        else:
+            report["assignment_binding"] = "mismatch"
+            report["recheck"] = {p: ["@assignment"] for p in report["projects"]}
     report["assignments_valid" if planning else "passed"] = not report["recheck"]
     return report
 
@@ -233,6 +263,7 @@ def main():
     mode.add_argument("--delivery", type=Path, help="verify assignments and delivery evidence")
     mode.add_argument("--assignments", type=Path, help="check task coverage only, before execution")
     parser.add_argument("--project", help="check just this project, never a portfolio result")
+    parser.add_argument("--assignment-sha256", help="independent pin from a successful preflight")
     args = parser.parse_args()
     try:
         raw = args.contract.read_bytes()
@@ -241,7 +272,7 @@ def main():
         planning = args.assignments is not None
         candidate = args.assignments if planning else args.delivery
         delivery = json.loads(candidate.read_bytes(), object_pairs_hook=unique_keys)
-        result = evaluate(contract, delivery, args.project, planning=planning)
+        result = evaluate(contract, delivery, args.project, planning=planning, binding=args.assignment_sha256)
     except (ValueError, OSError, RecursionError) as exc:
         reason = str(exc) if type(exc) is ValueError else "unreadable or invalid JSON"
         print(json.dumps({"passed": False, "error": reason}))
