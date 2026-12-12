@@ -73,6 +73,53 @@ personal-skills/
 
 ## 安装与跨设备同步
 
+从受信任的仓库根目录开始。第一个示例仅安装开源维护 Skill 到 `~/.agents/skills`。请先确认目标客户端会读取该目录。只想试用时可在独立用户目录操作。
+
+### 预览、安装和卸载一个 Skill
+
+在 Bash 中逐步执行。预览不写入目录，也不测试软链权限。看到 `[preserve]` 请先核对同名内容的来源，安装器会保留它。
+
+```bash
+bash scripts/install.sh --dry-run --targets agents project-open-source-gate
+bash scripts/install.sh --targets agents project-open-source-gate
+test -L "$HOME/.agents/skills/project-open-source-gate" && test "$HOME/.agents/skills/project-open-source-gate" -ef skills/engineering/project-open-source-gate
+```
+
+末行退出 0 表示 Bash 看到指向本仓对应目录的软链。重复安装同一链接会显示 `[skip]`。更新仓库后链接指向新内容。接下来[验收客户端](#验收客户端)。
+
+**仅在需要撤销安装时**执行以下两条命令。移动或删除仓库前，先在原位置按名卸载。
+
+```bash
+bash scripts/install.sh --dry-run --uninstall --targets agents project-open-source-gate
+bash scripts/install.sh --uninstall --targets agents project-open-source-gate
+```
+
+只会移除目标路径与本次选择一致的软链，保留源目录、其他 Skill、普通文件和目录。检查输出中的 `Unlinked` 或保留原因。
+
+### Windows 无软链权限时
+
+原生 Git Bash 需要目录软链权限。预览成功后，安装仍可能报 `Operation not permitted`。可以直接停止，或选择独立复制。只在 Git Bash 可见的模拟链接无法证明原生客户端能读取。请勿同时安装多个副本。
+
+以下为 **Codex 的 PowerShell 示例**，使用 Git 和 Python 3.12。在仓库根目录逐步执行，先确认目标是当前客户端的用户技能目录。其他客户端按其实际扫描路径调整。已有同名目录时，复制会报错并保留原内容。
+
+```powershell
+$skillRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
+$dest = Join-Path $skillRoot 'skills/project-open-source-gate'
+python -I -B -c "import shutil,sys; shutil.copytree('skills/engineering/project-open-source-gate',sys.argv[1])" "$dest"
+if ($LASTEXITCODE -ne 0) { throw "复制失败，请检查目标目录" }
+git --no-pager diff --no-index --quiet --no-ext-diff --no-textconv -- skills/engineering/project-open-source-gate "$dest"
+if ($LASTEXITCODE -ne 0) { throw "副本核对失败" }
+python -I -B "$dest/scripts/assess.py" .
+```
+
+最后一条只读命令应输出 JSON，`local.incomplete` 为空。若复制中断或校验失败，先检查目录归属和差异，不要合并覆盖。副本不会随仓库更新，软链安装器也不会卸载副本。升级或停用时，确认归属后将自己的副本移出扫描目录。升级时重新复制并校验，确认新版本正常后再处理旧副本。
+
+### 验收客户端
+
+无论选择哪种方式，都应在目标客户端重新扫描或打开新会话，确认只有一个启用的 `project-open-source-gate` 并核对路径。找不到时先检查客户端实际读取的目录。停用后重新扫描，确认原路径已消失。文件一致和脚本可执行只验证包内容，自动触发效果需另测。
+
+### 其他安装范围
+
 ```bash
 # 查看全部可用分类与 Skill
 ./scripts/install.sh --list
@@ -86,8 +133,6 @@ personal-skills/
 # 仅安装指定 Skill
 ./scripts/install.sh --targets agents,codex grill yagni-ladder js-ts-coding-guidelines
 ```
-
-Windows 原生 Git Bash 安装需要创建目录软链接的权限。权限不足时安装失败。安装器会保留普通文件、普通目录及指向仓库外的同名链接。
 
 整库安装后，可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对所有入口和内容版本。只验证目录，实际触发须在目标客户端确认。脚本不修改安装目录。
 
@@ -104,17 +149,9 @@ python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/sk
 
 ## 质量准入门禁
 
-在仓库根目录使用 Python 3.12、Bash 和 Node.js 22，安装 CI 使用的依赖并运行以下检查。Windows 上可将 `python3` 换成 Python 3.12 的 `python`，软链安装测试需要支持 POSIX 软链的 Bash 环境。
+在仓库根目录按[本地门禁指南](docs/admission-gate.md#三本地运行门禁)准备 Python 3.12、Bash 和 Node.js 22。复验 PR 时先做[可信基线检查](docs/admission-gate.md#pr-基线复验)，核对[实际测试版本](docs/admission-gate.md#核对实际测试版本)，再执行[完整质量检查](docs/admission-gate.md#完整质量检查)。
 
-```bash
-python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
-python3 -B scripts/gate.py --strict
-python3 -B -m unittest discover -s tests -p 'test_*.py'
-bash tests/test_install.sh
-bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
-```
-
-`gate.py` 检查 Skill 结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内 Python、Node.js 单测。仓库级回归与 Bash 测试单独运行。CI 还使用目标分支的元门禁检查 PR 实际提交的变更。详见[准入规范](docs/admission-gate.md)和[行为评测](docs/skill-evals.md)。
+`python3 -B scripts/gate.py --strict` 覆盖结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内 Python、Node.js 测试。CI 在同一运行器上用 `--jobs 2 --timings` 记录套件耗时。仓库级回归、安装器与 Bash 测试单独运行。行为验收见[行为评测](docs/skill-evals.md)。
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
 
@@ -134,7 +171,7 @@ bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "
 | **macOS** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Linux** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Windows (WSL)** | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 |
-| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 受限（依赖 `bash` 与 POSIX 软链） | 完整支持 | 完整支持 | 占用表使用原生 Python `msvcrt` 文件锁，会话脚本需要 Git Bash |
+| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 需要原生软链权限，可[独立复制](#windows-无软链权限时) | 完整支持 | 完整支持 | 占用表使用原生 Python `msvcrt` 文件锁，会话脚本需要 Git Bash |
 
 ## 第三方名称与商标声明
 
