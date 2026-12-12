@@ -1,11 +1,15 @@
 import sys
 import tempfile
 import unittest
+from catalog_names import CURRENT
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import skill_eval
+CLARIFIER = CURRENT["grill"]
+REBASE = CURRENT["single-commit-rebase"]
+SYNC = CURRENT["safe-git-fast-forward-sync"]
 
 
 class SkillEvalTest(unittest.TestCase):
@@ -25,14 +29,14 @@ class SkillEvalTest(unittest.TestCase):
         for _, _, request, criteria in self.cases:
             self.assertTrue(request.strip() and criteria.strip())
             self.assertNotIn(criteria, request)
-        self.assertEqual(skill_eval.manual(self.deck), {"safe-git-fast-forward-sync", "single-commit-rebase"})
+        self.assertEqual(skill_eval.manual(self.deck), {SYNC, REBASE})
         self.assertEqual(self.score(self.answers)["violations"], [])
 
     def test_positive_miss_wrong_neighbor_and_forbidden_automatic_choice(self):
         for match, choice in [
-            (("grill", "positive"), 0),
-            (("grill", "neighbor"), self.choices["grill"]),
-            (("grill", "boundary"), self.choices["single-commit-rebase"]),
+            ((CLARIFIER, "positive"), 0),
+            ((CLARIFIER, "neighbor"), self.choices[CLARIFIER]),
+            ((CLARIFIER, "boundary"), self.choices[REBASE]),
         ]:
             bad = self.answers.copy()
             index = next(i for i, item in enumerate(self.cases) if item[:2] == match)

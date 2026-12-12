@@ -10,15 +10,17 @@
 
 | 分类目录 | 定位与覆盖范围 | 典型示例 |
 | --- | --- | --- |
-| `engineering/` | 跨语言通用工程方法论、需求压测、方案审视、多 Agent 协作与防过度设计 | `grill`, `yagni-ladder`, `design-audit-implement`, `agent-collaboration`, `session-coordination` |
-| `frontend-qa/` | 前端语言规范、Web 性能优化闭环、UI 视觉验收与录制分析 | `js-ts-coding-guidelines`, `browser-perf-optimization`, `ui-screenshot-compare` |
-| `git-workflow/` | Git 分支同步、单提交 rebase、大型脏工作区分桶与提交防错 | `single-commit-rebase`, `safe-git-fast-forward-sync`, `git-dirty-worktree-bucketing` |
-| `writing/` | 通用技术方案、架构文档、RFC/ADR 与工程协作写作风格 | `technical-proposal-writing`, `work-writing-style` |
-| `meta/` | Skill 设计、重构、质量审查与自身治理元能力 | `custom-skill-creator`, `skill-evolution` |
+| `engineering/` | 跨语言通用工程方法论、需求压测、方案审视、多 Agent 协作与防过度设计 | `requirements-clarifier`, `complexity-reviewer`, `design-reviewer`, `worktree-coordinator`, `session-coordinator` |
+| `frontend-qa/` | 前端语言规范、Web 性能优化闭环、UI 视觉验收与录制分析 | `js-ts-reviewer`, `web-performance-optimizer`, `ui-screenshot-comparator` |
+| `git-workflow/` | Git 分支同步、单提交 rebase、大型脏工作区分桶与提交防错 | `single-commit-rebaser`, `fast-forward-synchronizer`, `worktree-change-classifier` |
+| `writing/` | 通用技术方案、架构文档、RFC/ADR 与工程协作写作风格 | `technical-proposal-writer`, `workplace-writer` |
+| `meta/` | Skill 设计、重构、质量审查与自身治理元能力 | `custom-skill-creator`, `skill-evaluator` |
 
 > **分类扩展原则**：有重复出现的实际需求且现有分类均无法自然容纳时，评估新增分类并同步更新 `scripts/gate.py` 白名单。
 
 ---
+
+名称采用[对象与职责命名规范](skill-naming.md)，表中使用迁移后的名称。
 
 ## 二、四层质量准入门禁
 
@@ -112,7 +114,9 @@ git rev-parse HEAD 'HEAD^{tree}'
 ```bash
 (
 set -euo pipefail
-python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
+lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
+if [[ ! -d "${lock%/*}" ]]; then lock=skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt; fi
+python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r "$lock"
 python3 -B scripts/gate.py --strict --jobs 2 --timings
 python3 -B - <<'PY'
 import unittest

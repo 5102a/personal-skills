@@ -42,7 +42,10 @@ jobs:
           node-version: "22"
 
       - name: Install locked gate and screenshot dependencies
-        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
+        run: |
+          lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
+          if [[ ! -d "${lock%/*}" ]]; then lock=skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt; fi
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r "$lock"
 
       - name: Run Skill Quality Gate (strict + full tests)
         env:

@@ -9,7 +9,7 @@ set -euo pipefail
 #   ./scripts/install.sh --uninstall                          # remove symlinks pointing into this repository only
 #   ./scripts/install.sh --targets agents,claude,codex        # install/uninstall for multiple clients
 #   ./scripts/install.sh --category git-workflow,writing      # filter by categories
-#   ./scripts/install.sh grill yagni-ladder                   # filter by skill names
+#   ./scripts/install.sh requirements-clarifier complexity-reviewer                   # filter by skill names
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_DIR="$REPO_ROOT/skills"
@@ -74,6 +74,16 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+# Resolve legacy selectors only to a discovered skill in the same category.
+LEGACY=()
+while IFS=$'\t' read -r category old current; do
+  current="${current%$'\r'}"
+  for part in "$category" "$old" "$current"; do
+    [[ "$part" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] || exit 1
+  done
+  LEGACY+=("$category/$old:$category/$current")
+done < "$REPO_ROOT/scripts/skill-names.tsv"
+
 MATCHED=()
 if [[ ${#SELECTED[@]} -gt 0 ]]; then
   for want in "${SELECTED[@]}"; do
@@ -86,6 +96,20 @@ if [[ ${#SELECTED[@]} -gt 0 ]]; then
         break
       fi
     done
+    if [[ "$found" -eq 0 ]]; then
+      for pair in "${LEGACY[@]}"; do
+        former="${pair%:*}"
+        [[ "$want" == "$former" || "$want" == "${former#*/}" ]] || continue
+        for item in "${ALL_PATHS[@]}"; do
+          if [[ "$item" == "${pair#*:}" ]]; then
+            MATCHED+=("$item")
+            echo "Renamed: $former -> $item" >&2
+            found=1
+            break
+          fi
+        done
+      done
+    fi
     if [[ "$found" -eq 0 ]]; then
       echo "Skip unknown skill: $want" >&2
     fi
@@ -103,6 +127,18 @@ elif [[ -n "$CATEGORIES" ]]; then
   done
 else
   MATCHED=("${ALL_PATHS[@]}")
+fi
+
+# Only an explicit uninstall may drop old links. The same literal
+# target check below protects unrelated and external symlinks.
+if [[ "$UNINSTALL" -eq 1 ]]; then
+  for item in "${MATCHED[@]}"; do
+    for pair in "${LEGACY[@]}"; do
+      if [[ "${pair#*:}" == "$item" ]]; then
+        MATCHED+=("${pair%:*}")
+      fi
+    done
+  done
 fi
 
 IFS=',' read -ra TARGET_LIST <<< "$TARGETS"

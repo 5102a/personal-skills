@@ -90,13 +90,19 @@ SKIPPED_TESTS_RE = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.M)
 # Tuple of (relative_path, posix_only).
 KEY_PYTHON_CLIS: tuple[tuple[str, bool], ...] = (
     ("skills/frontend-qa/ui-screenshot-compare/scripts/compare_ui.py", False),
+    ("skills/frontend-qa/ui-screenshot-comparator/scripts/compare_ui.py", False),
     ("skills/frontend-qa/ui-screenshot-compare/scripts/calibrate.py", False),
+    ("skills/frontend-qa/ui-screenshot-comparator/scripts/calibrate.py", False),
     ("skills/frontend-qa/ui-screenshot-compare/scripts/check_prerequisites.py", False),
+    ("skills/frontend-qa/ui-screenshot-comparator/scripts/check_prerequisites.py", False),
     ("skills/meta/custom-skill-creator/scripts/validate_skill.py", False),
     ("skills/meta/custom-skill-creator/scripts/scaffold_skill.py", False),
     ("skills/engineering/agent-collaboration/scripts/agent-collaboration.py", False),
+    ("skills/engineering/worktree-coordinator/scripts/agent-collaboration.py", False),
     ("skills/meta/skill-evolution/scripts/evidence.py", False),
+    ("skills/meta/skill-evaluator/scripts/evidence.py", False),
     ("skills/git-workflow/git-dirty-worktree-bucketing/scripts/bucket.py", False),
+    ("skills/git-workflow/worktree-change-classifier/scripts/bucket.py", False),
 )
 
 

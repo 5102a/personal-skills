@@ -1,0 +1,16 @@
+engineering	agent-collaboration	worktree-coordinator
+engineering	ai-native-engineering-control	engineering-controls-auditor
+engineering	design-audit-implement	design-reviewer
+engineering	grill	requirements-clarifier
+engineering	project-open-source-gate	open-source-maintainer
+engineering	session-coordination	session-coordinator
+engineering	yagni-ladder	complexity-reviewer
+frontend-qa	browser-perf-optimization	web-performance-optimizer
+frontend-qa	js-ts-coding-guidelines	js-ts-reviewer
+frontend-qa	ui-screenshot-compare	ui-screenshot-comparator
+git-workflow	git-dirty-worktree-bucketing	worktree-change-classifier
+git-workflow	safe-git-fast-forward-sync	fast-forward-synchronizer
+git-workflow	single-commit-rebase	single-commit-rebaser
+meta	skill-evolution	skill-evaluator
+writing	technical-proposal-writing	technical-proposal-writer
+writing	work-writing-style	workplace-writer
