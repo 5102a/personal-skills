@@ -12,6 +12,8 @@ GitHub Actions publishes one summary. Two reviewers independently read the visib
 
 The checks are static. A pending result requires a maintainer to investigate. Comments do not count as votes.
 
+For example, two roles may flag the same missing file on the same line. An identical finding can appear under both roles and count once in the total.
+
 ### Adjust the roles
 
 Edit the [role definitions](../.github/scripts/pr-review-roles.json) in a separate change. Keep the repository identifier and the three keys above. Change each role’s display name and focus as needed. Reviews use the base revision, so a PR cannot change its own review rules.
@@ -29,6 +31,8 @@ GitHub Actions 发布一份汇总。两名评审各自阅读可见差异，每�
 | 修复复验（`verification`） | 只有新提交的两路初审均未发现新问题时，才对照符合条件的原意见与修复差异。证据不足时保持讨论开放。 |
 
 以上均为静态检查。结果待定时，由维护者补充核查。评论不计作投票。
+
+例如，两名评审可能在同一行指出同一个文件缺失。完全相同的意见可以同时归在两个角色下，在汇总中只计一次。
 
 ### 调整角色
 
