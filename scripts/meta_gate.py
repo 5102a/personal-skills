@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -31,6 +32,9 @@ PROTECTED_EXACT_PATHS = {
 }
 PROTECTED_PREFIXES = (".github/workflows/", "tests/")
 
+CHANGE_TYPE = r"(?:feat|fix|docs|refactor|test|chore|ci|build|perf|style|revert)"
+BRANCH_RE = re.compile(rf"{CHANGE_TYPE}/(?=[a-z0-9-]*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*")
+SUBJECT_RE = re.compile(rf"{CHANGE_TYPE}(?:\((?!\s*\))[^()\r\n]+\))?!?: \S.*")
 GOVERNANCE_SUBJECT_RE = re.compile(r"^(?:chore\(harness\)|ci|build\(gate\)):")
 
 CODE_SUFFIXES = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".sh"}
@@ -66,6 +70,18 @@ def run_git(repo: Path, args: list[str]) -> str:
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
     return res.stdout.decode("utf-8", errors="surrogateescape")
+
+
+def pr_titles(repo: Path, base: str, head: str) -> list[tuple[str, str]]:
+    # %s folds consecutive lines and drops empty titles. Inspect the actual
+    # first line of each message, keeping even empty commits in the range.
+    history = run_git(repo, ["log", "--no-merges", "-z", "--format=%H %B", f"{base}..{head}", "--"])
+    titles = []
+    for record in history.split("\0"):
+        if record:
+            oid, _, body = record.partition(" ")
+            titles.append((oid, body.partition("\n")[0].removesuffix("\r")))
+    return titles
 
 
 def is_protected_path(rel_path: str) -> bool:
@@ -153,21 +169,25 @@ def main() -> int:
         action="store_true",
         help="Explicitly allow protected governance path changes and assertion count adjustments",
     )
+    parser.add_argument("--branch", default=os.environ.get("PR_HEAD_REF"),
+                        help="Exact PR source branch short name (default: PR_HEAD_REF)")
     parser.add_argument("--json", action="store_true", help="Output JSON report")
     args = parser.parse_args()
 
+    if args.branch is None:
+        parser.error("supply --branch or PR_HEAD_REF")
     repo = Path(args.repo).resolve()
     try:
         merge_base = run_git(repo, ["merge-base", args.base, args.head]).strip()
         rev_range = f"{merge_base}..{args.head}"
         changes = changed_paths(repo, rev_range)
-        subjects_raw = run_git(repo, ["log", "--no-merges", "--format=%s", f"{args.base}..{args.head}"])
+        commits = pr_titles(repo, args.base, args.head)
     except RuntimeError as exc:
         print(f"META-GATE ERROR: {exc}", file=sys.stderr)
         return 2
 
     changed_files = sorted({path for _, old_path, new_path in changes for path in (old_path, new_path)})
-    commit_subjects = [line.strip() for line in subjects_raw.splitlines() if line.strip()]
+    commit_subjects = [subject for _, subject in commits]
 
     governance_commits_valid = bool(commit_subjects) and all(
         GOVERNANCE_SUBJECT_RE.match(subj) for subj in commit_subjects
@@ -175,6 +195,18 @@ def main() -> int:
     governance_authorized = args.allow_governance or governance_commits_valid
 
     violations: list[dict[str, str]] = []
+
+    if not BRANCH_RE.fullmatch(args.branch):
+        violations.append({
+            "rule": "invalid_branch", "files": "PR head",
+            "detail": "Expected type/lowercase-topic with one slash and at least one letter in the topic.",
+        })
+    for oid, title in commits:
+        if not SUBJECT_RE.fullmatch(title):
+            violations.append({
+                "rule": "invalid_commit_title", "files": oid,
+                "detail": "Expected type(scope): summary; scope is optional.",
+            })
 
     # 1. Protected path tampering check
     protected_touched = [p for p in changed_files if is_protected_path(p)]
@@ -185,7 +217,7 @@ def main() -> int:
             "detail": (
                 "Protected gate/governance paths modified without --allow-governance "
                 f"or governance commit prefix (chore(harness): / ci: / build(gate):). "
-                f"Commits: {commit_subjects or ['<none>']}"
+                "Check each non-merge commit."
             ),
         })
 
@@ -272,6 +304,7 @@ def main() -> int:
             "violations": violations,
         }, ensure_ascii=False, indent=2))
     else:
+        print(f"PR format: checked branch and {len(commits)} non-merge commit(s)")
         print(f"Meta-gate range: {rev_range} ({len(changed_files)} files changed)")
         if violations:
             print(f"\nViolations ({len(violations)}):")

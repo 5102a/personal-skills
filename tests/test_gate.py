@@ -39,6 +39,21 @@ class AdmissionGateTest(unittest.TestCase):
             result = gate.main()
         return result, json.loads(output.getvalue()) if json_output else output.getvalue()
 
+    def test_python_function_names_and_syntax(self):
+        scripts = self.repo / "scripts"
+        scripts.mkdir()
+        for folder in (self.skill, scripts):
+            with self.subTest(folder=folder):
+                source = folder / "example.py"
+                source.write_text("async def badName(): pass\n", encoding="utf-8")
+                result, report = self.run_gate()
+                self.assertEqual(result, 1)
+                self.assertIn("snake_case", str(report))
+                source.write_text("def broken(: pass\n", encoding="utf-8")
+                self.assertIn("Python syntax error", str(self.run_gate()[1]))
+                source.write_text("def _read_v2(): pass\nclass Example:\n    def setUp(self): pass\n", encoding="utf-8")
+                self.assertEqual(self.run_gate()[0], 0)
+
     def test_sensitive_lines_do_not_reach_either_output(self):
         fake = "ghp_" + "Z" * 24
         self.write_skill(f"{fake} gpt-5.4")
