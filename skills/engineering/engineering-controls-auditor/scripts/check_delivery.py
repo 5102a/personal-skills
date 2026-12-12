@@ -71,13 +71,16 @@ def validate_target(target):
         require(history[-1]["commit"] == target["commit"], "history must end at the pinned target")
 
 
-def effective_decisions(contract):
+def effective_decisions(contract, planning):
     require(fields(contract, ("version", "projects", "decisions")) and name(contract["version"]),
             "invalid contract version or fields")
     targets = contract["projects"]
     require(isinstance(targets, dict) and targets and "all" not in targets and all(map(name, targets)), "invalid projects")
     for target in targets.values():
-        validate_target(target)
+        if planning:
+            require(fields(target, ("source",)) and reference(target["source"]), "invalid project source")
+        else:
+            validate_target(target)
     require(isinstance(contract["decisions"], list), "invalid decisions")
     current = {}
     for rule in contract["decisions"]:
@@ -96,6 +99,8 @@ def effective_decisions(contract):
     for project, target in targets.items():
         checks = {check for rule in current.values() if project in rule["projects"] for check in rule["checks"]}
         require(checks, "project without active decisions")
+        if planning:
+            continue
         remote = {key for key in checks if key.startswith("remote:")}
         runs = target.get("runs", {})
         require(fields(runs, remote) and all(map(reference, runs.values())), "unbound remote runs")
@@ -120,18 +125,24 @@ def verify_history(target, project):
     return True
 
 
-def compare(rule, task, receipt, target, hosted):
-    sha = target["commit"]
+def check_assignment(rule, task):
     if not fields(task, ("revision", "owner", "outputs")) or not name(task["owner"]):
         return ["missing or invalid assignment"]
+    if not positive(task["revision"]) or task["revision"] != rule["revision"]:
+        return ["stale decision"]
+    if not distinct(task["outputs"]) or set(task["outputs"]) != set(rule["outputs"]):
+        return ["wrong assigned outputs"]
+    return []
+
+
+def check_receipt(rule, receipt, target, hosted):
+    sha = target["commit"]
     if not fields(receipt, ("revision", "commit", "outputs", "checks")):
         return ["missing or invalid receipt"]
-    if any(not positive(x["revision"]) or x["revision"] != rule["revision"] for x in (task, receipt)):
+    if not positive(receipt["revision"]) or receipt["revision"] != rule["revision"]:
         return ["stale decision"]
     if receipt["commit"] != sha:
         return ["wrong delivery commit"]
-    if not distinct(task["outputs"]) or set(task["outputs"]) != set(rule["outputs"]):
-        return ["wrong assigned outputs"]
     if not fields(receipt["outputs"], rule["outputs"]) or not all(map(reference, receipt["outputs"].values())):
         return ["missing or unreferenced outputs"]
     if len(set(receipt["outputs"].values())) != len(rule["outputs"]):
@@ -161,14 +172,17 @@ def compare(rule, task, receipt, target, hosted):
     return failures
 
 
-def evaluate(contract, delivery, scope):
-    rules = effective_decisions(contract)
+def evaluate(contract, delivery, scope, *, planning=False):
+    rules = effective_decisions(contract, planning)
     targets = contract["projects"]
     hosted = {run for target in targets.values() for run in target.get("runs", {}).values()}
     require(scope is None or scope in targets, "unknown project scope")
     report = dict(version=contract["version"], scope=scope or "all", passed=False, projects={}, recheck={})
+    if planning:
+        report["assignments_valid"] = False
+    sections = ("tasks",) if planning else ("tasks", "receipts")
     if not fields(delivery, ("version", "projects")) or delivery["version"] != contract["version"]:
-        report["error"] = "wrong delivery version or fields"
+        report["error"] = "wrong version or fields"
         report["recheck"] = {project: ["@version"] for project in targets if not scope or scope == project}
         return report
     projects = delivery["projects"]
@@ -178,31 +192,36 @@ def evaluate(contract, delivery, scope):
     for project, target in targets.items():
         if scope and project != scope:
             continue
-        result = dict(stage=target["stage"], commit=target["commit"], requirements={}, issues={})
+        result = dict(requirements={}, issues={})
+        if not planning:
+            result.update(stage=target["stage"], commit=target["commit"])
         report["projects"][project] = result
         entry = projects.get(project)
         active = {k for k, rule in rules.items() if project in rule["projects"]}
-        keys = {"tasks", "receipts"} | (target.keys() & {"merges", "pr"})
-        if not fields(entry, keys) or not verify_history(target, entry):
-            result["issues"]["@target"] = ["missing project, wrong PR or inconsistent merge history"]
+        keys = set(sections) | (target.keys() & {"merges", "pr"})
+        if not fields(entry, keys) or (not planning and not verify_history(target, entry)):
+            reason = "missing project or unexpected fields" if planning else "missing project, wrong PR or inconsistent merge history"
+            result["issues"]["@target"] = [reason]
         if not isinstance(entry, dict):
             entry = {}
-        for key in ("tasks", "receipts"):
+        for key in sections:
             if not fields(entry.get(key), active):
                 result["issues"]["@" + key] = ["incorrect requirement set"]
         for key, rule in rules.items():
             if key not in active:
                 result["requirements"][key] = "not_applicable"
                 continue
-            task, receipt = (entry[k].get(key) if isinstance(entry.get(k), dict) else None
-                             for k in ("tasks", "receipts"))
-            failures = compare(rule, task, receipt, target, hosted)
-            result["requirements"][key] = "incomplete" if failures else "pass"
+            items = {k: entry[k].get(key) if isinstance(entry.get(k), dict) else None for k in sections}
+            failures = check_assignment(rule, items["tasks"])
+            if not planning:
+                failures.extend(check_receipt(rule, items["receipts"], target, hosted))
+            success = "assigned" if planning else "pass"
+            result["requirements"][key] = "incomplete" if failures else success
             if failures:
                 result["issues"][key] = failures
         if result["issues"]:
             report["recheck"][project] = list(result["issues"])
-    report["passed"] = not report["recheck"]
+    report["assignments_valid" if planning else "passed"] = not report["recheck"]
     return report
 
 
@@ -210,21 +229,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--contract", required=True, type=Path)
     parser.add_argument("--sha256", required=True, help="independently supplied SHA-256 of the contract bytes")
-    parser.add_argument("--delivery", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--delivery", type=Path, help="verify assignments and delivery evidence")
+    mode.add_argument("--assignments", type=Path, help="check task coverage only, before execution")
     parser.add_argument("--project", help="check just this project, never a portfolio result")
     args = parser.parse_args()
     try:
         raw = args.contract.read_bytes()
         require(hashlib.sha256(raw).hexdigest() == args.sha256, "contract digest mismatch")
         contract = json.loads(raw, object_pairs_hook=unique_keys)
-        delivery = json.loads(args.delivery.read_bytes(), object_pairs_hook=unique_keys)
-        result = evaluate(contract, delivery, args.project)
+        planning = args.assignments is not None
+        candidate = args.assignments if planning else args.delivery
+        delivery = json.loads(candidate.read_bytes(), object_pairs_hook=unique_keys)
+        result = evaluate(contract, delivery, args.project, planning=planning)
     except (ValueError, OSError, RecursionError) as exc:
         reason = str(exc) if type(exc) is ValueError else "unreadable or invalid JSON"
         print(json.dumps({"passed": False, "error": reason}))
         return 2
     print(json.dumps(result, sort_keys=True))
-    return 0 if result["passed"] else 1
+    return 0 if result["assignments_valid" if planning else "passed"] else 1
 
 
 if __name__ == "__main__":

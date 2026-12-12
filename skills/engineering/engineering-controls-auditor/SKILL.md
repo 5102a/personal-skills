@@ -76,6 +76,8 @@ description: 项目级 AI 工程治理体检、建设、改造及反复返工的
 
 ### Stage 3 改造计划与确认
 
+多项目或有追加决策时，派单前按 `references/delivery.md` 用 `scripts/check_delivery.py --assignments` 核对当前修订、适用项目、负责人和交付物。此时不作交付结论。
+
 按以下优先级排序，输出最小改造计划，每步写明改动文件、风险等级、验收命令：
 
 1. 防改闸类缺口（评分标尺只读、元门禁）与执行安全缺口（致命三角、凭据暴露），优先级最高。
@@ -99,7 +101,7 @@ description: 项目级 AI 工程治理体检、建设、改造及反复返工的
 
 ### Stage 6 交付与校准登记
 
-多项目或有追加决策时，按 [交付核验](references/delivery.md) 将方案中的适用需求映射到任务书和回执，用 `scripts/check_delivery.py` 只读核对版本、缺项和复验范围。
+多项目或有追加决策时，按 [交付核验](references/delivery.md) 用 `scripts/check_delivery.py --delivery` 对照独立锁定的目标版本、运行证据与回执，列出缺项和复验范围。
 
 使用 `assets/templates/assessment-report.md` 的交付段，列出已落地项、未落地项及原因、仍为 `[待验推演]` 的假设与建议的校准指标（线上逃逸缺陷率、单次有效变更综合成本）。
 

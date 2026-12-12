@@ -20,7 +20,7 @@ class DeliveryTest(unittest.TestCase):
         self.contract = json.loads((EXAMPLES / "requirements.json").read_bytes())
         self.delivery = json.loads((EXAMPLES / "delivery.json").read_bytes())
 
-    def check(self, expected, *, scope=None, pin=None, delivery=None):
+    def check(self, expected, *, scope=None, pin=None, delivery=None, plan=False):
         contract = self.folder / "requirements.json"
         candidate = self.folder / "delivery.json"
         contract.write_bytes(json.dumps(self.contract).encode())
@@ -29,13 +29,18 @@ class DeliveryTest(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in self.folder.iterdir()}
         args = ["--project", scope] if scope else []
         proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--contract", contract,
-                               "--sha256", digest, "--delivery", candidate, *args],
+                               "--sha256", digest, "--assignments" if plan else "--delivery", candidate, *args],
                               cwd=self.folder, capture_output=True, text=True,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.assertEqual(proc.returncode, expected, proc.stderr or proc.stdout)
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.iterdir()})
         report = json.loads(proc.stdout)
-        self.assertIs(report["passed"], expected == 0)
+        if plan:
+            self.assertIs(report["passed"], False)
+            if expected != 2:
+                self.assertIs(report["assignments_valid"], expected == 0)
+        else:
+            self.assertIs(report["passed"], expected == 0)
         return report
 
     def test_scoped_delivery_and_replaced_decision(self):
@@ -180,3 +185,50 @@ class DeliveryTest(unittest.TestCase):
         entry["pr"] = 17
         del self.delivery["projects"]["pub-c"]["receipts"]["guide"]["checks"]["remote:gate"]
         self.assertIn("guide", self.check(1)["recheck"]["pub-c"])
+
+    def plan(self):
+        for project in self.contract["projects"].values():
+            source = project["source"]
+            project.clear()
+            project["source"] = source
+        for project in self.delivery["projects"].values():
+            tasks = project["tasks"]
+            project.clear()
+            project["tasks"] = tasks
+
+    def test_preflight_is_never_a_delivery(self):
+        targets = copy.deepcopy(self.contract)
+        self.plan()
+        report = self.check(0, plan=True)
+        self.assertEqual(report["scope"], "all")
+        projects = report["projects"]
+        self.assertEqual(sum(p["requirements"]["guide"] == "assigned" for p in projects.values()), 4)
+        self.assertEqual(projects["local-a"]["requirements"]["guide"], "not_applicable")
+        self.check(2)
+        self.contract = targets
+        self.check(1)
+        self.check(2, plan=True)
+
+    def test_preflight_requires_explicit_coverage_and_owner(self):
+        self.plan()
+        tasks = self.delivery["projects"]["pub-a"]["tasks"]
+        guide = tasks.pop("guide")
+        self.assertIn("guide", self.check(1, plan=True)["recheck"]["pub-a"])
+        for key, value in (("outputs", ["readme-en"]), ("revision", 1), ("owner", "")):
+            tasks["guide"] = {**guide, key: value}
+            self.assertIn("guide", self.check(1, plan=True)["recheck"]["pub-a"])
+        tasks["guide"] = guide
+        self.delivery["projects"]["local-a"]["tasks"]["guide"] = guide
+        self.assertIn("@tasks", self.check(1, plan=True)["recheck"]["local-a"])
+
+    def test_preflight_independent_pin_and_scope(self):
+        self.plan()
+        self.delivery["projects"] = {"pub-b": self.delivery["projects"]["pub-b"]}
+        self.assertIn("pub-a", self.check(1, plan=True)["recheck"])
+        self.assertEqual(self.check(0, plan=True, scope="pub-b")["scope"], "pub-b")
+        self.delivery["version"] = "r1"
+        self.check(1, plan=True, scope="pub-b")
+        self.delivery["version"] = "r2"
+        self.check(2, plan=True, scope="pub-b", pin="0" * 64)
+        self.contract["projects"]["pub-b"]["source"] = ""
+        self.check(2, plan=True, scope="pub-b")

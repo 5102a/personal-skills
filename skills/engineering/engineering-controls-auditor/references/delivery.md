@@ -32,6 +32,27 @@ python -I -B scripts/check_delivery.py --contract assets/examples/requirements.j
 2. 复核方从独立版本记录补全 `projects`。每个目标给出出处和实际验收的完整提交 ID。分配时可先记录目标阶段，待提交和运行产生后再冻结验收快照。将清单和其原始字节 SHA-256 通过受控渠道提供给验收方。使用可信版本的检查器；不要用候选随附的清单或现场计算的候选摘要自证。
 3. 执行方按[交付样例](../assets/examples/delivery.json)填写相同版本。项目内 `tasks` 和 `receipts` 按适用需求 ID 一一对应，均给出当前修订号。任务写负责人代号及全部交付物名，回执写提交、各交付物的独立引用和每项检查结果。沿用原会话的命令、退出码与关键输出，引用指向脱敏的证据条目。禁止填凭据或个人信息。
 
+## 派单前检查覆盖
+
+先取委派方独立固定的需求清单和摘要。清单沿用上述 `version` 和 `decisions`，每个项目此时只写 `source`。任务文件也带版本，各项目只填 `tasks`，不预填提交、运行号或验收结果。以下 Bash 示例从技能目录运行，仅在临时文件中模拟两份输入。
+
+```bash
+(
+  set -e
+  plan=$(mktemp)
+  trap 'rm -f -- "$plan"' EXIT
+  tasks=$(mktemp)
+  trap 'rm -f -- "$plan" "$tasks"' EXIT
+  printf '%s\n' '{"version":"r1","projects":{"pub-a":{"source":"brief-a"}},"decisions":[{"id":"guide","revision":1,"source":"decision-1","projects":["pub-a"],"outputs":["readme-en","readme-zh"],"checks":["local:links"]}]}' > "$plan"
+  printf '%s\n' '{"version":"r1","projects":{"pub-a":{"tasks":{"guide":{"revision":1,"owner":"team-1","outputs":["readme-en","readme-zh"]}}}}}' > "$tasks"
+  python -I -B scripts/check_delivery.py --contract "$plan" --sha256 3887759addd197ce12540072c6d640e4ddfbdfe41a6d3a7d47ac0f0d831b8285 --assignments "$tasks"
+)
+```
+
+下发整批任务前要求退出 0、`scope=all` 和 `assignments_valid=true`。只在任务文件中删去 `"readme-zh"` 及前面的逗号，重跑会返回 1 并指出 `pub-a` 缺少 `guide` 的交付物。新决策替代旧版后重新固定清单，移除已不适用的指派再验全量。局部核对可加 `--project pub-a`。
+
+预检只核对覆盖和负责人代号等字段，无法确认负责人实际接单。合格项标为 `assigned`，顶层 `passed` 始终为假。正式验收要用另行固定的完整目标清单和 `--delivery`，两种模式互斥。分别保存两份快照，复核方核对派单到交付之间的决策变化。
+
 ## 如何选目标和检查
 
 - `local` 只验本地提交。`pr` 同时固定正整数 `pr` 和实际受测版本（例如组合提交）。如仅要求本地等效验证，也保留 PR 编号。
