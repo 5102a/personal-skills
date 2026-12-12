@@ -26,9 +26,12 @@ class AdmissionGateTest(unittest.TestCase):
     def write_indexes(self, *names):
         for filename, switch in (("README.md", "**English** · [简体中文](README.zh-CN.md)"),
                                  ("README.zh-CN.md", "[English](README.md) · **简体中文**")):
-            catalog = "# Sample\n\n" + switch + "\n\n| Skill | Purpose |\n| --- | --- |\n"
+            title, columns = (("Skill catalog", "Purpose | Resources") if filename == "README.md"
+                              else ("技能清单", "用途 | 配套资源"))
+            catalog = (f"# Sample\n\n{switch}\n\n## {title}\n\n### 1. `engineering/` — Example\n"
+                       f"| Skill | {columns} |\n| --- | --- | --- |\n")
             for name in names:
-                catalog += f"| [`{name}`](skills/engineering/{name}/SKILL.md) | Example |\n"
+                catalog += f"| [`{name}`](skills/engineering/{name}/SKILL.md) | Example | Files |\n"
             (self.repo / filename).write_text(catalog, encoding="utf-8")
 
     def test_both_catalogs_require_exact_visible_entries(self):
@@ -54,12 +57,39 @@ class AdmissionGateTest(unittest.TestCase):
             path.write_text(page, encoding="utf-8")
         self.assertEqual(self.run_gate()[0], 0)
 
+    def test_catalog_boundary_and_header(self):
+        for filename in ("README.md", "README.zh-CN.md"):
+            path = self.repo / filename
+            page = path.read_text(encoding="utf-8")
+            entry = page.splitlines()[-1]
+            outside = "\n## Platform\n\n| OS | Version |\n| --- | --- |\n"
+            path.write_text(page + outside + "| [macOS](https://example.org/) | 1 |\n", encoding="utf-8")
+            self.assertEqual(self.run_gate()[0], 0)
+            for bad in (page.replace(entry, "") + outside + entry,
+                        page.replace("| Skill |", "| Other |"),
+                        page.replace("| --- |", "| N/A |"),
+                        page.replace("engineering/`", "writing/`"),
+                        page + "  " + entry, page + "**" + entry + "**", page + entry.replace("[", "**[").replace(") |", ")** |"),
+                        page + entry.replace("Example |", "|")):
+                with self.subTest(file=filename, malformed=bad):
+                    path.write_text(bad, encoding="utf-8")
+                    self.assertEqual(self.run_gate()[0], 1)
+            path.write_text(page, encoding="utf-8")
+            renamed = path.with_name(filename.lower())
+            path.rename(renamed)
+            self.assertEqual(self.run_gate()[0], 1)
+            renamed.rename(path)
+
     def test_switch_must_be_visible_and_near_title(self):
         for filename in ("README.md", "README.zh-CN.md"):
             path = self.repo / filename
             page = path.read_text(encoding="utf-8")
             switch = page.splitlines()[2]
-            for bad in ("", switch.replace("README", "Readme"), switch.replace("](", "](https://example.org/"),
+            path.write_text(page.replace(switch, switch + " <!-- nav -->"), encoding="utf-8")
+            self.assertEqual(self.run_gate()[0], 0)
+            current, other = ("English", "简体中文") if filename == "README.md" else ("简体中文", "English")
+            for bad in ("Intro <!-- note -->\n" + switch, switch.replace(current, other),
+                        "", switch.replace("README", "Readme"), switch.replace("](", "](https://example.org/"),
                         "<!-- " + switch + " -->", "`" + switch + "`", "~~~\n" + switch + "\n~~~",
                         "    " + switch, switch.replace("[", "!["),
                         "<!--\n" + switch + "\n-->", "Intro\n" * 20 + switch):
