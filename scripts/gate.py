@@ -211,55 +211,95 @@ def load_local_denylist(repo_root: Path) -> list[tuple[str, re.Pattern[str]]]:
 
 
 def visible_lines(text: str):
-    """Skip comments and code blocks in the catalog's narrow Markdown format."""
+    """Yield visible source lines in the README format, preserving line numbers."""
     closing = None
+    comment = False
     for number, line in enumerate(text.splitlines(), 1):
         if closing:
             if closing.search(line):
                 closing = None
             continue
-        opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
-        if opening:
-            marker = opening[1]
-            closing = re.compile(r"^ {0,3}" + marker[0] + "{" + str(len(marker)) + r",}[ \t]*$")
-            continue
-        if line.startswith(("    ", "\t")):
-            continue
-        if "<!--" in line:
-            if "-->" not in line.rsplit("<!--", 1)[1]:
-                closing = re.compile("-->")
-            continue
-        block = re.match(r" {0,3}<(pre|script|style|textarea)\b", line, re.I)
-        if block:
-            end = re.compile(r"</" + block[1] + ">", re.I)
-            if not end.search(line):
-                closing = end
-            continue
-        if line.strip():
-            yield number, line.rstrip()
+        if not comment:
+            opening = re.match(r" {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                marker = opening[1]
+                closing = re.compile(r"^ {0,3}" + marker[0] + "{" + str(len(marker)) + r",}[ \t]*$")
+                continue
+            block = re.match(r" {0,3}<(pre|script|style|textarea)\b", line, re.I)
+            if block:
+                end = re.compile(r"</" + block[1] + ">", re.I)
+                if not end.search(line):
+                    closing = end
+                continue
+        visible = ""
+        while comment or "<!--" in line:
+            if not comment:
+                prefix, _, line = line.partition("<!--")
+                visible += prefix
+            _, end, line = line.partition("-->")
+            comment = not end
+            if comment:
+                break
+        line = (visible + line).rstrip()
+        if line:
+            yield number, line
+
+
+def catalog_rows(lines, title, header, filename, errors):
+    """Only the category tables under the localized catalog heading count."""
+    active = False
+    sections = 0
+    groups = set()
+    table_end = None
+    for n, line in lines.items():
+        if line.startswith("## "):
+            active = line == title
+            sections += int(active)
+            table_end = None
+        elif active and line.startswith("### "):
+            heading = re.match(r"### [0-9]+\. `([a-z-]+)/`", line)
+            if not heading or heading[1] in groups:
+                errors.append(f"L1 [{filename}:{n}]: invalid or duplicate category")
+                continue
+            group = heading[1]
+            groups.add(group)
+            if (lines.get(n + 1) != header or lines.get(n + 2) != "| --- | --- | --- |"
+                    or not lines.get(n + 3, "").startswith("|")):
+                errors.append(f"L1 [{filename}:{n}]: invalid catalog header")
+            table_end = n + 2
+        elif active and table_end is not None and n > table_end:
+            if n != table_end + 1 and "|" not in line:
+                continue
+            row = re.fullmatch(r"\|\s*\[`([^`\]]+)`\]\(([^)]+)\)\s*\|([^|]+)\|([^|]+)\|", line)
+            if (n != table_end + 1 or not row or not row[3].strip() or not row[4].strip()
+                    or row[2] != f"skills/{group}/{row[1]}/SKILL.md"):
+                errors.append(f"L1 [{filename}:{n}]: malformed or misplaced catalog entry")
+            else:
+                yield row[1], row[2]
+            table_end = n
+    if sections != 1:
+        errors.append(f"L1 [{filename}]: expected one {title} section")
 
 
 def check_indexes(repo: Path, discovered: list[dict[str, str]], errors: list[str]) -> None:
     expected = Counter((item["name"], item["path"] + "/SKILL.md") for item in discovered)
-    switches = {"README.md": "[简体中文](README.zh-CN.md)", "README.zh-CN.md": "[English](README.md)"}
-    for filename, switch in switches.items():
-        path = repo / filename
-        if not path.is_file():
+    filenames = {p.name for p in repo.iterdir() if p.is_file()}
+    for filename, title, header, current, switch in (
+        ("README.md", "## Skill catalog", "| Skill | Purpose | Resources |", "English", "[简体中文](README.zh-CN.md)"),
+        ("README.zh-CN.md", "## 技能清单", "| Skill | 用途 | 配套资源 |", "简体中文", "[English](README.md)"),
+    ):
+        if filename not in filenames:
             errors.append(f"L1: missing {filename}")
             continue
-        lines = list(visible_lines(path.read_text(encoding="utf-8", errors="replace")))
-        top = [line for number, line in lines if number <= 8]
-        # Keep the switch on its own line, optionally next to the current language.
-        label = r"(?:\*\*)?(?:English|简体中文)(?:\*\*)?"
+        lines = dict(visible_lines((repo / filename).read_text(encoding="utf-8", errors="replace")))
+        top = [line for number, line in lines.items() if number <= 8]
+        label = rf"(?:{current}|\*\*{current}\*\*)"
         separator = r"\s*[·|/]\s*"
-        nav = rf"(?:{label}{separator})?{re.escape(switch)}(?:{separator}{label})?"
+        link = re.escape(switch)
+        nav = rf"(?:{label}{separator}{link}|{link}{separator}{label}|{link})"
         if len(top) < 2 or not top[0].startswith("# ") or not re.fullmatch(nav, top[1]):
             errors.append(f"L1 [{filename}]: expected visible language switch below title: {switch}")
-        actual = Counter()
-        for _, line in lines:
-            entry = re.match(r"^\|\s*\[(`?)([^`\]]+)\1\]\(([^)]+)\)\s*\|", line)
-            if entry:
-                actual[entry[2], entry[3]] += 1
+        actual = Counter(catalog_rows(lines, title, header, filename, errors))
         for entry in expected - actual:
             errors.append(f"L1 [{filename}]: missing catalog entry for {entry}")
         for entry in actual - expected:
