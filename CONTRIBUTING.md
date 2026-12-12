@@ -20,7 +20,9 @@
 
 ### 创建分支
 
-一个分支解决一个问题。按工作类型命名，格式为 `类型/英文小写短主题`，多词用连字符，不加工具名或作者前缀。例如，修复核验范围用 `fix/profile-scope`，新增选择器用 `feat/skill-selector`，更新分支说明用 `docs/branch-naming`。避免只写编号（`fix/123`）、使用下划线（`docs/branch_naming`）或包含个人信息。
+一个分支解决一个问题。分支短名用 `类型/主题`，恰好一个 ASCII 斜杠 `/`，不加作者或工具名前缀。主题用小写英文字母和数字，至少含一个字母，词间用单个连字符。Git 的 `refs/heads/` 和远端显示的 `origin/` 不属于短名。
+
+修复核验范围用 `fix/profile-scope`，新增选择器用 `feat/skill-selector`，更新分支说明用 `docs/branch-naming`。不要写成 `fix/profile/scope`、`fix/123` 或 `docs/branch_naming`。名称应避免个人信息。
 
 在干净检出中操作。下例假设 `origin` 指向本仓。使用 fork 时，从上游的 `main` 建分支，推送到自己的 fork。
 
@@ -97,9 +99,9 @@ PY
 
 ### 提交标题
 
-普通提交建议按 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 写 `type(scope): summary`，范围可省略。用 `feat` 增加能力、`fix` 修正行为、`docs` 更新说明。写明可观察的变化，例如 `fix(profiles): 拒绝未知技能名`，避免 `fix: update`。按需在正文说明原因、风险和恢复办法。破坏性变化在页脚用 `BREAKING CHANGE:` 说明影响。
+分支和提交的类型可选 feat、fix、docs、refactor、test、chore、ci、build、perf、style、revert。普通提交按 [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) 写 `type(scope): summary`，范围可省略，填写时不能为空。允许在冒号前加 `!`，例如 `feat(profiles)!: 调整核验输出`。冒号后用一个空格，再写非空的中英文摘要。用 `feat` 增加能力、`fix` 修正行为、`docs` 更新说明。写明可观察的变化，例如 `fix(profiles): 拒绝未知技能名`，避免 `fix: update`。按需在正文说明原因、风险和恢复办法。破坏性变化在页脚用 `BREAKING CHANGE:` 说明影响。
 
-**治理 PR 单独提交。** 修改[受保护路径](docs/control-partition.md)时，PR 内每笔非合并提交都要以 `chore(harness):`、`ci:` 或 `build(gate):` 开头。例如 `chore(harness): 覆盖副本损坏后的恢复`。只改 PR 标题或写 `test: 补回归` 无法通过。分支名和普通标题属于贡献约定，[元门禁](scripts/meta_gate.py)检查治理前缀时排除合并提交，机器人提交没有身份豁免。保留已发布历史。
+**治理 PR 单独提交。** 修改[受保护路径](docs/control-partition.md)时，PR 内每笔非合并提交都要以 `chore(harness):`、`ci:` 或 `build(gate):` 开头。例如 `chore(harness): 覆盖副本损坏后的恢复`。只改 PR 标题或写 `test: 补回归` 无法通过。[元门禁](scripts/meta_gate.py)按 [PR 基线复验](docs/admission-gate.md#pr-基线复验)检查短名与新增提交的标题结构。按 Git 亲本排除合并提交，机器人没有身份豁免。摘要是否清晰、改动是否单一由评审者判断。保留已发布历史。
 
 ### 从提交到合入
 
