@@ -311,3 +311,75 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(self.state(), "needs_followup")
         self.record("followup", "pass", "live again")
         self.assertEqual(self.state(), "verified")
+
+    def test_historical_baseline_pass_cancels_only_its_own_round(self):
+        self.record("observe", "fail", "A observed")
+        self.record("replay", "fail", "A red")
+        self.version("C")
+        c = self.record("replay", "pass", "C green")["version"]
+        self.version("D")
+        d = self.record("replay", "pass", "D green")["version"]
+        self.record("followup", "pass", "D live")
+        self.version("B")
+        self.record("observe", "fail", "B observed")
+        self.version("original")
+        self.record("replay", "pass", "A no longer red")
+        self.version("C")
+        self.record("followup", "pass", "C delayed")
+        group, = self.status()
+        self.assertEqual(group["candidates"][c]["state"], "needs_change")
+        self.assertEqual(group["candidates"][d]["state"], "needs_change")
+        self.assertEqual(group["state"], "needs_change")
+        self.assertFalse(group["baseline_reproduced"])
+
+    def test_old_red_cannot_be_used_as_a_new_candidate_in_the_same_receipt(self):
+        a = self.record("observe", "fail", "A fails")["version"]
+        self.record("replay", "fail", "A red")
+        self.version("C")
+        c = self.record("replay", "pass", "C green")["version"]
+        self.version("B")
+        b = self.record("observe", "fail", "B fails")["version"]
+        self.record("replay", "fail", "B red")
+        self.version("D")
+        d = self.record("replay", "pass", "D green")["version"]
+        self.version("original")
+        self.record("replay", "pass", "A recovered")
+        self.record("followup", "pass", "late A")
+        group, = self.invoke("status", "--summary")["cases"]
+        self.assertNotIn(a, group["candidates"])
+        self.assertEqual(group["candidates"][c]["state"], "needs_change")
+        self.assertEqual((group["candidate"], group["baseline"]), (d, b))
+        self.assertEqual(group["state"], "needs_followup")
+        self.record("replay", "pass", "A as a candidate against B")
+        self.record("followup", "pass", "new A live")
+        group, = self.status()
+        self.assertEqual(group["candidates"][a], {"state": "verified", "baseline": b})
+        self.assertEqual(group["candidates"][d]["state"], "needs_followup")
+        self.assertEqual(group["candidates"][c]["state"], "needs_change")
+
+    def test_metric_intersections_require_same_trial_and_versions(self):
+        for task, old, new, version in (("t1", 100, None, "B"), ("t2", None, 10, "B"),
+                                         ("t3", 0, 3, "C"), ("t4", 5, 0, "C")):
+            self.task("none", task, "pass", task + " control", "--corrections", "0")
+            for arm, value, body in (("baseline", old, "A"), ("candidate", new, version)):
+                self.version(body)
+                tokens = () if value is None else ("--tokens", str(value))
+                self.task(arm, task, "pass", task + arm, "--corrections", "0", *tokens)
+        rows = self.invoke("stats", "--paired-only")["groups"]
+        old, = [r for r in rows if r["arm"] == "baseline" and r["tokens"]["sum"] == 100]
+        new, = [r for r in rows if r["arm"] == "candidate" and r["tokens"]["sum"] == 10]
+        self.assertEqual(old["candidate_version"], new["candidate_version"])
+        for row in (old, new):
+            self.assertEqual(row["paired"], 2)
+            self.assertEqual(row["tokens"]["count"], 1)
+            self.assertEqual(row["matched"]["tokens"], {"count": 0, "sum": None})
+        pair = [r for r in rows if r["candidate_version"] != old["candidate_version"]]
+        self.assertEqual(len(pair), 3)
+        for row in pair:
+            self.assertEqual(row["matched"]["corrections"], {"count": 2, "sum": 0})
+            self.assertEqual(row["matched"]["tokens"], {"count": 0, "sum": None})
+            if row["arm"] != "none":
+                self.assertEqual(row["matched_versions"]["tokens"],
+                                 {"count": 2, "sum": 5 if row["arm"] == "baseline" else 3})
+        for row in (old, new):
+            self.assertEqual(row["matched_versions"]["tokens"], {"count": 0, "sum": None})

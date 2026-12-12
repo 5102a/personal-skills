@@ -64,6 +64,7 @@ TASK_FIELDS = ("skill", "version", "project", "task", "criteria", "arm", "result
 
 def summarize(records, *, summary=False):
     cases = {}
+    reproduced = set()
     for record in records:
         skill, project, case, criteria = key = tuple(record[k] for k in ("skill", "project", "case", "criteria"))
         if key not in cases:
@@ -77,7 +78,19 @@ def summarize(records, *, summary=False):
         phase, result, version = (record[k] for k in ("phase", "result", "version"))
         if result == "unknown":
             continue
+        # A passing replay cancels the red it contradicts even after the
+        # active baseline changes. One receipt cannot also be a candidate.
+        red = (key, version)
+        if phase == "replay" and result == "pass" and red in reproduced:
+            reproduced.remove(red)
+            for info in candidates.values():
+                if info["baseline"] == version:
+                    info["state"] = "needs_change"
+            if group["baseline"] == version:
+                group.update(state="needs_change", candidate=None, baseline_reproduced=False)
+            continue
         if phase in ("observe", "followup") and result == "fail":
+            reproduced.discard(red)
             # Reopening a baseline starts a new round even for an identical
             # candidate version. Retain independent baselines and the event log.
             for candidate, info in candidates.items():
@@ -85,12 +98,9 @@ def summarize(records, *, summary=False):
                     info["state"] = "needs_change"
             group.update(state="needs_change", baseline=version, candidate=None, baseline_reproduced=False)
         elif phase == "replay" and group["baseline"] == version:
-            group["baseline_reproduced"] = result == "fail"
-            if result == "pass":
-                group.update(state="needs_change", candidate=None)
-                for info in candidates.values():
-                    if info["baseline"] == version:
-                        info["state"] = "needs_change"
+            if result == "fail":
+                reproduced.add(red)
+                group["baseline_reproduced"] = True
         elif phase == "replay":
             previous = candidates.get(version)
             if group["baseline_reproduced"]:
@@ -170,13 +180,31 @@ def record(args, path):
         return dict(zip(fields, row))
 
 
+def metric_totals():
+    return {metric: {"count": 0, "sum": None} for metric in METRICS}
+
+
+def add_value(total, value):
+    total["count"] += 1
+    total["sum"] = (total["sum"] or 0) + value
+
+
 def statistics(db, where, values, paired_only):
     # Each task has at most one row per arm. Keep the same version pair on all
     # three arms so an upgrade cannot pool controls across different trials.
+    # Count observations before grouping. Matching aggregate counts alone
+    # cannot tell whether the same tasks supplied the measurements.
+    coverage = ""
+    if paired_only:
+        coverage = "".join(
+            f", COUNT({m}) OVER trial AS all_{m}"
+            f", COUNT(CASE WHEN arm!='none' THEN {m} END) OVER trial AS versions_{m}"
+            for m in METRICS
+        )
     rows = db.execute(f"""SELECT skill, project, criteria, arm, version, result,
         corrections, elapsed_ms, tokens, tool_calls, COUNT(*) OVER trial AS arms,
         MAX(CASE WHEN arm='baseline' THEN version END) OVER trial AS baseline_version,
-        MAX(CASE WHEN arm='candidate' THEN version END) OVER trial AS candidate_version
+        MAX(CASE WHEN arm='candidate' THEN version END) OVER trial AS candidate_version{coverage}
         FROM tasks WHERE {where}
         WINDOW trial AS (PARTITION BY skill, project, criteria, task)
         ORDER BY skill, project, criteria, arm, version, baseline_version, candidate_version""", values)
@@ -192,16 +220,22 @@ def statistics(db, where, values, paired_only):
         if key not in groups:
             groups[key] = dict(zip(columns, key))
             groups[key].update({"total": 0, "pass": 0, "fail": 0, "unknown": 0, "paired": 0})
-            groups[key].update({metric: {"count": 0, "sum": None} for metric in METRICS})
+            groups[key].update(metric_totals())
+            if paired_only:
+                groups[key]["matched"] = metric_totals()
+                if row["arm"] != "none":
+                    groups[key]["matched_versions"] = metric_totals()
         group = groups[key]
         group["total"] += 1
         group["paired"] += int(paired)
         group[row["result"]] += 1
         for metric in METRICS:
             if row[metric] is not None:
-                total = group[metric]
-                total["count"] += 1
-                total["sum"] = (total["sum"] or 0) + row[metric]
+                add_value(group[metric], row[metric])
+                if paired_only and row["all_" + metric] == 3:
+                    add_value(group["matched"][metric], row[metric])
+                if "matched_versions" in group and row["versions_" + metric] == 2:
+                    add_value(group["matched_versions"][metric], row[metric])
     return {"groups": list(groups.values())}
 
 
