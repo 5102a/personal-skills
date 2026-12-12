@@ -37,6 +37,10 @@ description: 创建、改造或审查通用 Agent Skill（兼容 Claude Code、C
 - A generic creator skill must not mention a concrete repository, company, product, service, host, dataset, release train, or prior incident as a default assumption.
 - If creating a context-bound skill, keep that context inside the target skill; do not leak it into this creator's reusable rules or templates.
 
+## 可选的使用反馈
+
+当 Skill 会反复用于跨项目判断，或误判会带来明显返工时，在创建时约定一个可观察的结果和一个近邻反例，并在真实任务中核对实际加载的版本。确有可复现缺口时，记录版本、脱敏场景、预期与实际结果、证据摘要及后续复验条件。例如结构校验通过的指令在真实会话中误选了目标分支，应沿用旧验收标准回放原失败和近邻反例，并由独立评审确认候选行为。已安装 `skill-evolution` 时可按需用它管理证据，只读任务在答复中提供摘要。
+
 ## Final Quality Gate
 
 Before final response, verify:

@@ -27,7 +27,7 @@ personal-skills/
             └── assets/           # 可选：模板或静态资源
 ```
 
-## 分类与 Skill 清单（5 大类 · 16 个）
+## 分类与 Skill 清单（5 大类 · 17 个）
 
 ### 1. `engineering/` — 工程方法论与多 Agent 协作
 | Skill | 用途 | 配套资源 |
@@ -64,6 +64,9 @@ personal-skills/
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/`, `requirements.txt` |
+| [`skill-evolution`](skills/meta/skill-evolution/SKILL.md) | 将实际使用反馈转为版本对照、回归与真实复验 | `scripts/`, `tests/` |
+
+遇到 Skill 漏检、误报或越界时，使用 [Skill 自我演进](skills/meta/skill-evolution/SKILL.md) 冻结验收并记录脱敏回执。
 
 ## 安装与跨设备同步
 

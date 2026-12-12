@@ -28,6 +28,10 @@
 - 阶段门控：<status>
 - 上下文耦合检查：<status>
 
+**使用反馈（有可复现缺口时）**
+
+<skill version, redacted case, expected and observed outcomes, evidence summary, and field recheck conditions>
+
 **未完成内容**
 
 <none or blockers>
