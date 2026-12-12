@@ -20,7 +20,8 @@
 
 **验证**
 
-- frontmatter：<status>
+- 结构校验：<command, exit status, findings>
+- 行为样例：<client or fixture, expected outcome, observed result, or unverified>
 - 渐进式披露：<status>
 - 输出模板：<status>
 - 脚本化执行：<status>

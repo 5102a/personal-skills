@@ -1,9 +1,11 @@
 ---
-name: <skill-name>
-description: <clear trigger and boundary description>
+name: {name}
+description: {description}
 ---
 
-# <Skill Title>
+<!-- skill-scaffold: draft -->
+
+# {title}
 
 ## Use When
 
@@ -15,20 +17,8 @@ description: <clear trigger and boundary description>
 
 ## Standard Flow
 
-1. Read only the reference needed for the current decision.
-2. Complete inversion gate when scope, cost, mutation, or safety is unclear.
-3. Execute scripts for repeatable details.
-4. Validate before final response.
+1. <smallest workflow that fulfils the request>
 
-## References
+## Verification
 
-- `references/pipeline-gates.md`
-- `references/output-format.md`
-
-## Scripts
-
-- `scripts/validate_skill.py` or target-specific helpers
-
-## Final Report
-
-Use `assets/templates/final-report.md`.
+- <observable outcome and failure conditions>

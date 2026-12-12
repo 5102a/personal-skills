@@ -20,13 +20,12 @@ description: 创建、改造或审查通用 Agent Skill（兼容 Claude Code、C
 
 ## Standard Flow
 
-1. Read `references/pipeline-gates.md` and complete the inversion gate.
-2. Decide whether the target is a single skill or a layered skill family, and whether it is context-neutral or intentionally context-bound.
-3. Read `references/design-rules.md` only for the design dimensions needed.
-4. Use `assets/templates/` for stable file shapes.
-5. Use `scripts/scaffold_skill.py` when creating a new skill directory.
-6. Use `scripts/validate_skill.py` before reporting completion.
-7. Final output follows `assets/templates/final-report.md`.
+1. Read [the creation gates](references/pipeline-gates.md). Search existing skills and decide whether to reuse, revise, or create one.
+2. Define the trigger, scope, inputs, and expected result. Before drafting, write a realistic trigger example, a similar request that should stay out of scope, and an execution or failure-boundary example.
+3. Read [the design rules](references/design-rules.md) for the decisions at hand. Start with a single skill and add references, scripts, or templates when the workflow needs them.
+4. For a new directory, run `python -B scripts/scaffold_skill.py --help` for the command syntax. The scaffold creates a draft `SKILL.md`. The scripts require Python 3.10+ and PyYAML. Install the [pinned dependency](requirements.txt) in the Python environment used to run them.
+5. Complete the draft, remove its marker, and run `python -B scripts/validate_skill.py <skill-dir>`. Then run the relevant acceptance examples, using an isolated environment for mutating actions.
+6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.
 
 ## Design Contract
 

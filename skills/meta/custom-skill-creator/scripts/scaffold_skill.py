@@ -4,40 +4,16 @@
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 from pathlib import Path
 
+# The installed skill may be linked to a repository that rejects cache files.
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+from validate_skill import validate_name
 
-SKILL_TEMPLATE = """---
-name: {name}
-description: {description}
----
-
-# {title}
-
-## Use When
-
-- <trigger condition>
-
-## Do Not Use When
-
-- <boundary condition>
-
-## Standard Flow
-
-1. Read only the reference needed for the current decision.
-2. Complete inversion gate when scope, cost, mutation, or safety is unclear.
-3. Execute scripts for repeatable details.
-4. Validate before final response.
-
-## References
-
-- `references/pipeline-gates.md`
-- `references/output-format.md`
-
-## Final Report
-
-Use `assets/templates/final-report.md`.
-"""
+TEMPLATE = Path(__file__).resolve().parents[1] / "assets/templates/SKILL.md.template"
 
 
 def parse_args() -> argparse.Namespace:
@@ -49,25 +25,22 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def write_new(path: Path, content: str) -> None:
-    if path.exists():
-        raise SystemExit(f"refusing to overwrite existing file: {path}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-
-
 def main() -> int:
     args = parse_args()
+    if not validate_name(args.name) or args.name != args.skill_dir.resolve().name:
+        raise SystemExit("--name must match a kebab-case target directory of up to 48 characters")
+    description = args.description.strip()
+    if not 20 <= len(description) <= 600:
+        raise SystemExit("--description must contain 20 to 600 characters")
     title = args.title or args.name.replace("-", " ").title()
+    if len(title.splitlines()) != 1 or not title.strip():
+        raise SystemExit("--title must be a single non-empty line")
+    text = TEMPLATE.read_text(encoding="utf-8").format(
+        name=json.dumps(args.name), description=json.dumps(description, ensure_ascii=False), title=title,
+    )
     args.skill_dir.mkdir(parents=True, exist_ok=False)
-    (args.skill_dir / "references").mkdir()
-    (args.skill_dir / "scripts").mkdir()
-    (args.skill_dir / "assets" / "templates").mkdir(parents=True)
-    write_new(args.skill_dir / "SKILL.md", SKILL_TEMPLATE.format(name=args.name, description=args.description, title=title))
-    write_new(args.skill_dir / "references" / "pipeline-gates.md", "# Pipeline Gates\n\nDefine inversion, stage, confirmation, and final quality gates.\n")
-    write_new(args.skill_dir / "references" / "output-format.md", "# Output Format\n\nDefine stable style and required fields.\n")
-    write_new(args.skill_dir / "assets" / "templates" / "final-report.md", "# Final Report Template\n\n**当前状态**\n\n<status>\n")
-    print(f"created {args.skill_dir}")
+    (args.skill_dir / "SKILL.md").write_text(text, encoding="utf-8")
+    print(f"created draft {args.skill_dir}")
     return 0
 
 
