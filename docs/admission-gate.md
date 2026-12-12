@@ -16,7 +16,7 @@
 | `writing/` | 通用技术方案、架构文档、RFC/ADR 与工程协作写作风格 | `technical-proposal-writing`, `work-writing-style` |
 | `meta/` | Skill 设计、重构、质量审查与自身治理元能力 | `custom-skill-creator` |
 
-> **分类扩展原则**：仅当某新领域出现 ≥ 2 个长期高频 Skill 且现有 5 类均无法自然容纳时，才新增分类并同步更新 `scripts/gate.py` 白名单。
+> **分类扩展原则**：有重复出现的实际需求且现有分类均无法自然容纳时，评估新增分类并同步更新 `scripts/gate.py` 白名单。
 
 ---
 
@@ -29,7 +29,7 @@
 2. **命名与唯一性**：目录名为小写短横线 `^[a-z0-9]+(-[a-z0-9]+)*$`（≤ 48 字符），跨分类全局唯一。
 3. **Frontmatter 契约**：`SKILL.md` 必须包含合法 YAML frontmatter，`name` 与目录名完全一致，`description` 长度在 `20 ~ 600` 字符之间且写清用途与触发条件。
 4. **渐进式披露预算**：`SKILL.md` 行数硬上限 **≤ 350 行**（超过 **220 行**触发 Warning，提示将长模板/细则下沉至 `references/`）。
-5. **内部链接完整**：`SKILL.md` 引用的所有相对路径（`references/`、`scripts/`、`assets/`）必须存在于当前 Skill 目录内。检查 Markdown 相对链接和反引号中明确指向 `references/`、`scripts/`、`assets/` 的文件引用，排除围栏代码块。未填写的已知脚手架占位内容会被拒绝。
+5. **内部链接完整**：检查 `SKILL.md` 与 `references/` 内各级 Markdown 文件中的相对链接。链接相对于所在文件的目录解析，目标必须存在于当前 Skill 目录内。入口文件也检查反引号中明确指向 `references/`、`scripts/`、`assets/` 的文件引用。围栏代码块不参与检查。未填写的已知脚手架占位内容会被拒绝。
 6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 清单中登记。
 
 ### Layer 2：脱耦与安全脱敏门禁（Hard Fail）
@@ -42,18 +42,19 @@
 
 ### Layer 3：可执行与可验证门禁（Hard Fail）
 1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。存在 JavaScript 脚本时需要安装 Node.js。
-2. **CLI 烟测与全量单测**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，已发现的测试套件必须运行至少一个用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过测试和 Windows 下跳过的 POSIX 专用 CLI。
+2. **CLI 烟测与行为回归**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，Node.js 22 使用内置测试运行器逐文件执行 `skills/**/tests/*.test.mjs`。已发现的 Python 或 Node.js 测试套件必须实际运行至少一个用例，不计跳过的用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过测试和 Windows 下跳过的 POSIX 专用 CLI。
+3. **Bash 行为测试**：CI 另行执行 `skills/*/*/tests/test_*.sh`。没有匹配测试时跳过，任何一项执行失败都会阻断。
 
 ### 防改闸元门禁（`scripts/meta_gate.py`）
 CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检查 PR 实际提交的差异，拦截新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，未声明治理意图的受保护门禁路径修改，以及混合普通 Skill 和治理路径的 PR。分区边界见 [`docs/control-partition.md`](control-partition.md)。
 
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
-1. **复用性门槛**：至少在 **2 个不同项目/场景**中真实复现，或属于明确高频通用工作流；一次性踩坑不入库。
-2. **去重性检查**：与现有 Skill 场景重叠度 > 50% 时，优先增强既有 Skill，不另起炉灶。
+1. **复用性门槛**：说明能复用的实际场景、已知频率和影响。只有一次反馈时，注明能否独立复现及其他可复用场景。
+2. **去重性检查**：列出近邻 Skill，比较触发条件、输入和预期产出。已有能力能覆盖时优先复用或改进。
 3. **触发边界清晰**：明确「何时触发」与「何时不要触发」，并用[行为场景](skill-evals.md)记录应触发、近邻不应触发以及边界处理。结构通过和实际行为分别报告。
 4. **可验证产出**：包含明确交付标准、自检清单或确定性脚本，不收录空泛口号。
-5. **定期淘汰**：连续 90 天零调用或已被更优方案替代的 Skill，及时迁出或归档，保持仓库精悍。
+5. **演进与退役**：使用后反馈回填原 Issue。根据重复问题、实际效果和替代方案的验收结果决定保留、调整、合并或退役。调用情况不可观测时记录为未知。详见[贡献流程](../CONTRIBUTING.md#1-从使用反馈到复验)。
 
 ---
 
@@ -66,9 +67,10 @@ python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare
 python3 -B scripts/gate.py --strict
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_install.sh
+bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
 
 # 比较本地分支与已获取的目标分支
 python3 -B scripts/meta_gate.py --base origin/main --head HEAD
 ```
 
-`gate.py --json` 可供工具读取结果。`gate.py --skip-tests` 可用于快速预览，结果需注明跳过测试。
+`gate.py --json` 可供工具读取结果。`gate.py --skip-tests` 可用于快速预览，跳过 Python 和 Node.js 测试执行，仍检查脚本语法。

@@ -5,17 +5,14 @@ title: "feat(skills): "
 labels: ["enhancement"]
 ---
 
-## Target Category & Name
+## 需求与影响
 
-- Category: `<engineering | frontend-qa | git-workflow | writing | meta>`
-- Skill Name (`kebab-case`): `<skill-name>`
+描述可复现的任务、已知频率、当前做法及其痛点。仅提供脱敏输入和证据。
 
-## Reusability & Boundary
+## 现有能力与改动范围
 
-- Repeated across >= 2 projects/scenarios:
-- Clear non-trigger ("Do Not Use When") boundary:
-- Overlap check with existing skills (< 50% overlap):
+列出近邻 Skill，并比较触发、输入和预期产出。说明复用、扩展、合并或新增哪个能力，以及为何。
 
-## Verification Plan
+## 验收与反馈
 
-- Deterministic checks / unit tests / checklist included:
+给出应触发、相似但不应触发、边界处理三个样例。写明预期产物、可观察的通过条件，以及哪些结果有待真实使用验证。

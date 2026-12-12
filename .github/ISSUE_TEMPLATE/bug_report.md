@@ -5,21 +5,19 @@ title: "fix(<scope>): "
 labels: ["bug"]
 ---
 
-## Affected Skill / Script
+## 场景与影响
 
-- Path: `<e.g. skills/frontend-qa/ui-screenshot-compare/... or scripts/gate.py>`
-- OS & Runtime: `<macOS / Linux / WSL / Windows + Python/Node/Bash version>`
+- 涉及的 Skill 或脚本、版本、客户端和运行环境
+- 出现频率、受影响的任务和后果。尚未确认的内容可标为未知
 
-## Reproduction Steps
+## 最小复现
 
-1.
-2.
-3.
+提供脱敏的输入和步骤。若 Skill 未正确触发，请说明如何调用及观察到的调用记录。涉及执行低效时，可附耗时、重复步骤或人工纠正的已知证据。
 
-## Expected Behavior
+## 预期、实际结果与复验
 
-## Actual Behavior & Command Output
+- 预期结果和必须保留的行为
+- 实际结果、脱敏后的命令、退出码或关键输出
+- 后续可用来复验的条件
 
-```text
-<paste exact command, exit code, and output>
-```
+凭据或安全问题请使用私密报告入口。不要提交个人目录、内部地址和敏感数据。

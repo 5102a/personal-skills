@@ -60,3 +60,11 @@ jobs:
 
       - name: Test skill installation
         run: bash tests/test_install.sh
+
+      - name: Test skill shell scripts
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for test_script in skills/*/*/tests/test_*.sh; do
+            bash "$test_script"
+          done

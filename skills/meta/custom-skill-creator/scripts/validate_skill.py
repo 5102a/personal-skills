@@ -62,7 +62,7 @@ def validate_name(name: str) -> bool:
     return len(name) <= 48 and bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name))
 
 
-def resource_links(text: str) -> list[str]:
+def resource_links(text: str, *, include_inline: bool = True) -> list[str]:
     links = []
     fence = ""
     markdown = r"\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)[^)]*\)"
@@ -78,8 +78,10 @@ def resource_links(text: str) -> list[str]:
             continue
         if fence or line.startswith(("    ", "\t")):
             continue
-        for match in re.finditer(markdown + "|" + inline, line):
-            target = (match.group(1) or match.group(2)).strip("<>").split("#", 1)[0]
+        if not include_inline:
+            line = re.sub(r"`+[^`]*`+", "", line)
+        for match in re.finditer(markdown + "|" + inline if include_inline else markdown, line):
+            target = next(group for group in match.groups() if group).strip("<>").split("#", 1)[0]
             if target and not target.startswith("//") and not re.match(r"^[a-z][a-z\d+.-]*:", target, re.I):
                 links.append(unquote(target))
     return list(dict.fromkeys(links))
@@ -88,16 +90,26 @@ def resource_links(text: str) -> list[str]:
 def invalid_resource_links(skill_dir: Path, text: str) -> list[str]:
     root = skill_dir.resolve()
     invalid = []
-    for link in resource_links(text):
-        try:
-            destination = (root / link).resolve()
-            if destination.is_relative_to(root) and (
-                destination.is_file() or (link.endswith("/") and destination.is_dir())
-            ):
-                continue
-        except (OSError, RuntimeError, ValueError):
-            pass
-        invalid.append(link)
+    documents = [(root / "SKILL.md", text)]
+    references = root / "references"
+    if references.is_dir() and not references.is_symlink() and references.resolve().is_relative_to(root):
+        for reference in sorted(references.rglob("*.md")):
+            if not reference.is_symlink() and reference.is_file() and reference.resolve().is_relative_to(root):
+                try:
+                    documents.append((reference, reference.read_text(encoding="utf-8")))
+                except (OSError, UnicodeError):
+                    invalid.append(str(reference.relative_to(root)))
+    for source, body in documents:
+        for link in resource_links(body, include_inline=source.name == "SKILL.md" and source.parent == root):
+            try:
+                destination = (source.parent / link).resolve()
+                if destination.is_relative_to(root) and (
+                    destination.is_file() or (link.endswith("/") and destination.is_dir())
+                ):
+                    continue
+            except (OSError, RuntimeError, ValueError):
+                pass
+            invalid.append(link if source.parent == root else f"{source.relative_to(root).as_posix()} -> {link}")
     return invalid
 
 

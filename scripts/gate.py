@@ -9,7 +9,7 @@ Validates:
       (.gate-denylist.local.txt), and hardcoded model-version warnings.
   L3. Executable quality: Python AST syntax check, bash -n (Windows Git Bash
       aware), node --check, Python CLI --help smoke checks, and full unit test
-      execution (scripts/test_*.py and tests/test_*.py) by default.
+      execution (scripts/test_*.py, tests/test_*.py, tests/*.test.mjs) by default.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 # The portable creator and this gate enforce the same Skill contract.
@@ -80,6 +81,7 @@ WARN_MODEL_HARDCODE_RE = re.compile(
 WARN_HARDCODED_SKILL_PATH_RE = re.compile(r"~/\.(?:agents|codex|claude|trae)/skills/[a-z0-9-]+/")
 
 RAN_TESTS_RE = re.compile(r"^Ran (\d+) tests? in ", re.M)
+SKIPPED_TESTS_RE = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.M)
 
 # Key Python CLI entrypoints under skills/ for import/CLI smoke checks.
 # Tuple of (relative_path, posix_only).
@@ -391,16 +393,20 @@ def main() -> int:
         else:
             cli_smokes.append(rel_cli)
 
-    def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str]) -> None:
-        m = RAN_TESTS_RE.search(f"{res.stdout}\n{res.stderr}")
-        count = int(m.group(1)) if m else 0
+    def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str], count: int) -> None:
         test_suites.append({"suite": rel_posix, "passed": res.returncode == 0 and count > 0, "tests": count})
         if res.returncode != 0:
             errors.append(f"L3 [test suite failed: {rel_posix}]: {diagnostic((res.stderr or res.stdout).strip())[:2000]}")
         elif count == 0:
-            errors.append(f"L3 [{rel_posix}]: test suite reported zero tests")
+            errors.append(f"L3 [{rel_posix}]: test suite reported zero executed tests")
 
-    # L3: Execute bundled unit tests in both scripts/test_*.py and tests/test_*.py
+    def python_test_count(res: subprocess.CompletedProcess[str]) -> int:
+        # unittest writes its summary to stderr. A test's stdout may contain arbitrary text.
+        ran = RAN_TESTS_RE.search(res.stderr)
+        skipped_tests = SKIPPED_TESTS_RE.search(res.stderr)
+        return max(0, (int(ran[1]) if ran else 0) - (int(skipped_tests[1]) if skipped_tests else 0))
+
+    # L3: Execute bundled Python and Node unit tests
     if should_run_tests:
         for test_script in sorted(skills_root.rglob("scripts/test_*.py")):
             rel_posix = test_script.relative_to(repo).as_posix()
@@ -411,7 +417,7 @@ def main() -> int:
                 text=True,
                 env=py_env,
             )
-            record_test_result(rel_posix, res)
+            record_test_result(rel_posix, res, python_test_count(res))
 
         test_dirs = sorted({p.parent for p in skills_root.rglob("tests/test_*.py")})
         for tests_dir in test_dirs:
@@ -433,7 +439,29 @@ def main() -> int:
                 text=True,
                 env=py_env,
             )
-            record_test_result(rel_posix, res)
+            record_test_result(rel_posix, res, python_test_count(res))
+
+        if node_exe:
+            for test_script in sorted(skills_root.rglob("tests/*.test.mjs")):
+                rel_posix = test_script.relative_to(repo).as_posix()
+                res = subprocess.run(
+                    [node_exe, "--test", "--experimental-test-isolation=none", "--test-reporter=junit", str(test_script)],
+                    cwd=test_script.parent.parent,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                try:
+                    report = ET.fromstring(res.stdout)
+                    # Node emits a file-level testcase even when there are no real tests.
+                    count = sum(
+                        case.find("skipped") is None and case.get("name") not in {case.get("file"), str(test_script), test_script.as_posix()}
+                        for case in report.iter("testcase")
+                    )
+                except ET.ParseError:
+                    count = 0
+                record_test_result(rel_posix, res, count)
 
     return finish(errors, warnings, discovered, cli_smokes, test_suites, skipped, args)
 

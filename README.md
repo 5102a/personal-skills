@@ -35,8 +35,8 @@ personal-skills/
 | [`grill`](skills/engineering/grill/SKILL.md) | 需求、方案、架构动手前轻量压测对齐（Fast / Standard / Deep 三档） | `references/`, `assets/`, `scripts/` |
 | [`yagni-ladder`](skills/engineering/yagni-ladder/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
 | [`design-audit-implement`](skills/engineering/design-audit-implement/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
-| [`agent-collaboration`](skills/engineering/agent-collaboration/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/` |
-| [`session-coordination`](skills/engineering/session-coordination/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/` |
+| [`agent-collaboration`](skills/engineering/agent-collaboration/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
+| [`session-coordination`](skills/engineering/session-coordination/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
 | [`project-open-source-gate`](skills/engineering/project-open-source-gate/SKILL.md) | 私有项目公开前的证据化 GO/NO-GO 门禁与阻断修复清单 | `SKILL.md` |
 | [`ai-native-engineering-control`](skills/engineering/ai-native-engineering-control/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
@@ -44,7 +44,7 @@ personal-skills/
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`js-ts-coding-guidelines`](skills/frontend-qa/js-ts-coding-guidelines/SKILL.md) | JavaScript / TypeScript 编写、重构、类型建模与低耦合代码评审规范 | `SKILL.md` |
-| [`browser-perf-optimization`](skills/frontend-qa/browser-perf-optimization/SKILL.md) | Web 性能基线采集 → 优化实现 → 对比验证的端到端闭环 | `scripts/`, `references/`, `assets/` |
+| [`browser-perf-optimization`](skills/frontend-qa/browser-perf-optimization/SKILL.md) | Web 性能基线采集 → 优化实现 → 对比验证的端到端闭环 | `scripts/`, `references/`, `assets/`, `tests/` |
 | [`ui-screenshot-compare`](skills/frontend-qa/ui-screenshot-compare/SKILL.md) | 对同一 UI 状态的两张截图执行原子级样式差异验收 | `scripts/`, `references/`, `assets/`, `tests/` |
 
 ### 3. `git-workflow/` — Git 工作流与防错
@@ -63,7 +63,7 @@ personal-skills/
 ### 5. `meta/` — Skill 元能力与自身治理
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
-| [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/` |
+| [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/`, `requirements.txt` |
 
 ## 安装与跨设备同步
 
@@ -92,9 +92,10 @@ python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare
 python3 -B scripts/gate.py --strict
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_install.sh
+bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
 ```
 
-`gate.py` 检查 Skill 结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内单测。仓库级回归测试单独验证门禁与安装器。CI 还使用目标分支的元门禁检查 PR 实际提交的变更。详见[准入规范](docs/admission-gate.md)和[行为评测](docs/skill-evals.md)。
+`gate.py` 检查 Skill 结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内 Python、Node.js 单测。仓库级回归与 Bash 测试单独运行。CI 还使用目标分支的元门禁检查 PR 实际提交的变更。详见[准入规范](docs/admission-gate.md)和[行为评测](docs/skill-evals.md)。
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
 
@@ -113,7 +114,7 @@ bash tests/test_install.sh
 
 ## 贡献与安全
 
-- 贡献指南与 PR 约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- 反馈问题、提出需求、跟进复验与 PR 约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - 行为准则见 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
 - 安全漏洞私密上报方式见 [`SECURITY.md`](SECURITY.md)
 

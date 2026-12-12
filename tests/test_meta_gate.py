@@ -134,3 +134,58 @@ class MetaGateTest(unittest.TestCase):
         self.write("skills/示例/test_quote.py", "+++ message\n")
         self.commit("test: drop assertion")
         self.assertEqual(self.rules(head), {"net_assertion_decrease"})
+
+    def test_node_assertion_and_shell_check_removals(self):
+        for path, check in (
+            ("skills/demo/tests/logic.test.mjs", "  assert.equal(actual, expected);\n"),
+            ("skills/demo/core/tests/test_script.sh", "[[ x == y ]]\n"),
+        ):
+            with self.subTest(path=path):
+                self.write(path, "# fixture\n" + check)
+                base = self.commit("test: add fixture")
+                self.write(path, "# fixture\n")
+                self.commit("test: remove check")
+                self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+
+    def test_node_and_shell_rename_out_of_collection(self):
+        for path, new_name, check in (
+            ("skills/demo/tests/logic.test.mjs", "helper.mjs", "assert.equal(1, 1);\n"),
+            ("skills/demo/core/tests/test_script.sh", "helper.sh", "[[ x == x ]]\n"),
+        ):
+            with self.subTest(path=path):
+                self.write(path, check)
+                base = self.commit("test: add fixture")
+                source = self.repo / path
+                source.rename(source.with_name(new_name))
+                self.commit("test: move fixture")
+                self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+
+    def test_node_skip_option(self):
+        skip_key = "skip"
+        for contents in (
+            f"test('x', {{ {skip_key}: true }}, () => {{}});\n",
+            f"test('x', {{\n  {skip_key}: 'platform',\n}}, () => {{}});\n",
+        ):
+            with self.subTest(contents=contents):
+                base = self.git("rev-parse", "HEAD")
+                self.write("skills/demo/tests/logic.test.mjs", contents)
+                self.commit("test: bypass check")
+                self.assertEqual(self.rules(base), {"new_test_skip:js_skip_option"})
+                (self.repo / "skills/demo/tests/logic.test.mjs").unlink()
+                self.commit("test: reset fixture")
+
+    def test_known_shell_suite_cannot_disappear_without_assertion_syntax(self):
+        for path, rename in (
+            ("tests/test_install.sh", False),
+            ("skills/demo/core/tests/test_session.sh", True),
+        ):
+            with self.subTest(path=path):
+                self.write(path, "run_fixture_with_internal_checks\n")
+                base = self.commit("chore(harness): add fixture")
+                source = self.repo / path
+                if rename:
+                    source.rename(source.with_name("helper.sh"))
+                else:
+                    source.unlink()
+                self.commit("chore(harness): remove fixture")
+                self.assertEqual(self.rules(base), {"test_suite_removed"})

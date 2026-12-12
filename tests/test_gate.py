@@ -98,6 +98,44 @@ class AdmissionGateTest(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertTrue(report["skipped"])
 
+    def test_node_runs_real_tests_and_rejects_empty_or_all_skipped_files(self):
+        self.assertIsNotNone(gate.shutil.which("node"), "requires Node.js")
+        directory = self.skill / "tests"
+        directory.mkdir()
+        script = directory / "sample.test.mjs"
+        cases = (
+            ("test('正常', () => {}); test('skip', { skip: true }, () => {});", 0, 1),
+            ("export {};", 1, 0),
+            ("test('skip', { skip: true }, () => {}); test('todo', { todo: true }, () => {});", 1, 0),
+            ("test('failure', () => { throw new Error('failure'); });", 1, 1),
+        )
+        for body, exit_code, count in cases:
+            with self.subTest(body=body):
+                script.write_text("import { test } from 'node:test';\n" + body, encoding="utf-8")
+                result, report = self.run_gate()
+                self.assertEqual(result, exit_code)
+                self.assertEqual(report["tests_executed"], count)
+        result, report = self.run_gate("--skip-tests")
+        self.assertEqual(result, 0)
+        self.assertEqual(report["tests_executed"], 0)
+        self.assertTrue(report["skipped"])
+
+    def test_python_stdout_summary_and_all_skipped_are_not_counted(self):
+        directory = self.skill / "scripts"
+        directory.mkdir()
+        script = directory / "test_sample.py"
+        for body in (
+            "print('Ran 1 test in 0.001s')\n",
+            "import unittest\nclass Sample(unittest.TestCase):\n"
+            "    def test_skipped(self): raise unittest.SkipTest('disabled')\n"
+            "unittest.main()\n",
+        ):
+            with self.subTest(body=body):
+                script.write_text(body, encoding="utf-8")
+                result, report = self.run_gate()
+                self.assertEqual(result, 1)
+                self.assertEqual(report["tests_executed"], 0)
+
     def test_required_tools_and_declared_cli_cannot_disappear(self):
         with patch.object(gate, "KEY_PYTHON_CLIS", (("skills/engineering/sample/scripts/sample.py", False),)):
             self.assertEqual(self.run_gate()[0], 1)

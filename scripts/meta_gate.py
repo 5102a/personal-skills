@@ -51,6 +51,10 @@ TEST_SKIP_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("js_test_skip", re.compile(r"\.(?:" + "skip" + r")\s*\(")),
 ]
 
+JS_SKIP_OPTION_RE = re.compile(r"""(?:^\s*|[,{]\s*)(?:["']skip["']|skip)\s*:\s*(?!\s*false\b)\S""")
+JS_ASSERTION_RE = re.compile(r"\bassert(?:\.\w+)?\s*\(")
+SHELL_ASSERTION_RE = re.compile(r"^\s*(?:\[\[|\[|test)\s")
+
 ASSERTION_RE = re.compile(r"(?:^\s*assert\b|\bself\.assert\w*\s*\(|\bexpect\s*\(|\bpytest\.raises\s*\()")
 
 
@@ -83,22 +87,44 @@ def is_test_file(rel_path: str) -> bool:
     )
 
 
-def is_discovered_python_test(rel_path: str) -> bool:
+def discovered_test_runner(rel_path: str) -> str | None:
     *directories, name = rel_path.split("/")
-    return name.startswith("test_") and name.endswith(".py") and (
+    if name.startswith("test_") and name.endswith(".py") and (
         "tests" in directories or directories[-1:] == ["scripts"]
+    ):
+        return "python"
+    if (
+        directories[:1] == ["skills"] and directories[-1:] == ["tests"]
+        and name.endswith(".test.mjs")
+    ):
+        return "node"
+    if rel_path == "tests/test_install.sh" or (
+        len(directories) == 4 and directories[0] == "skills" and directories[-1] == "tests"
+        and name.startswith("test_") and name.endswith(".sh")
+    ):
+        return "bash"
+    return None
+
+
+def count_assertions(lines: list[str], path: str) -> int:
+    extra_pattern = {
+        ".mjs": JS_ASSERTION_RE,
+        ".sh": SHELL_ASSERTION_RE,
+    }.get(Path(path).suffix)
+    return sum(
+        1 for line in lines if ASSERTION_RE.search(line) or (extra_pattern and extra_pattern.search(line))
     )
 
 
-def changed_paths(repo: Path, rev_range: str) -> list[tuple[str, str]]:
+def changed_paths(repo: Path, rev_range: str) -> list[tuple[str, str, str]]:
     fields = iter(run_git(repo, ["diff", "--name-status", "-z", "--find-renames", rev_range]).split("\0")[:-1])
     paths = []
     for status in fields:
         path = next(fields)
         if status.startswith(("R", "C")):
-            paths.append((path, next(fields)))
+            paths.append((status, path, next(fields)))
         else:
-            paths.append((path, path))
+            paths.append((status, path, path))
     return paths
 
 
@@ -140,7 +166,7 @@ def main() -> int:
         print(f"META-GATE ERROR: {exc}", file=sys.stderr)
         return 2
 
-    changed_files = sorted({path for pair in changes for path in pair})
+    changed_files = sorted({path for _, old_path, new_path in changes for path in (old_path, new_path)})
     commit_subjects = [line.strip() for line in subjects_raw.splitlines() if line.strip()]
 
     governance_commits_valid = bool(commit_subjects) and all(
@@ -171,7 +197,9 @@ def main() -> int:
             "detail": "Submit protected governance and skill changes separately.",
         })
 
-    for old_path, new_path in changes:
+    for status, old_path, new_path in changes:
+        old_runner = discovered_test_runner(old_path)
+        new_runner = discovered_test_runner(new_path)
         scan_added = Path(new_path).suffix.lower() in CODE_SUFFIXES and not (
             new_path == "scripts/meta_gate.py" and governance_authorized
         )
@@ -187,9 +215,7 @@ def main() -> int:
             added_lines, removed_lines = patch_lines(patch)
             if scan_added and Path(old_path).suffix.lower() not in CODE_SUFFIXES:
                 added_lines = run_git(repo, ["show", f"{args.head}:{new_path}"]).split("\n")
-            moved_out_of_test_discovery = (
-                is_discovered_python_test(old_path) and not is_discovered_python_test(new_path)
-            )
+            moved_out_of_test_discovery = old_runner is not None and old_runner != new_runner
             if scan_removed and (not is_test_file(new_path) or moved_out_of_test_discovery):
                 removed_lines = run_git(repo, ["show", f"{merge_base}:{old_path}"]).split("\n")
                 added_test_lines = []
@@ -201,6 +227,12 @@ def main() -> int:
 
         if scan_added:
             for line in added_lines:
+                if new_runner == "node" and JS_SKIP_OPTION_RE.search(line):
+                    violations.append({
+                        "rule": "new_test_skip:js_skip_option",
+                        "files": new_path,
+                        "detail": "Prohibited directive added.",
+                    })
                 for kind, patterns in (
                     ("new_suppression", SUPPRESSION_PATTERNS),
                     ("new_test_skip", TEST_SKIP_PATTERNS),
@@ -214,13 +246,19 @@ def main() -> int:
                             })
 
         if scan_removed:
-            removed_asserts = sum(1 for line in removed_lines if ASSERTION_RE.search(line))
-            added_asserts = sum(1 for line in added_test_lines if ASSERTION_RE.search(line))
+            removed_asserts = count_assertions(removed_lines, old_path)
+            added_asserts = count_assertions(added_test_lines, new_path)
             if added_asserts < removed_asserts:
                 violations.append({
                     "rule": "net_assertion_decrease",
                     "files": old_path,
                     "detail": f"assertions decreased from -{removed_asserts} to +{added_asserts}",
+                })
+            elif old_runner is not None and (status == "D" or old_runner != new_runner):
+                violations.append({
+                    "rule": "test_suite_removed",
+                    "files": old_path,
+                    "detail": "An existing test suite will no longer run.",
                 })
 
     passed = len(violations) == 0
