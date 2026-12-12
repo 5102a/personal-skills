@@ -146,3 +146,51 @@ class ObservationTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DELETE FROM records WHERE evidence=?", (current["evidence"],))
         self.invoke("review", fail=True)
+
+    def submit(self, project, phase, *, case="missing", fail=False):
+        common = ("--skill-dir", self.skill, "--project", project, "--criteria", self.criteria,
+                  "--evidence", self.receipt, "--result", "pass")
+        if phase == "task":
+            return self.invoke("task", *common, "--task", "t1", "--arm", "candidate", fail=fail)
+        return self.invoke("record", *common, "--case", case, "--phase", phase, fail=fail)
+
+    def test_replay_and_followup_are_not_portable_between_projects_or_cases(self):
+        for project in ("alpha", "beta"):
+            (self.skill / "SKILL.md").write_text("old", encoding="utf-8")
+            self.receipt.write_text("shared lead", encoding="utf-8")
+            self.observe(project)
+            self.receipt.write_text("red " + project, encoding="utf-8")
+            self.invoke("record", "--skill-dir", self.skill, "--project", project, "--case", "missing",
+                        "--criteria", self.criteria, "--evidence", self.receipt, "--phase", "replay",
+                        "--result", "fail")
+            (self.skill / "SKILL.md").write_text("candidate", encoding="utf-8")
+            self.receipt.write_text("green " + project, encoding="utf-8")
+            self.submit(project, "replay")
+        self.submit("alpha", "replay", case="other", fail=True)
+        self.submit("alpha", "task", fail=True)
+        self.receipt.write_bytes(b"first live")
+        first = self.submit("alpha", "followup")
+        self.assertEqual(first, self.submit("alpha", "followup"))
+        self.submit("beta", "followup", fail=True)
+        self.submit("alpha", "followup", case="other", fail=True)
+        self.submit("beta", "task", fail=True)
+        self.observe("gamma", "unknown", fail=True)
+        self.assertEqual(self.invoke("stats"), {"groups": []})
+        self.assertEqual(self.invoke("review", "--state", "needs_followup")["observations"][0]["project"],
+                         "beta")
+        self.receipt.write_bytes(b"independent live")
+        self.submit("beta", "followup")
+        self.assertEqual(len(self.invoke("review", "--state", "verified")["observations"]), 2)
+
+    def test_tasks_and_observations_cannot_supply_each_others_receipts(self):
+        self.observe("alpha", "unknown")
+        self.submit("beta", "task", fail=True)
+        self.submit("beta", "replay", fail=True)
+        self.receipt.write_bytes(b"normal task")
+        first = self.submit("beta", "task")
+        self.assertEqual(first, self.submit("beta", "task"))
+        self.submit("alpha", "task", fail=True)
+        self.submit("alpha", "replay", fail=True)
+        self.submit("alpha", "followup", fail=True)
+        self.observe("gamma", "skill", fail=True)
+        self.assertEqual(self.invoke("status"), {"cases": []})

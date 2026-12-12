@@ -139,6 +139,19 @@ def has_table(db, name):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
 
 
+def check_receipt(db, skill, evidence, *, lead=False):
+    # Called under BEGIN IMMEDIATE after exact retries have returned. A lead
+    # may be shared across observations, never spent as independent evidence.
+    for table in ("tasks", "records", "observations"):
+        if not has_table(db, table) or (lead and table == "observations"):
+            continue
+        query = f"SELECT 1 FROM {table} WHERE skill=? AND evidence=?"
+        if lead and table == "records":
+            query += " AND phase IS NOT 'observe'"
+        if db.execute(query, (skill, evidence)).fetchone():
+            raise ValueError("this receipt cannot be reused for independent evidence")
+
+
 def observe(db, args, skill, version, criteria, evidence):
     # One atomic write: only an attributed skill failure may open a defect.
     db.execute("""CREATE TABLE IF NOT EXISTS observations (
@@ -155,6 +168,7 @@ def observe(db, args, skill, version, criteria, evidence):
         return dict(zip(OBS_FIELDS, existing))
     if db.execute("SELECT 1 FROM records WHERE skill=? AND project=? AND evidence=?", key).fetchone():
         raise ValueError("cannot relabel existing defect evidence")
+    check_receipt(db, skill, evidence, lead=True)
     now = datetime.now(timezone.utc).isoformat()
     db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*data, now))
     if args.owner == "skill":
@@ -248,6 +262,7 @@ def record(args, path):
             if existing[:-1] != data:
                 raise ValueError("that evidence was already used for a different record")
             return dict(zip(fields, existing))
+        check_receipt(db, skill, evidence, lead=args.command == "record" and args.phase == "observe")
         row = (*data, datetime.now(timezone.utc).isoformat())
         try:
             db.execute(insert, row)
