@@ -107,12 +107,26 @@ git rev-parse HEAD 'HEAD^{tree}'
 
 ### 完整质量检查
 
+在隔离的 Python 3.12 环境中使用 Bash。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
+
 ```bash
-python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
+(
+set -euo pipefail
+python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 python3 -B scripts/gate.py --strict --jobs 2 --timings
-python3 -B -m unittest discover -s tests -p 'test_*.py'
+python3 -B - <<'PY'
+import unittest
+suite = unittest.defaultTestLoader.discover("tests")
+if suite.countTestCases() == 0:
+    raise SystemExit("No repository gate tests discovered")
+raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+PY
 bash tests/test_install.sh
-bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
+shopt -s nullglob
+for test_script in skills/*/*/tests/test_*.sh; do
+  bash "$test_script"
+done
+)
 ```
 
 CI 在同一台运行器上用 `--jobs 2` 并行执行独立的 Python 测试目录。每个目录仍在自己的进程中完整发现和运行。脚本测试、Node.js 测试与其余步骤保持原顺序。新增测试请隔离临时目录、端口和用户状态。省略该参数或用 `--jobs 1` 可串行复查。

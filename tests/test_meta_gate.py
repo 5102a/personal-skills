@@ -115,6 +115,9 @@ class MetaGateTest(unittest.TestCase):
         guide = (root / "docs/admission-gate.md").read_text(encoding="utf-8")
         self.assertIn(f"\n{commands}\n", guide)
         self.assertLess(guide.index(commands), guide.index("pip install"))
+        checks = [item["run"].strip() for item in steps[steps.index(install):] if "run" in item]
+        local_block = "\n".join(["(", "set -euo pipefail", *checks, ")"])
+        self.assertIn(f"\n{local_block}\n", guide)
 
     def test_governance_prefix_does_not_allow_mixed_skill_changes(self):
         self.write("scripts/install.sh", "Changed\n")
