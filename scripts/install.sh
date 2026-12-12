@@ -118,6 +118,11 @@ resolve_target_dir() {
   esac
 }
 
+# Git Bash's default ln can copy the source when it cannot create a symlink.
+if [[ ( "$OSTYPE" == cygwin || "$OSTYPE" == msys* ) && " ${MSYS-} " != *" winsymlinks:sys "* ]]; then
+  export MSYS=winsymlinks:nativestrict
+fi
+
 for target in "${TARGET_LIST[@]}"; do
   dest_root="$(resolve_target_dir "$target")"
   if [[ "$UNINSTALL" -eq 1 ]]; then
@@ -131,7 +136,7 @@ for target in "${TARGET_LIST[@]}"; do
       expected_src="$SKILLS_DIR/$item"
       if [[ -L "$dest" ]]; then
         current_target="$(readlink "$dest" || true)"
-        if [[ "$current_target" == "$expected_src" || "$current_target" == "$SKILLS_DIR/"* ]]; then
+        if [[ "$current_target" == "$expected_src" ]]; then
           if [[ "$DRY_RUN" -eq 1 ]]; then
             echo "[dry-run] Would unlink $dest (currently -> $current_target)"
           else
@@ -139,7 +144,7 @@ for target in "${TARGET_LIST[@]}"; do
             echo "Unlinked $dest (was -> $current_target)"
           fi
         else
-          echo "[preserve] $dest points outside this repo (-> $current_target); back up or remove manually if intended." >&2
+          echo "[preserve] $dest does not point to the selected skill (-> $current_target); back up or remove manually if intended." >&2
         fi
       elif [[ -e "$dest" ]]; then
         echo "[preserve] $dest is not a symlink (regular file/directory); back up or remove manually if intended." >&2
@@ -167,13 +172,16 @@ for target in "${TARGET_LIST[@]}"; do
     if [[ -L "$dest" ]]; then
       prev_target="$(readlink "$dest" || true)"
       if [[ "$prev_target" != "$src" ]]; then
-        echo "[notice] $dest currently points to $prev_target (re-run with --uninstall or restore target if needed)"
+        echo "[preserve] $dest already points to $prev_target; back it up or remove it before re-running." >&2
+      else
+        echo "[skip] already linked: $dest"
       fi
+      continue
     fi
     if [[ "$DRY_RUN" -eq 1 ]]; then
       echo "[dry-run] Would link $item -> $dest"
     else
-      ln -sfn "$src" "$dest"
+      ln -sn "$src" "$dest"
       echo "Linked $item -> $dest"
     fi
   done

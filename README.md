@@ -8,10 +8,14 @@
 personal-skills/
 ├── README.md
 ├── docs/
-│   └── admission-gate.md         # 分类规范与 4 层质量准入门禁
+│   ├── admission-gate.md         # 分类与准入规范
+│   ├── control-partition.md      # 治理边界与风险分级
+│   └── skill-evals.md            # 代表性 Skill 行为评测
 ├── scripts/
-│   ├── gate.py                   # 自动化准入门禁校验脚本（L1 结构 / L2 脱耦安全 / L3 可执行）
+│   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
+│   ├── meta_gate.py              # PR 治理边界检查
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
+├── tests/                       # 门禁与安装器回归测试
 ├── .github/workflows/
 │   └── skill-gate.yml            # CI 准入门禁流水线
 └── skills/
@@ -77,20 +81,20 @@ personal-skills/
 ./scripts/install.sh --targets agents,codex grill yagni-ladder js-ts-coding-guidelines
 ```
 
-## 质量准入门禁（零参数一键验真）
+Windows 原生 Git Bash 安装需要创建目录软链接的权限。权限不足时安装失败。安装器会保留普通文件、普通目录及指向仓库外的同名链接。
 
-完整规则见 [`docs/admission-gate.md`](docs/admission-gate.md)。所有 PR 与主干推送均由 GitHub Actions 自动执行门禁，本地提交前直接运行零参数命令即可完成全量结构、脱敏、语法与单测校验：
+## 质量准入门禁
+
+在仓库根目录使用 Python 3.12、Bash 和 Node.js 22，安装 CI 使用的依赖并运行以下检查。Windows 上可将 `python3` 换成 Python 3.12 的 `python`，软链安装测试需要支持 POSIX 软链的 Bash 环境。
 
 ```bash
-# macOS / Linux / WSL
-python3 -B scripts/gate.py
-
-# Windows PowerShell
-python -B scripts/gate.py
-
-# 严格模式（Warning 也视为失败）
+python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 python3 -B scripts/gate.py --strict
+python3 -B -m unittest discover -s tests -p 'test_*.py'
+bash tests/test_install.sh
 ```
+
+`gate.py` 检查 Skill 结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内单测。仓库级回归测试单独验证门禁与安装器。CI 还使用目标分支的元门禁检查 PR 实际提交的变更。详见[准入规范](docs/admission-gate.md)和[行为评测](docs/skill-evals.md)。
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
 
@@ -101,7 +105,7 @@ python3 -B scripts/gate.py --strict
 | **macOS** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Linux** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Windows (WSL)** | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 |
-| **Windows 原生** | 完整支持（需 Git Bash 校验 `.sh`） | 受限（依赖 `bash` 与 POSIX 软链） | 完整支持 | 完整支持 | 受限（`agent-collaboration.py` 依赖 POSIX `fcntl` 文件锁，`session-coordination` 依赖 `bash`） |
+| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 受限（依赖 `bash` 与 POSIX 软链） | 完整支持 | 完整支持 | 受限（`agent-collaboration.py` 依赖 POSIX `fcntl` 文件锁，`session-coordination` 依赖 `bash`） |
 
 ## 第三方名称与商标声明
 

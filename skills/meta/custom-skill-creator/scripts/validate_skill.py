@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
+from urllib.parse import unquote
+
+import yaml
 
 
 FORBIDDEN_DOC_NAMES = {
@@ -27,11 +31,108 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def has_frontmatter(skill_md: Path) -> bool:
-    if not skill_md.is_file():
-        return False
-    text = skill_md.read_text(encoding="utf-8")
-    return text.startswith("---\n") and "\nname: " in text and "\ndescription: " in text
+class FrontmatterLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        keys = set()
+        for key_node, _ in node.value:
+            key = self.construct_object(key_node)
+            if not isinstance(key, str) or key in keys:
+                raise yaml.YAMLError("mapping keys must be unique strings")
+            keys.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def parse_frontmatter(text: str) -> tuple[str | None, str | None, str | None]:
+    block = re.match(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", text, re.M | re.S)
+    if not block:
+        return None, None, "missing YAML frontmatter block"
+    try:
+        data = yaml.load(block.group(1), Loader=FrontmatterLoader)
+    except (yaml.YAMLError, RecursionError, ValueError, OverflowError):
+        return None, None, "invalid YAML frontmatter"
+    if not isinstance(data, dict) or any(
+        not isinstance(data.get(key), str) or not data[key].strip()
+        for key in ("name", "description")
+    ):
+        return None, None, "frontmatter requires non-empty string name and description"
+    return data["name"], data["description"], None
+
+
+def validate_name(name: str) -> bool:
+    return len(name) <= 48 and bool(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name))
+
+
+def resource_links(text: str) -> list[str]:
+    links = []
+    fence = ""
+    markdown = r"\[[^\]]*\]\(\s*(<[^>]+>|[^)\s]+)[^)]*\)"
+    inline = r"`((?:references|scripts|assets)/[\w./-]+\.[\w-]+)`"
+    for line in text.splitlines():
+        opening = re.match(r"^ {0,3}(`{3,}|~{3,})(.*)$", line)
+        if opening:
+            marker, rest = opening.groups()
+            if not fence:
+                fence = marker
+            elif marker.startswith(fence) and not rest.strip():
+                fence = ""
+            continue
+        if fence or line.startswith(("    ", "\t")):
+            continue
+        for match in re.finditer(markdown + "|" + inline, line):
+            target = (match.group(1) or match.group(2)).strip("<>").split("#", 1)[0]
+            if target and not target.startswith("//") and not re.match(r"^[a-z][a-z\d+.-]*:", target, re.I):
+                links.append(unquote(target))
+    return list(dict.fromkeys(links))
+
+
+def invalid_resource_links(skill_dir: Path, text: str) -> list[str]:
+    root = skill_dir.resolve()
+    invalid = []
+    for link in resource_links(text):
+        try:
+            destination = (root / link).resolve()
+            if destination.is_relative_to(root) and (
+                destination.is_file() or (link.endswith("/") and destination.is_dir())
+            ):
+                continue
+        except (OSError, RuntimeError, ValueError):
+            pass
+        invalid.append(link)
+    return invalid
+
+
+def is_draft(text: str) -> bool:
+    return any(marker in text for marker in (
+        "<!-- skill-scaffold: draft -->",
+        "<trigger condition>",
+        "<boundary condition>",
+        "<smallest workflow that fulfils the request>",
+        "<observable outcome and failure conditions>",
+    ))
+
+
+def guidance_issues(text: str) -> list[str]:
+    body = re.sub(r"\A---[ \t]*\r?\n.*?^---[ \t]*(?:\r?\n|\Z)", "", text, count=1, flags=re.M | re.S)
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+    body = re.sub(r"^ {0,3}(?:`{3,}|~{3,}).*?^ {0,3}(?:`{3,}|~{3,})[ \t]*$", "", body, flags=re.M | re.S)
+    # A heading counts only when it introduces content before the next heading.
+    sections = re.split(r"(?=^ {0,3}#{1,6}[ \t])", body, flags=re.M)
+    populated = []
+    for section in sections:
+        heading, separator, content = section.partition("\n")
+        if re.match(r"^ {0,3}#{1,6}[ \t]", heading):
+            if separator and re.search(r"\w", content):
+                populated.append(section)
+        else:
+            populated.append(section)
+    guidance = "\n".join(populated)
+    checks = (
+        (r"不适用|不要使用|不适合|边界|不(?:用|使用)(?:本|此)技能|Do Not Use|When not to use|Boundary",
+         "SKILL.md lacks explicit non-trigger/boundary guidance"),
+        (r"验收|验证|自检|检查清单|检查输出|校验|Verify|Verification|Validation|Checklist|断言",
+         "SKILL.md lacks explicit verification/checklist section"),
+    )
+    return [message for pattern, message in checks if not re.search(pattern, guidance, re.I)]
 
 
 def main() -> int:
@@ -47,23 +148,41 @@ def main() -> int:
         except UnicodeDecodeError:
             continue
     coupling_hits = [
-        {"file": path.as_posix(), "term": term}
+        {"file": path.as_posix(), "term_index": index}
         for path, text in text_files
-        for term in args.forbid_term
+        for index, term in enumerate(args.forbid_term, 1)
         if term in text
     ]
+    text = skill_md.read_text(encoding="utf-8") if skill_md.is_file() else ""
+    name, description, error = parse_frontmatter(text)
+    issues = []
+    if error:
+        issues.append(error)
+    elif not validate_name(name) or name != skill_dir.resolve().name:
+        issues.append("name must match a kebab-case directory of up to 48 characters")
+    if description is not None and not 20 <= len(description) <= 600:
+        issues.append("description must contain 20 to 600 characters")
+    if is_draft(text):
+        issues.append("replace the scaffold placeholders and remove the draft marker")
+    elif not error:
+        issues.extend(guidance_issues(text))
+    broken_links = invalid_resource_links(skill_dir, text)
+    if broken_links:
+        issues.append("missing resource or resource outside the skill directory")
     report = {
         "skill_dir": skill_dir.as_posix(),
-        "frontmatter": has_frontmatter(skill_md),
+        "frontmatter": error is None,
+        "issues": issues,
+        "invalid_resource_count": len(broken_links),
         "has_references": (skill_dir / "references").is_dir(),
         "has_assets_templates": (skill_dir / "assets" / "templates").is_dir(),
         "has_scripts": (skill_dir / "scripts").is_dir(),
         "forbidden_docs": forbidden,
         "generic_coupling_hits": coupling_hits,
-        "skill_md_lines": len(skill_md.read_text(encoding="utf-8").splitlines()) if skill_md.is_file() else 0,
+        "skill_md_lines": len(text.splitlines()),
     }
     report["status"] = (
-        "pass" if report["frontmatter"] and not forbidden and not coupling_hits else "fail"
+        "pass" if not issues and not forbidden and not coupling_hits else "fail"
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0 if report["status"] == "pass" else 1

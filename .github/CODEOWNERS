@@ -3,8 +3,10 @@
 # separated from ordinary skill/business commits.
 
 /scripts/gate.py @5102a
+/skills/meta/custom-skill-creator/scripts/validate_skill.py @5102a
 /scripts/meta_gate.py @5102a
 /scripts/install.sh @5102a
+/tests/ @5102a
 /.github/workflows/ @5102a
 /.github/CODEOWNERS @5102a
 /docs/admission-gate.md @5102a

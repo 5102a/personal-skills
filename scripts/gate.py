@@ -24,6 +24,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The portable creator and this gate enforce the same Skill contract.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/meta/custom-skill-creator/scripts"))
+from validate_skill import guidance_issues, invalid_resource_links, is_draft, parse_frontmatter, validate_name
+sys.path.pop(0)
+
 ALLOWED_CATEGORIES = (
     "engineering",
     "frontend-qa",
@@ -32,8 +38,6 @@ ALLOWED_CATEGORIES = (
     "meta",
 )
 
-SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-MAX_SKILL_NAME_LEN = 48
 MIN_DESC_LEN = 20
 MAX_DESC_LEN = 600
 HARD_MAX_SKILL_LINES = 350
@@ -74,10 +78,7 @@ WARN_MODEL_HARDCODE_RE = re.compile(
     re.I,
 )
 WARN_HARDCODED_SKILL_PATH_RE = re.compile(r"~/\.(?:agents|codex|claude|trae)/skills/[a-z0-9-]+/")
-NON_TRIGGER_RE = re.compile(r"(不适用|不要使用|Do Not Use|When not to use|不适合|边界|Boundary)", re.I)
-VERIFY_RE = re.compile(r"(验收|验证|自检|检查清单|校验|Verify|Verification|Checklist|断言)", re.I)
 
-MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 RAN_TESTS_RE = re.compile(r"^Ran (\d+) tests? in ", re.M)
 
 # Key Python CLI entrypoints under skills/ for import/CLI smoke checks.
@@ -176,38 +177,6 @@ def load_local_denylist(repo_root: Path) -> list[tuple[str, re.Pattern[str]]]:
     return patterns
 
 
-def parse_frontmatter(text: str) -> tuple[str | None, str | None, str | None]:
-    m = re.match(r"^---\s*\n(.*?)\n---", text, re.S)
-    if not m:
-        return None, None, "missing YAML frontmatter block (`--- ... ---`)"
-    fm = m.group(1)
-    nm = re.search(r"^name:\s*(.+)$", fm, re.M)
-    name = nm.group(1).strip().strip("\"'") if nm else None
-
-    desc = None
-    dm_block = re.search(r"^description:\s*[|>][-+]?\s*\n((?:[ \t]+.+\n?)+)", fm, re.M)
-    if dm_block:
-        desc = " ".join(l.strip() for l in dm_block.group(1).splitlines()).strip()
-    else:
-        dm_line = re.search(r"^description:\s*(.+)$", fm, re.M)
-        if dm_line:
-            desc = dm_line.group(1).strip().strip("\"'")
-    return name, desc, None
-
-
-def extract_relative_links(md_text: str) -> list[str]:
-    stripped = re.sub(r"```.*?```", "", md_text, flags=re.S)
-    links: list[str] = []
-    for m in MD_LINK_RE.finditer(stripped):
-        target = m.group(1).strip()
-        if not target or target.startswith(("http://", "https://", "mailto:", "#", "file://")):
-            continue
-        target = target.split()[0].split("#")[0]
-        if target:
-            links.append(target)
-    return links
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run admission quality gate on personal-skills.")
     parser.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="Repository root")
@@ -227,6 +196,7 @@ def main() -> int:
     skills_root = repo / "skills"
     readme_path = repo / "README.md"
     bash_exe, bash_path_style = resolve_bash_runner()
+    node_exe = shutil.which("node")
     py_env = python_env()
 
     errors: list[str] = []
@@ -235,13 +205,20 @@ def main() -> int:
     seen_names: dict[str, str] = {}
     cli_smokes: list[str] = []
     test_suites: list[dict[str, object]] = []
+    skipped = [] if should_run_tests else ["Skill unit tests (--skip-tests)"]
 
     if not skills_root.is_dir():
         errors.append("L1: missing skills/ directory")
-        return finish(errors, warnings, discovered, cli_smokes, test_suites, args)
+        return finish(errors, warnings, discovered, cli_smokes, test_suites, skipped, args)
 
     local_deny = load_local_denylist(repo)
     all_secret_patterns = HARD_SECRET_AND_PATH_PATTERNS + local_deny
+
+    def diagnostic(text: str) -> str:
+        return "\n".join(
+            "[redacted]" if any(pattern.search(line) for _, pattern in all_secret_patterns) else line
+            for line in text.splitlines()
+        )
 
     # L1: Check top-level entries under skills/
     for entry in sorted(skills_root.iterdir()):
@@ -270,10 +247,10 @@ def main() -> int:
             sname = skill_dir.name
             rel_skill = f"skills/{cat}/{sname}"
 
-            if not SKILL_NAME_RE.match(sname) or len(sname) > MAX_SKILL_NAME_LEN:
+            if not validate_name(sname):
                 errors.append(
                     f"L1 [{rel_skill}]: invalid skill name '{sname}' "
-                    f"(must be kebab-case, <= {MAX_SKILL_NAME_LEN} chars)"
+                    f"(must be kebab-case, <= 48 chars)"
                 )
             if sname in seen_names:
                 errors.append(f"L1 [{rel_skill}]: duplicate skill name '{sname}' (also in {seen_names[sname]})")
@@ -293,13 +270,13 @@ def main() -> int:
                 errors.append(f"L1 [{rel_skill}]: {fm_err}")
             else:
                 if fm_name != sname:
-                    errors.append(f"L1 [{rel_skill}]: frontmatter name '{fm_name}' != directory '{sname}'")
+                    errors.append(f"L1 [{rel_skill}]: frontmatter name must match directory name")
                 if not fm_desc:
                     errors.append(f"L1 [{rel_skill}]: missing frontmatter description")
                 elif len(fm_desc) < MIN_DESC_LEN:
                     errors.append(f"L1 [{rel_skill}]: description too short ({len(fm_desc)} < {MIN_DESC_LEN} chars)")
                 elif len(fm_desc) > MAX_DESC_LEN:
-                    warnings.append(f"L1 [{rel_skill}]: description is long ({len(fm_desc)} > {MAX_DESC_LEN} chars)")
+                    errors.append(f"L1 [{rel_skill}]: description is too long ({len(fm_desc)} > {MAX_DESC_LEN} chars)")
 
             if line_count > HARD_MAX_SKILL_LINES:
                 errors.append(
@@ -311,15 +288,13 @@ def main() -> int:
                     "consider moving detail to references/"
                 )
 
-            for rel_link in extract_relative_links(md_text):
-                resolved = (skill_dir / rel_link).resolve()
-                if not resolved.exists():
-                    errors.append(f"L1 [{rel_skill}]: broken relative link '{rel_link}' in SKILL.md")
+            if is_draft(md_text):
+                errors.append(f"L1 [{rel_skill}]: unfilled scaffold placeholders in SKILL.md")
+            for link in invalid_resource_links(skill_dir, md_text):
+                errors.append(f"L1 [{rel_skill}]: unresolved or out-of-scope resource in SKILL.md: {diagnostic(link)}")
 
-            if not NON_TRIGGER_RE.search(md_text):
-                warnings.append(f"L4 [{rel_skill}]: SKILL.md lacks explicit non-trigger/boundary guidance")
-            if not VERIFY_RE.search(md_text):
-                warnings.append(f"L4 [{rel_skill}]: SKILL.md lacks explicit verification/checklist section")
+            for issue in guidance_issues(md_text):
+                warnings.append(f"L4 [{rel_skill}]: {issue}")
             if WARN_HARDCODED_SKILL_PATH_RE.search(md_text):
                 warnings.append(
                     f"L2 [{rel_skill}]: SKILL.md hardcodes ~/.<client>/skills/<name>/ path; prefer relative scripts/ paths"
@@ -347,10 +322,10 @@ def main() -> int:
                     for lineno, line in enumerate(txt.splitlines(), 1):
                         for label, pat in all_secret_patterns:
                             if pat.search(line):
-                                errors.append(f"L2 [{rel_posix}:{lineno}]: matched '{label}' -> {line.strip()[:100]}")
+                                errors.append(f"L2 [{rel_posix}:{lineno}]: matched '{label}'")
                         if WARN_MODEL_HARDCODE_RE.search(line):
                             warnings.append(
-                                f"L2 [{rel_posix}:{lineno}]: hardcoded model version -> {line.strip()[:100]}"
+                                f"L2 [{rel_posix}:{lineno}]: hardcoded model version"
                             )
 
                 if f.suffix == ".py":
@@ -361,11 +336,14 @@ def main() -> int:
                 elif f.suffix == ".sh":
                     sh_err = check_shell_syntax(f, bash_exe, bash_path_style)
                     if sh_err:
-                        errors.append(f"L3 [{rel_posix}]: shell syntax error: {sh_err}")
-                elif f.suffix in (".js", ".mjs") and shutil.which("node"):
-                    res = subprocess.run(["node", "--check", str(f)], capture_output=True, text=True)
+                        errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
+                elif f.suffix in (".js", ".mjs", ".cjs"):
+                    if not node_exe:
+                        errors.append(f"L3 [{rel_posix}]: node executable not found")
+                        continue
+                    res = subprocess.run([node_exe, "--check", str(f)], capture_output=True, text=True)
                     if res.returncode != 0:
-                        errors.append(f"L3 [{rel_posix}]: JS syntax error: {res.stderr.strip()}")
+                        errors.append(f"L3 [{rel_posix}]: JS syntax error: {diagnostic(res.stderr.strip())}")
 
     # Check repo-level scripts/ syntax
     for script_file in sorted((repo / "scripts").glob("*")):
@@ -373,7 +351,7 @@ def main() -> int:
         if script_file.suffix == ".sh":
             sh_err = check_shell_syntax(script_file, bash_exe, bash_path_style)
             if sh_err:
-                errors.append(f"L3 [{rel_posix}]: shell syntax error: {sh_err}")
+                errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
         elif script_file.suffix == ".py":
             try:
                 ast.parse(script_file.read_text(encoding="utf-8"), filename=str(script_file))
@@ -392,10 +370,14 @@ def main() -> int:
 
     # L3: Import & CLI --help smoke checks for key Python scripts under skills/
     for rel_cli, posix_only in KEY_PYTHON_CLIS:
-        if posix_only and os.name == "nt":
-            continue
         cli_path = repo / rel_cli
+        if not (repo / Path(*Path(rel_cli).parts[:3])).is_dir():
+            continue
         if not cli_path.is_file():
+            errors.append(f"L3 [{rel_cli}]: declared CLI is missing")
+            continue
+        if posix_only and os.name == "nt":
+            skipped.append(f"{rel_cli} (POSIX only)")
             continue
         res = subprocess.run(
             [sys.executable, "-B", str(cli_path), "--help"],
@@ -405,9 +387,18 @@ def main() -> int:
             env=py_env,
         )
         if res.returncode != 0:
-            errors.append(f"L3 [CLI smoke failed: {rel_cli}]: {(res.stderr or res.stdout).strip()[:200]}")
+            errors.append(f"L3 [CLI smoke failed: {rel_cli}]: {diagnostic((res.stderr or res.stdout).strip())[:200]}")
         else:
             cli_smokes.append(rel_cli)
+
+    def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str]) -> None:
+        m = RAN_TESTS_RE.search(f"{res.stdout}\n{res.stderr}")
+        count = int(m.group(1)) if m else 0
+        test_suites.append({"suite": rel_posix, "passed": res.returncode == 0 and count > 0, "tests": count})
+        if res.returncode != 0:
+            errors.append(f"L3 [test suite failed: {rel_posix}]: {diagnostic((res.stderr or res.stdout).strip())[:2000]}")
+        elif count == 0:
+            errors.append(f"L3 [{rel_posix}]: test suite reported zero tests")
 
     # L3: Execute bundled unit tests in both scripts/test_*.py and tests/test_*.py
     if should_run_tests:
@@ -420,12 +411,7 @@ def main() -> int:
                 text=True,
                 env=py_env,
             )
-            combined = f"{res.stdout}\n{res.stderr}"
-            m = RAN_TESTS_RE.search(combined)
-            count = int(m.group(1)) if m else 0
-            test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
-            if res.returncode != 0:
-                errors.append(f"L3 [test failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:2000]}")
+            record_test_result(rel_posix, res)
 
         test_dirs = sorted({p.parent for p in skills_root.rglob("tests/test_*.py")})
         for tests_dir in test_dirs:
@@ -447,14 +433,9 @@ def main() -> int:
                 text=True,
                 env=py_env,
             )
-            combined = f"{res.stdout}\n{res.stderr}"
-            m = RAN_TESTS_RE.search(combined)
-            count = int(m.group(1)) if m else 0
-            test_suites.append({"suite": rel_posix, "passed": res.returncode == 0, "tests": count})
-            if res.returncode != 0:
-                errors.append(f"L3 [test suite failed: {rel_posix}]: {(res.stderr or res.stdout).strip()[:2000]}")
+            record_test_result(rel_posix, res)
 
-    return finish(errors, warnings, discovered, cli_smokes, test_suites, args)
+    return finish(errors, warnings, discovered, cli_smokes, test_suites, skipped, args)
 
 
 def finish(
@@ -463,6 +444,7 @@ def finish(
     discovered: list[dict[str, str]],
     cli_smokes: list[str],
     test_suites: list[dict[str, object]],
+    skipped: list[str],
     args: argparse.Namespace,
 ) -> int:
     passed = (len(errors) == 0) and (not args.strict or len(warnings) == 0)
@@ -474,6 +456,7 @@ def finish(
             "cli_smokes_passed": len(cli_smokes),
             "tests_executed": total_tests,
             "test_suites": test_suites,
+            "skipped": skipped,
             "errors": errors,
             "warnings": warnings,
             "skills": discovered,
@@ -481,6 +464,8 @@ def finish(
     else:
         print(f"Skills checked: {len(discovered)} across {len(ALLOWED_CATEGORIES)} allowed categories")
         print(f"CLI smokes passed: {len(cli_smokes)}")
+        for item in skipped:
+            print(f"Skipped: {item}")
         if test_suites:
             suites_ok = sum(1 for s in test_suites if s["passed"])
             print(f"Unit tests: {total_tests} tests across {suites_ok}/{len(test_suites)} suites")

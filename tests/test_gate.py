@@ -1,0 +1,106 @@
+import contextlib
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import gate
+
+
+class AdmissionGateTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.repo = Path(directory.name)
+        self.skill = self.repo / "skills/engineering/sample"
+        self.skill.mkdir(parents=True)
+        (self.repo / "README.md").write_text("[sample](skills/engineering/sample/SKILL.md)", encoding="utf-8")
+        self.write_skill()
+
+    def write_skill(self, body="", description="Create the sample artifact when requested."):
+        (self.skill / "SKILL.md").write_text(
+            f"---\nname: sample\ndescription: {description}\n---\n\n## Boundary\n\nDo not use for deployment.\n\n"
+            f"## Verification\n\nCheck that the sample artifact exists.\n\n{body}",
+            encoding="utf-8",
+        )
+
+    def run_gate(self, *args, json_output=True):
+        output = io.StringIO()
+        options = ["gate.py", "--repo", str(self.repo), "--strict", *args]
+        if json_output:
+            options.append("--json")
+        with patch.object(sys, "argv", options), contextlib.redirect_stdout(output):
+            result = gate.main()
+        return result, json.loads(output.getvalue()) if json_output else output.getvalue()
+
+    def test_sensitive_lines_do_not_reach_either_output(self):
+        fake = "ghp_" + "Z" * 24
+        self.write_skill(f"{fake} gpt-5.4")
+        for json_output in (True, False):
+            with self.subTest(json_output=json_output):
+                result, report = self.run_gate(json_output=json_output)
+                self.assertEqual(result, 1)
+                self.assertIn("github_pat", str(report))
+                self.assertNotIn(fake, str(report))
+
+    def test_syntax_diagnostic_omits_sensitive_lines(self):
+        fake = "ghp_" + "Z" * 24
+        (self.skill / "script.mjs").write_text(fake, encoding="utf-8")
+        failure = subprocess.CompletedProcess([], 1, "", f"{fake}\nSyntaxError: invalid token")
+        with patch.object(gate.shutil, "which", return_value="node"), patch.object(gate.subprocess, "run", return_value=failure):
+            result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertNotIn(fake, str(report))
+        self.assertIn("SyntaxError: invalid token", str(report))
+
+    def test_invalid_yaml_and_unfilled_template(self):
+        for description, body in (("Sample: another scalar value that should fail", ""), ("Valid sample description with clear conditions.", "<trigger condition>")):
+            with self.subTest(description=description, body=body):
+                self.write_skill(body, description)
+                self.assertEqual(self.run_gate()[0], 1)
+
+    def test_chinese_guidance_and_empty_headings(self):
+        md = self.skill / "SKILL.md"
+        front = md.read_text(encoding="utf-8").split("\n---\n", 1)[0] + "\n---\n"
+        md.write_text(
+            front + "\n## 适用边界\n\n不应用于生产部署。\n\n## 检查输出\n\n确认输出文件确实存在。\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(self.run_gate()[0], 0)
+        md.write_text(front + "\n## Boundary\n\n## Verification\n", encoding="utf-8")
+        self.assertEqual(self.run_gate()[0], 1)
+
+    def test_description_limit_is_hard_failure(self):
+        self.write_skill(description="A" * 601)
+        with patch.object(sys, "argv", ["gate.py", "--repo", str(self.repo), "--json"]), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(), 1)
+
+    def test_broken_or_outside_resource(self):
+        (self.skill.parent / "outside.md").touch()
+        for link in ("[outside](../outside.md)", chr(96) + "references/missing.md" + chr(96)):
+            with self.subTest(link=link):
+                self.write_skill(link)
+                self.assertEqual(self.run_gate()[0], 1)
+
+    def test_zero_tests_fail_and_skip_is_reported(self):
+        scripts = self.skill / "scripts"
+        scripts.mkdir()
+        (scripts / "test_empty.py").write_text("pass\n", encoding="utf-8")
+        result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertFalse(report["test_suites"][0]["passed"])
+        result, report = self.run_gate("--skip-tests")
+        self.assertEqual(result, 0)
+        self.assertTrue(report["skipped"])
+
+    def test_required_tools_and_declared_cli_cannot_disappear(self):
+        with patch.object(gate, "KEY_PYTHON_CLIS", (("skills/engineering/sample/scripts/sample.py", False),)):
+            self.assertEqual(self.run_gate()[0], 1)
+        (self.skill / "script.mjs").write_text("export {};\n", encoding="utf-8")
+        with patch.object(gate.shutil, "which", return_value=None):
+            self.assertEqual(self.run_gate()[0], 1)

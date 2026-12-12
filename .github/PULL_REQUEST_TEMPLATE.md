@@ -1,35 +1,26 @@
-## Summary
+## 变更目的
 
-- What changed and why:
+说明改动与原因。
 
-## Change Partition & Risk Level
+## 变更范围
 
-- **Partition** (check all that apply):
-  - [ ] Standard Skill / Docs (`skills/**`, `README.md`)
-  - [ ] Protected Governance / Gate (`scripts/gate.py`, `scripts/meta_gate.py`, `.github/workflows/**`, `.github/CODEOWNERS`, `docs/admission-gate.md`, `docs/control-partition.md`) — *must be in a separate PR/commit with governance intent*
-- **Risk Level**:
-  - [ ] Low (docs, single skill text/references)
-  - [ ] Medium (skill scripts, tests, dependencies)
-  - [ ] High (gate rules, CI workflow, installer symlink behavior)
+- [ ] 普通 Skill 或文档，注明风险及影响范围
+- [ ] [受保护治理路径](../docs/control-partition.md)，使用独立治理 PR 与提交
 
-## Red / Green / Dispute Check
+## 验证回执
 
-- [ ] **Red / Reproduction**: failure case or motivation documented (if bug fix or contract change)
-- [ ] **Green**: local verification executed without adding suppression comments or skipping tests
-- [ ] **Dispute**: no gate/test assertions weakened without explicit maintainer discussion
+记录实际命令、退出码与关键输出。修复缺陷时附修复前的失败证据。未执行的检查注明原因。
 
-## Verification Receipt
-
-Paste exact commands executed, exit codes, and key output summary:
-
-```text
-python3 -B scripts/gate.py
-# exit code:
-# summary:
+```bash
+python3 -B scripts/gate.py --strict
+python3 -B -m unittest discover -s tests -p 'test_*.py'
+bash tests/test_install.sh
 ```
 
-## Checklist
+新增或重大修改 Skill 时，附[行为场景](../docs/skill-evals.md)的触发正例、近邻反例及边界例，说明客户端和实际结果。
 
-- [ ] No personal paths, credentials, tokens, or employer-specific internal identifiers
-- [ ] `README.md` catalog updated if a skill was added/renamed/removed
-- [ ] No untracked cache artifacts (`__pycache__/`, `*.pyc`, `.DS_Store`)
+## 提交前核对
+
+- [ ] 未新增检查抑制、测试跳过或未经确认的断言削弱
+- [ ] 未提交个人路径、凭据、内部标识或临时产物
+- [ ] 新增、重命名或删除 Skill 时已同步 README 索引

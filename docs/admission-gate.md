@@ -22,34 +22,36 @@
 
 ## 二、四层质量准入门禁
 
-前三层由 [`scripts/gate.py`](../scripts/gate.py) 与 GitHub Actions（[`.github/workflows/skill-gate.yml`](../.github/workflows/skill-gate.yml)）自动强校验，**任一 Hard 项失败即阻断合入**；第四层用于人工准入与定期淘汰。
+前三层由 [`scripts/gate.py`](../scripts/gate.py) 与 GitHub Actions（[`.github/workflows/skill-gate.yml`](../.github/workflows/skill-gate.yml)）自动强校验，任一 Hard 项失败即返回非零退出码。CI 的严格模式也将 Warning 判为失败，第四层的行为证据由人工评审。
 
 ### Layer 1：结构与契约门禁（Hard Fail）
 1. **分类受控**：必须位于受控白名单分类下（`skills/<category>/<skill-name>/SKILL.md`）。
 2. **命名与唯一性**：目录名为小写短横线 `^[a-z0-9]+(-[a-z0-9]+)*$`（≤ 48 字符），跨分类全局唯一。
 3. **Frontmatter 契约**：`SKILL.md` 必须包含合法 YAML frontmatter，`name` 与目录名完全一致，`description` 长度在 `20 ~ 600` 字符之间且写清用途与触发条件。
 4. **渐进式披露预算**：`SKILL.md` 行数硬上限 **≤ 350 行**（超过 **220 行**触发 Warning，提示将长模板/细则下沉至 `references/`）。
-5. **内部链接完整**：`SKILL.md` 引用的所有相对路径（`references/`、`scripts/`、`assets/`）必须真实存在。
+5. **内部链接完整**：`SKILL.md` 引用的所有相对路径（`references/`、`scripts/`、`assets/`）必须存在于当前 Skill 目录内。检查 Markdown 相对链接和反引号中明确指向 `references/`、`scripts/`、`assets/` 的文件引用，排除围栏代码块。未填写的已知脚手架占位内容会被拒绝。
 6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 清单中登记。
 
 ### Layer 2：脱耦与安全脱敏门禁（Hard Fail）
+
+检查范围为 Skill 目录中的可扫描文本。规则检出后报告位置与规则名称。发布前仍需审查其他文件、二进制资源与未命中内容。
 1. **零本机路径硬编码**：禁止 `/Users/<name>/`、`/home/<name>/`、`C:\Users\<name>\` 等个人路径。
 2. **零密钥与凭据泄露**：拦截私钥块、常见 API Key / GitHub PAT / 云 AK 及私密会话/应用 ID。
-3. **零公司/项目耦合**：拦截常见内网域名特征，并支持在本地创建被 `.gitignore` 忽略的 `.gate-denylist.local.txt`（每行一个正则）额外拦截公司/个人敏感词，既保证强脱敏又不把敏感词暴露进公开仓库。
+3. **零公司/项目耦合**：拦截常见内网域名特征，并支持在本地创建被 `.gitignore` 忽略的 `.gate-denylist.local.txt`（每行一个正则）额外拦截公司/个人敏感词，避免将自定义匹配规则提交到公开仓库。
 4. **模型中立提示（Warning）**：检测硬编码特定商业模型版本（如 `gpt-5.4`），建议改为能力描述（如“强推理子 Agent”）。
 
 ### Layer 3：可执行与可验证门禁（Hard Fail）
-1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。
-2. **CLI 烟测与全量单测**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，所有 Python 子进程强制注入 `PYTHONDONTWRITEBYTECODE=1`。
+1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。存在 JavaScript 脚本时需要安装 Node.js。
+2. **CLI 烟测与全量单测**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，已发现的测试套件必须运行至少一个用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过测试和 Windows 下跳过的 POSIX 专用 CLI。
 
 ### 防改闸元门禁（`scripts/meta_gate.py`）
-PR 阶段由 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 对变更 diff 自动拦截：新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，以及未声明治理意图的受保护门禁路径修改。分区边界见 [`docs/control-partition.md`](control-partition.md)。
+CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检查 PR 实际提交的差异，拦截新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，未声明治理意图的受保护门禁路径修改，以及混合普通 Skill 和治理路径的 PR。分区边界见 [`docs/control-partition.md`](control-partition.md)。
 
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
 1. **复用性门槛**：至少在 **2 个不同项目/场景**中真实复现，或属于明确高频通用工作流；一次性踩坑不入库。
 2. **去重性检查**：与现有 Skill 场景重叠度 > 50% 时，优先增强既有 Skill，不另起炉灶。
-3. **触发边界清晰**：明确「何时触发」与「何时不要触发」，避免在 Agent 路由时误抢上下文。
+3. **触发边界清晰**：明确「何时触发」与「何时不要触发」，并用[行为场景](skill-evals.md)记录应触发、近邻不应触发以及边界处理。结构通过和实际行为分别报告。
 4. **可验证产出**：包含明确交付标准、自检清单或确定性脚本，不收录空泛口号。
 5. **定期淘汰**：连续 90 天零调用或已被更优方案替代的 Skill，及时迁出或归档，保持仓库精悍。
 
@@ -57,19 +59,16 @@ PR 阶段由 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 对变更 diff �
 
 ## 三、本地运行门禁
 
+使用 Python 3.12、Bash 和 Node.js 22。Windows 原生环境可用 Python 3.12 的 `python` 替代 `python3`。安装器测试需要支持 POSIX 软链的 Bash 环境。
+
 ```bash
-# 默认零参数一键验真（含全量结构/脱敏/语法/CLI 烟测/全部单测）
-python3 -B scripts/gate.py
-
-# 严格模式（Warning 也视为不通过）
+python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 python3 -B scripts/gate.py --strict
+python3 -B -m unittest discover -s tests -p 'test_*.py'
+bash tests/test_install.sh
 
-# 仅跳过单测（用于文档快速预览）
-python3 -B scripts/gate.py --skip-tests
-
-# JSON 输出（便于脚本集成）
-python3 -B scripts/gate.py --json
-
-# PR 防改闸元门禁校验
-python3 -B scripts/meta_gate.py --base main
+# 比较本地分支与已获取的目标分支
+python3 -B scripts/meta_gate.py --base origin/main --head HEAD
 ```
+
+`gate.py --json` 可供工具读取结果。`gate.py --skip-tests` 可用于快速预览，结果需注明跳过测试。

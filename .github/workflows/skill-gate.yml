@@ -24,21 +24,39 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Run base revision Meta-Gate (PR only)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base_gate="$(mktemp)"
+          trap 'rm -f "$base_gate"' EXIT
+          git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"
+          python3 -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Install ui-screenshot-compare locked dependencies
-        run: python3 -m pip install --disable-pip-version-check -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
+      - name: Install locked gate and screenshot dependencies
+        run: python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
 
       - name: Run Skill Quality Gate (strict + full tests)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 -B scripts/gate.py --strict
 
-      - name: Run Anti-Tampering Meta-Gate (PR only)
-        if: github.event_name == 'pull_request'
-        env:
-          PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -B scripts/meta_gate.py --base "origin/${{ github.base_ref }}"
+      - name: Test repository gates
+        run: |
+          python3 -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.discover("tests")
+          if suite.countTestCases() == 0:
+              raise SystemExit("No repository gate tests discovered")
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+
+      - name: Test skill installation
+        run: bash tests/test_install.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Meta-gate preventing gate tampering, lint/type suppressions, and test weakening.
 
-Checks git diff <base>..<head> for:
+Checks the changes from the merge base to <head> for:
   1. Newly added lint/type suppression directives.
   2. Newly added test skip directives.
   3. Net assertion decrease in modified test files.
@@ -21,11 +21,15 @@ from pathlib import Path
 PROTECTED_EXACT_PATHS = {
     "scripts/gate.py",
     "scripts/meta_gate.py",
+    "scripts/install.sh",
+    "skills/meta/custom-skill-creator/scripts/validate_skill.py",
+    "LICENSE",
+    "SECURITY.md",
     ".github/CODEOWNERS",
     "docs/control-partition.md",
     "docs/admission-gate.md",
 }
-PROTECTED_PREFIXES = (".github/workflows/",)
+PROTECTED_PREFIXES = (".github/workflows/", "tests/")
 
 GOVERNANCE_SUBJECT_RE = re.compile(r"^(?:chore\(harness\)|ci|build\(gate\)):")
 
@@ -54,13 +58,10 @@ def run_git(repo: Path, args: list[str]) -> str:
     res = subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
     if res.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed: {res.stderr.strip()}")
-    return res.stdout
+    return res.stdout.decode("utf-8", errors="surrogateescape")
 
 
 def is_protected_path(rel_path: str) -> bool:
@@ -82,22 +83,38 @@ def is_test_file(rel_path: str) -> bool:
     )
 
 
-def parse_unified_diff(diff_text: str) -> dict[str, dict[str, list[str]]]:
-    """Return mapping of file_path -> {'added': [...], 'removed': [...]}."""
-    files: dict[str, dict[str, list[str]]] = {}
-    current: str | None = None
-    for line in diff_text.splitlines():
-        if line.startswith("+++ b/"):
-            current = line[6:].strip()
-            files.setdefault(current, {"added": [], "removed": []})
-        elif line.startswith("--- ") or line.startswith("+++ ") or line.startswith("@@ "):
-            continue
-        elif current is not None:
-            if line.startswith("+"):
-                files[current]["added"].append(line[1:])
-            elif line.startswith("-"):
-                files[current]["removed"].append(line[1:])
-    return files
+def is_discovered_python_test(rel_path: str) -> bool:
+    *directories, name = rel_path.split("/")
+    return name.startswith("test_") and name.endswith(".py") and (
+        "tests" in directories or directories[-1:] == ["scripts"]
+    )
+
+
+def changed_paths(repo: Path, rev_range: str) -> list[tuple[str, str]]:
+    fields = iter(run_git(repo, ["diff", "--name-status", "-z", "--find-renames", rev_range]).split("\0")[:-1])
+    paths = []
+    for status in fields:
+        path = next(fields)
+        if status.startswith(("R", "C")):
+            paths.append((path, next(fields)))
+        else:
+            paths.append((path, path))
+    return paths
+
+
+def patch_lines(patch: str) -> tuple[list[str], list[str]]:
+    added, removed = [], []
+    in_hunk = False
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif line.startswith("@@ "):
+            in_hunk = True
+        elif in_hunk and line.startswith("+"):
+            added.append(line[1:])
+        elif in_hunk and line.startswith("-"):
+            removed.append(line[1:])
+    return added, removed
 
 
 def main() -> int:
@@ -114,19 +131,17 @@ def main() -> int:
     args = parser.parse_args()
 
     repo = Path(args.repo).resolve()
-    rev_range = f"{args.base}..{args.head}"
-
     try:
-        changed_raw = run_git(repo, ["diff", "--name-only", rev_range])
-        diff_text = run_git(repo, ["diff", "--unified=0", "--no-color", rev_range])
-        subjects_raw = run_git(repo, ["log", "--format=%s", rev_range])
+        merge_base = run_git(repo, ["merge-base", args.base, args.head]).strip()
+        rev_range = f"{merge_base}..{args.head}"
+        changes = changed_paths(repo, rev_range)
+        subjects_raw = run_git(repo, ["log", "--no-merges", "--format=%s", f"{args.base}..{args.head}"])
     except RuntimeError as exc:
         print(f"META-GATE ERROR: {exc}", file=sys.stderr)
         return 2
 
-    changed_files = [line.strip().replace("\\", "/") for line in changed_raw.splitlines() if line.strip()]
+    changed_files = sorted({path for pair in changes for path in pair})
     commit_subjects = [line.strip() for line in subjects_raw.splitlines() if line.strip()]
-    parsed = parse_unified_diff(diff_text)
 
     governance_commits_valid = bool(commit_subjects) and all(
         GOVERNANCE_SUBJECT_RE.match(subj) for subj in commit_subjects
@@ -148,40 +163,65 @@ def main() -> int:
             ),
         })
 
-    # 2 & 3. Added lint/type suppressions & test skip checks
-    for rel_path, hunks in parsed.items():
-        if Path(rel_path).suffix.lower() not in CODE_SUFFIXES:
-            continue
-        if rel_path == "scripts/meta_gate.py" and governance_authorized:
-            continue
-        for added_line in hunks["added"]:
-            for label, pat in SUPPRESSION_PATTERNS:
-                if pat.search(added_line):
-                    violations.append({
-                        "rule": f"new_suppression:{label}",
-                        "files": rel_path,
-                        "detail": added_line.strip()[:120],
-                    })
-            for label, pat in TEST_SKIP_PATTERNS:
-                if pat.search(added_line):
-                    violations.append({
-                        "rule": f"new_test_skip:{label}",
-                        "files": rel_path,
-                        "detail": added_line.strip()[:120],
-                    })
+    skill_paths = [path for path in changed_files if path.startswith("skills/") and not is_protected_path(path)]
+    if protected_touched and skill_paths:
+        violations.append({
+            "rule": "mixed_governance_and_skills",
+            "files": ", ".join(protected_touched + skill_paths),
+            "detail": "Submit protected governance and skill changes separately.",
+        })
 
-    # 4. Net assertion decrease in modified test files
-    for rel_path, hunks in parsed.items():
-        if not is_test_file(rel_path):
+    for old_path, new_path in changes:
+        scan_added = Path(new_path).suffix.lower() in CODE_SUFFIXES and not (
+            new_path == "scripts/meta_gate.py" and governance_authorized
+        )
+        scan_removed = is_test_file(old_path) and not args.allow_governance
+        if not scan_added and not scan_removed:
             continue
-        removed_asserts = sum(1 for line in hunks["removed"] if ASSERTION_RE.search(line))
-        added_asserts = sum(1 for line in hunks["added"] if ASSERTION_RE.search(line))
-        if added_asserts < removed_asserts and not args.allow_governance:
-            violations.append({
-                "rule": "net_assertion_decrease",
-                "files": rel_path,
-                "detail": f"assertions decreased from -{removed_asserts} to +{added_asserts}",
-            })
+        try:
+            patch = run_git(repo, [
+                "--literal-pathspecs", "diff", "--find-renames", "--unified=0",
+                "--text", "--no-color", "--no-ext-diff", "--no-textconv", rev_range,
+                "--", *dict.fromkeys((old_path, new_path)),
+            ])
+            added_lines, removed_lines = patch_lines(patch)
+            if scan_added and Path(old_path).suffix.lower() not in CODE_SUFFIXES:
+                added_lines = run_git(repo, ["show", f"{args.head}:{new_path}"]).split("\n")
+            moved_out_of_test_discovery = (
+                is_discovered_python_test(old_path) and not is_discovered_python_test(new_path)
+            )
+            if scan_removed and (not is_test_file(new_path) or moved_out_of_test_discovery):
+                removed_lines = run_git(repo, ["show", f"{merge_base}:{old_path}"]).split("\n")
+                added_test_lines = []
+            else:
+                added_test_lines = added_lines
+        except RuntimeError as exc:
+            print(f"META-GATE ERROR: {exc}", file=sys.stderr)
+            return 2
+
+        if scan_added:
+            for line in added_lines:
+                for kind, patterns in (
+                    ("new_suppression", SUPPRESSION_PATTERNS),
+                    ("new_test_skip", TEST_SKIP_PATTERNS),
+                ):
+                    for label, pattern in patterns:
+                        if pattern.search(line):
+                            violations.append({
+                                "rule": f"{kind}:{label}",
+                                "files": new_path,
+                                "detail": "Prohibited directive added.",
+                            })
+
+        if scan_removed:
+            removed_asserts = sum(1 for line in removed_lines if ASSERTION_RE.search(line))
+            added_asserts = sum(1 for line in added_test_lines if ASSERTION_RE.search(line))
+            if added_asserts < removed_asserts:
+                violations.append({
+                    "rule": "net_assertion_decrease",
+                    "files": old_path,
+                    "detail": f"assertions decreased from -{removed_asserts} to +{added_asserts}",
+                })
 
     passed = len(violations) == 0
     if args.json:
