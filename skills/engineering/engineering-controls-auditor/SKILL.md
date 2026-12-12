@@ -99,6 +99,8 @@ description: 项目级 AI 工程治理体检、建设、改造及反复返工的
 
 ### Stage 6 交付与校准登记
 
+多项目或有追加决策时，按 [交付核验](references/delivery.md) 将方案中的适用需求映射到任务书和回执，用 `scripts/check_delivery.py` 只读核对版本、缺项和复验范围。
+
 使用 `assets/templates/assessment-report.md` 的交付段，列出已落地项、未落地项及原因、仍为 `[待验推演]` 的假设与建议的校准指标（线上逃逸缺陷率、单次有效变更综合成本）。
 
 ### 按需反馈规则缺口

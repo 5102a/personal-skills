@@ -1,0 +1,67 @@
+{
+  "version": "r2",
+  "projects": {
+    "pub-a": {
+      "commit": "1111111111111111111111111111111111111111",
+      "source": "target-pub-a",
+      "merges": [
+        {"pr": 12, "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "method": "merge"},
+        {"pr": 9, "commit": "1111111111111111111111111111111111111111", "method": "ff"}
+      ],
+      "stage": "main",
+      "runs": {"remote:gate": "run-100"}
+    },
+    "pub-b": {
+      "commit": "2222222222222222222222222222222222222222",
+      "source": "target-pub-b",
+      "stage": "main",
+      "merges": [
+        {"pr": 8, "commit": "2222222222222222222222222222222222222222", "method": "squash"}
+      ],
+      "runs": {"remote:gate": "run-101"}
+    },
+    "pub-c": {
+      "commit": "3333333333333333333333333333333333333333",
+      "source": "target-pub-c",
+      "stage": "pr",
+      "pr": 22,
+      "runs": {"remote:gate": "run-102"}
+    },
+    "pub-d": {
+      "commit": "4444444444444444444444444444444444444444",
+      "source": "target-pub-d",
+      "stage": "pr",
+      "pr": 23,
+      "runs": {"remote:gate": "run-103"}
+    },
+    "local-a": {"commit": "5555555555555555555555555555555555555555", "source": "target-local-a", "stage": "local"},
+    "local-b": {"commit": "6666666666666666666666666666666666666666", "source": "target-local-b", "stage": "local"},
+    "local-c": {"commit": "7777777777777777777777777777777777777777", "source": "target-local-c", "stage": "local"}
+  },
+  "decisions": [
+    {
+      "id": "verify",
+      "revision": 1,
+      "source": "decision-verify-1",
+      "projects": ["pub-a", "pub-b", "pub-c", "pub-d", "local-a", "local-b", "local-c"],
+      "outputs": ["package"],
+      "checks": ["local:test"]
+    },
+    {
+      "id": "guide",
+      "revision": 1,
+      "source": "decision-guide-1",
+      "projects": ["pub-a", "pub-b", "pub-c", "pub-d", "local-a", "local-b", "local-c"],
+      "outputs": ["guide"],
+      "checks": ["local:links"]
+    },
+    {
+      "id": "guide",
+      "revision": 2,
+      "source": "decision-guide-2",
+      "projects": ["pub-a", "pub-b", "pub-c", "pub-d"],
+      "outputs": ["readme-en", "readme-zh"],
+      "checks": ["remote:gate", "enforced:gate"]
+    }
+  ]
+}

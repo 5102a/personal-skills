@@ -1,0 +1,203 @@
+{
+  "version": "r2",
+  "projects": {
+    "pub-a": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-1",
+          "outputs": ["package"]
+        },
+        "guide": {
+          "revision": 2,
+          "owner": "team-1",
+          "outputs": ["readme-en", "readme-zh"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "1111111111111111111111111111111111111111",
+          "outputs": {"package": "artifact-pub-a-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "1111111111111111111111111111111111111111", "source": "proof-pub-a-local-test"}
+          }
+        },
+        "guide": {
+          "revision": 2,
+          "commit": "1111111111111111111111111111111111111111",
+          "outputs": {"readme-en": "artifact-pub-a-readme-en", "readme-zh": "artifact-pub-a-readme-zh"},
+          "checks": {
+            "remote:gate": {"status": "pass", "commit": "1111111111111111111111111111111111111111", "source": "run-100", "event": "push"},
+            "enforced:gate": {"status": "required", "commit": "1111111111111111111111111111111111111111", "source": "proof-pub-a-enforced-gate"}
+          }
+        }
+      },
+      "merges": [
+        {"pr": 12, "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "method": "merge", "source": "merge-12"},
+        {"pr": 9, "commit": "1111111111111111111111111111111111111111", "method": "ff", "source": "merge-9"}
+      ]
+    },
+    "pub-b": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-2",
+          "outputs": ["package"]
+        },
+        "guide": {
+          "revision": 2,
+          "owner": "team-2",
+          "outputs": ["readme-en", "readme-zh"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "2222222222222222222222222222222222222222",
+          "outputs": {"package": "artifact-pub-b-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "2222222222222222222222222222222222222222", "source": "proof-pub-b-local-test"}
+          }
+        },
+        "guide": {
+          "revision": 2,
+          "commit": "2222222222222222222222222222222222222222",
+          "outputs": {"readme-en": "artifact-pub-b-readme-en", "readme-zh": "artifact-pub-b-readme-zh"},
+          "checks": {
+            "remote:gate": {"status": "pass", "commit": "2222222222222222222222222222222222222222", "source": "run-101", "event": "push"},
+            "enforced:gate": {"status": "required", "commit": "2222222222222222222222222222222222222222", "source": "proof-pub-b-enforced-gate"}
+          }
+        }
+      },
+      "merges": [
+        {"pr": 8, "commit": "2222222222222222222222222222222222222222", "method": "squash", "source": "merge-8"}
+      ]
+    },
+    "pub-c": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-3",
+          "outputs": ["package"]
+        },
+        "guide": {
+          "revision": 2,
+          "owner": "team-3",
+          "outputs": ["readme-en", "readme-zh"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "3333333333333333333333333333333333333333",
+          "outputs": {"package": "artifact-pub-c-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "3333333333333333333333333333333333333333", "source": "proof-pub-c-local-test"}
+          }
+        },
+        "guide": {
+          "revision": 2,
+          "commit": "3333333333333333333333333333333333333333",
+          "outputs": {"readme-en": "artifact-pub-c-readme-en", "readme-zh": "artifact-pub-c-readme-zh"},
+          "checks": {
+            "remote:gate": {"status": "pass", "commit": "3333333333333333333333333333333333333333", "source": "run-102", "event": "pull_request"},
+            "enforced:gate": {"status": "required", "commit": "3333333333333333333333333333333333333333", "source": "proof-pub-c-enforced-gate"}
+          }
+        }
+      },
+      "pr": 22
+    },
+    "pub-d": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-4",
+          "outputs": ["package"]
+        },
+        "guide": {
+          "revision": 2,
+          "owner": "team-4",
+          "outputs": ["readme-en", "readme-zh"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "4444444444444444444444444444444444444444",
+          "outputs": {"package": "artifact-pub-d-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "4444444444444444444444444444444444444444", "source": "proof-pub-d-local-test"}
+          }
+        },
+        "guide": {
+          "revision": 2,
+          "commit": "4444444444444444444444444444444444444444",
+          "outputs": {"readme-en": "artifact-pub-d-readme-en", "readme-zh": "artifact-pub-d-readme-zh"},
+          "checks": {
+            "remote:gate": {"status": "pass", "commit": "4444444444444444444444444444444444444444", "source": "run-103", "event": "pull_request"},
+            "enforced:gate": {"status": "required", "commit": "4444444444444444444444444444444444444444", "source": "proof-pub-d-enforced-gate"}
+          }
+        }
+      },
+      "pr": 23
+    },
+    "local-a": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-5",
+          "outputs": ["package"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "5555555555555555555555555555555555555555",
+          "outputs": {"package": "artifact-local-a-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "5555555555555555555555555555555555555555", "source": "proof-local-a-local-test"}
+          }
+        }
+      }
+    },
+    "local-b": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-6",
+          "outputs": ["package"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "6666666666666666666666666666666666666666",
+          "outputs": {"package": "artifact-local-b-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "6666666666666666666666666666666666666666", "source": "proof-local-b-local-test"}
+          }
+        }
+      }
+    },
+    "local-c": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-7",
+          "outputs": ["package"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "7777777777777777777777777777777777777777",
+          "outputs": {"package": "artifact-local-c-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "7777777777777777777777777777777777777777", "source": "proof-local-c-local-test"}
+          }
+        }
+      }
+    }
+  }
+}

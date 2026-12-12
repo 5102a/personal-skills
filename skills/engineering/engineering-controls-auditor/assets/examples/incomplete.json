@@ -1,0 +1,42 @@
+{
+  "version": "r2",
+  "projects": {
+    "pub-a": {
+      "tasks": {
+        "verify": {
+          "revision": 1,
+          "owner": "team-1",
+          "outputs": ["package"]
+        },
+        "guide": {
+          "revision": 2,
+          "owner": "team-1",
+          "outputs": ["readme-en", "readme-zh"]
+        }
+      },
+      "receipts": {
+        "verify": {
+          "revision": 1,
+          "commit": "1111111111111111111111111111111111111111",
+          "outputs": {"package": "artifact-pub-a-package"},
+          "checks": {
+            "local:test": {"status": "pass", "commit": "1111111111111111111111111111111111111111", "source": "proof-pub-a-local-test"}
+          }
+        },
+        "guide": {
+          "revision": 2,
+          "commit": "1111111111111111111111111111111111111111",
+          "outputs": {"readme-en": "artifact-pub-a-readme-en", "readme-zh": "artifact-pub-a-readme-zh"},
+          "checks": {
+            "remote:gate": {"status": "not_run", "commit": "1111111111111111111111111111111111111111", "source": "run-100", "event": "push"},
+            "enforced:gate": {"status": "required", "commit": "1111111111111111111111111111111111111111", "source": "proof-pub-a-enforced-gate"}
+          }
+        }
+      },
+      "merges": [
+        {"pr": 12, "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "method": "merge", "source": "merge-12"},
+        {"pr": 9, "commit": "1111111111111111111111111111111111111111", "method": "ff", "source": "merge-9"}
+      ]
+    }
+  }
+}

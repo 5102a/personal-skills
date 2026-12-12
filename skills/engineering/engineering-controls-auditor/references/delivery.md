@@ -1,0 +1,31 @@
+# 按独立清单验收交付
+
+适用于多项目并行或决策有追加的改造。已有方案、会话任务书和回执分别提供需求来源、分工和证据，不要求重写正文。单项变更可以只用[薄契约](../assets/templates/task-contract.md)。
+
+## 先跑样例
+
+从本技能目录用 Python 3 标准库执行。示例摘要对应仓库中的 LF 原始字节，换行转换也会造成不匹配。
+
+```bash
+pin=a10424e3e64106baf49429a096f5766ecb96fe5e34ddebf9b85e257e6fa0e9d5
+python -I -B scripts/check_delivery.py --contract assets/examples/requirements.json --sha256 "$pin" --delivery assets/examples/delivery.json
+python -I -B scripts/check_delivery.py --contract assets/examples/requirements.json --sha256 "$pin" --delivery assets/examples/incomplete.json --project pub-a
+```
+
+第一条检查返回 0。七个项目都要验证包，追加决策把双语指南限定到四个公开项目，另外三个自动列为 `not_applicable`。第二条返回 1，在 `recheck.pub-a` 列出 `guide`，原因是远端检查未跑。删掉 `--project` 还会报缺少其余项目。摘要不符、清单无效、未知范围或 JSON 解析错误返回 2。只采信退出 0 且 `passed` 为真的对应范围，只有 `scope=all` 表示全量。
+
+## 先定需求，再独立锁定验收版本
+
+1. 委派方维护[清单](../assets/examples/requirements.json)。从已确认的方案提取 `decisions`，每项有稳定的 `id`、决策出处 `source`、适用项目、交付物和要求的检查。同一 ID 从 `revision=1` 连续追加，每版完整替代前版。保留旧快照和修订依据，变更后更新清单 `version`，给受影响任务重新派单。
+2. 复核方从独立版本记录补全 `projects`。每个目标给出出处和实际验收的完整提交 ID。分配时可先记录目标阶段，待提交和运行产生后再冻结验收快照。将清单和其原始字节 SHA-256 通过受控渠道提供给验收方。使用可信版本的检查器；不要用候选随附的清单或现场计算的候选摘要自证。
+3. 执行方按[交付样例](../assets/examples/delivery.json)填写相同版本。项目内 `tasks` 和 `receipts` 按适用需求 ID 一一对应，均给出当前修订号。任务写负责人代号及全部交付物名，回执写提交、各交付物的独立引用和每项检查结果。沿用原会话的命令、退出码与关键输出，引用指向脱敏的证据条目。禁止填凭据或个人信息。
+
+## 如何选目标和检查
+
+- `local` 只验本地提交。`pr` 同时固定正整数 `pr` 和实际受测版本（例如组合提交）。如仅要求本地等效验证，也保留 PR 编号。
+- `main` 按实际合入先后在 `merges` 列出 PR 号、方式（`merge`、`ff`、`squash`）及对应落地提交，末项是目标版本。回执逐项补充 `source`。不能按 PR 号推断顺序，也不能拿 PR 测试结果代替合后实跑。
+- 每项检查都要有目标 `commit`、非空 `source` 和 `status`。`local:test` 要求本地 `pass`。`remote:gate` 要求托管 `pass`，其 `source` 必须等于清单该项目 `runs["remote:gate"]` 固定的运行标识，另填 `event`（PR 为 `pull_request`，主线为 `push`）。无远端要求时省略 `runs`。
+- `enforced:gate` 要求同项远端检查及独立保护规则证据，状态为 `required`。本地结果和保护规则均不能引用清单内的托管运行 ID。检查名可替换。只有配置、失败、未跑或未知（`configured`、`fail`、`not_run`、`unknown`）均不能通过。适用性由清单决定。
+- 代号用小写字母、数字和词间连字符，项目名保留 `all`。来源用统一的可追溯短标识，如 `run-100`，同一档案的不同交付物用不同锚点。JSON 不接受重复键。
+
+按 `issues` 和 `recheck` 回到缺项复验，`@` 开头表示版本、目标或集合问题。更新目标后重查该版本的全部适用项，最终去掉项目过滤再验全量。脚本只读校对结构和标识，不联网、不执行引用内容。它无法识别同一运行的不同别名，也不能证明清单完整、日志真实、权限实际生效或译文等价。复核方须独立回读来源、事件、版本、合并顺序、检查结论和适用保护规则。
