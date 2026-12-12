@@ -45,6 +45,23 @@ def invoke(tree, sandbox, args):
     return elapsed, proc.stdout
 
 
+def require_fields(data, expected, label, prefix=""):
+    fields = {}
+    for line in data.decode("utf-8").splitlines():
+        if not line.startswith(prefix):
+            continue
+        key, separator, value = line[len(prefix):].partition(":")
+        if not separator:
+            continue
+        if key in fields:
+            raise RuntimeError(f"{label}: duplicate field {key!r}")
+        fields[key] = value
+    for key, value in expected.items():
+        if fields.get(key) != " " + value:
+            raise RuntimeError(f"{label}: missing or incorrect {key!r}")
+    return fields
+
+
 def sessions(tree, sandbox, bash, count, now):
     active = sandbox / "project-context/bench/active-sessions"
     active.mkdir(parents=True, exist_ok=True)
@@ -71,20 +88,28 @@ def sessions(tree, sandbox, bash, count, now):
 
     listing, output = call("list_active_sessions.sh", "bench")
     verify()
-    if (f"count: {count}\n".encode() if count else b"status: empty\n") not in output:
-        raise RuntimeError("wrong number of live sessions")
+    header = output.partition(b"\n[")[0]
+    listing_fields = require_fields(header, {"project_slug": "bench", "status": "ok" if count else "empty"},
+                                    "session listing")
+    if listing_fields.get("count") != (f" {count}" if count else None):
+        raise RuntimeError("session listing: wrong number of live sessions")
+    actual_ids = [line for line in output.splitlines() if line.startswith(b"session_id:")]
+    if sorted(actual_ids) != sorted(f"session_id: s{i:04d}".encode() for i in range(count)):
+        raise RuntimeError("session listing: wrong session ids")
+
     own = ("--project", "bench", "--session-id", "probe")
-    upsert, _ = call("upsert_active_session.sh", *own, "--task", "inspect fixture",
-                     "--scope", "README.md", "--next-step", "check result")
-    saved = (active / "probe.md").read_bytes()
-    for key in (b"session_id: probe", b"task: inspect fixture", b"status: in_progress",
-                b"next_step: check result", b"scope: README.md", b"lease_seconds: 21600"):
-        if key not in saved:
-            raise RuntimeError(f"missing field {key!r}")
-    finish, _ = call("finish_active_session.sh", *own)
+    upsert, created = call("upsert_active_session.sh", *own, "--task", "inspect fixture",
+                           "--scope", "README.md", "--next-step", "check result", "--conflicts", "none")
+    require_fields(created, {"project_slug": "bench", "status": "ok"}, "upsert")
+    require_fields((active / "probe.md").read_bytes(), {
+        "session_id": "probe", "task": "inspect fixture", "status": "in_progress",
+        "next_step": "check result", "scope": "README.md", "lease_seconds": "21600", "conflicts": "none",
+    }, "saved session", prefix="- ")
+    finish, closed = call("finish_active_session.sh", *own)
+    require_fields(closed, {"project_slug": "bench", "status": "ok"}, "finish")
     verify()
     return dict(list_ms=listing, upsert_ms=upsert, finish_ms=finish,
-                total_ms=listing + upsert + finish), output
+                total_ms=listing + upsert + finish), (output, created, closed)
 
 
 def make_pair(folder):
