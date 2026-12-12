@@ -46,7 +46,7 @@ jobs:
       - name: Run Skill Quality Gate (strict + full tests)
         env:
           PYTHONDONTWRITEBYTECODE: "1"
-        run: python3 -B scripts/gate.py --strict
+        run: python3 -B scripts/gate.py --strict --jobs 2 --timings
 
       - name: Test repository gates
         run: |

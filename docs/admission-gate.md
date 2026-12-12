@@ -64,7 +64,7 @@ CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检�
 
 ```bash
 python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
-python3 -B scripts/gate.py --strict
+python3 -B scripts/gate.py --strict --jobs 2 --timings
 python3 -B -m unittest discover -s tests -p 'test_*.py'
 bash tests/test_install.sh
 bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
@@ -73,4 +73,6 @@ bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "
 python3 -B scripts/meta_gate.py --base origin/main --head HEAD
 ```
 
-`gate.py --json` 可供工具读取结果。`gate.py --skip-tests` 可用于快速预览，跳过 Python 和 Node.js 测试执行，仍检查脚本语法。
+CI 在同一台运行器上用 `--jobs 2` 并行执行独立的 Python 测试目录。每个目录仍在自己的进程中完整发现和运行。脚本测试、Node.js 测试与其余步骤保持原顺序。新增测试请隔离临时目录、端口和用户状态。省略该参数或用 `--jobs 1` 可串行复查。
+
+`--timings` 把每个套件的墙钟耗时写入标准错误。并行区间重叠，比较总耗时请看整个门禁步骤。`gate.py --json` 仍只在标准输出写入原格式的报告。`gate.py --skip-tests` 可用于快速预览，跳过 Python 和 Node.js 测试执行，仍检查脚本语法。

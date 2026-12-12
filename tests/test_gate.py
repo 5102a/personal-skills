@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -97,6 +98,48 @@ class AdmissionGateTest(unittest.TestCase):
         result, report = self.run_gate("--skip-tests")
         self.assertEqual(result, 0)
         self.assertTrue(report["skipped"])
+
+    def test_two_workers_keep_suite_order_counts_and_failures(self):
+        for name, body in (("alpha", "self.assertEqual(1, 1)"),
+                           ("beta", "self.fail('fixture failure')"),
+                           ("gamma", "raise unittest.SkipTest('disabled')")):
+            other = self.skill.parent / name
+            tests = other / "tests"
+            tests.mkdir(parents=True)
+            template = (self.skill / "SKILL.md").read_text(encoding="utf-8")
+            (other / "SKILL.md").write_text(template.replace("name: sample", f"name: {name}"), encoding="utf-8")
+            with (self.repo / "README.md").open("a", encoding="utf-8") as catalog:
+                catalog.write(f"\n[{name}](skills/engineering/{name}/SKILL.md)")
+            (tests / "test_example.py").write_text(
+                f"import unittest\nclass Example(unittest.TestCase):\n    def test_example(self): {body}\n",
+                encoding="utf-8",
+            )
+
+        serial_rc, serial = self.run_gate()
+        overlap = threading.Event()
+        barrier = threading.Barrier(2, action=overlap.set, timeout=5)
+        run = subprocess.run
+
+        def rendezvous(command, **kwargs):
+            if "discover" in command and Path(kwargs["cwd"]).name in {"alpha", "beta"}:
+                barrier.wait()
+            return run(command, **kwargs)
+
+        timings = io.StringIO()
+        with patch.object(gate.subprocess, "run", rendezvous), contextlib.redirect_stderr(timings):
+            rc, parallel = self.run_gate("--jobs", "2", "--timings")
+        self.assertTrue(overlap.is_set())
+        self.assertEqual((serial_rc, rc), (1, 1))
+        self.assertEqual(parallel["test_suites"], serial["test_suites"])
+        self.assertEqual(parallel["tests_executed"], 2)
+        self.assertEqual([s["passed"] for s in parallel["test_suites"]], [True, False, False])
+        self.assertEqual(len(parallel["errors"]), 2)
+        self.assertIn("fixture failure", parallel["errors"][0])
+        self.assertIn("zero executed tests", parallel["errors"][1])
+        self.assertEqual([line.split()[-1] for line in timings.getvalue().splitlines()],
+                         [s["suite"] for s in serial["test_suites"]])
+        self.assertTrue(self.run_gate("--jobs", "2", "--skip-tests")[1]["skipped"])
+        self.assertEqual(self.run_gate("--jobs", "2", "--skip-tests", "--run-tests")[0], 1)
 
     def test_node_runs_real_tests_and_rejects_empty_or_all_skipped_files(self):
         self.assertIsNotNone(gate.shutil.which("node"), "requires Node.js")

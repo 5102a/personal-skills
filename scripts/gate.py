@@ -22,7 +22,10 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from pathlib import Path
 
 # The portable creator and this gate enforce the same Skill contract.
@@ -192,6 +195,9 @@ def main() -> int:
     )
     parser.add_argument("--skip-tests", action="store_true", help="Explicitly skip bundled unit tests")
     parser.add_argument("--json", action="store_true", help="Output JSON report")
+    parser.add_argument("--jobs", type=int, choices=(1, 2), default=1,
+                        help="Concurrent Python unittest discovery processes (default: 1)")
+    parser.add_argument("--timings", action="store_true", help="Print per-suite wall times to stderr")
     args = parser.parse_args()
 
     should_run_tests = not args.skip_tests or args.run_tests
@@ -395,7 +401,9 @@ def main() -> int:
         else:
             cli_smokes.append(rel_cli)
 
-    def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str], count: int) -> None:
+    def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str], count: int, elapsed: float) -> None:
+        if args.timings:
+            print(f"Suite {elapsed:.3f}s {diagnostic(rel_posix)}", file=sys.stderr)
         test_suites.append({"suite": rel_posix, "passed": res.returncode == 0 and count > 0, "tests": count})
         if res.returncode != 0:
             errors.append(f"L3 [test suite failed: {rel_posix}]: {diagnostic((res.stderr or res.stdout).strip())[:2000]}")
@@ -408,51 +416,40 @@ def main() -> int:
         skipped_tests = SKIPPED_TESTS_RE.search(res.stderr)
         return max(0, (int(ran[1]) if ran else 0) - (int(skipped_tests[1]) if skipped_tests else 0))
 
-    # L3: Execute bundled Python and Node unit tests
+    def run_suite(command: list[str], cwd: Path, **options) -> tuple[subprocess.CompletedProcess[str], float]:
+        start = time.perf_counter()
+        result = subprocess.run(
+            command, cwd=str(cwd), capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options,
+        )
+        return result, time.perf_counter() - start
+
+    def run_discovery(directory: Path) -> tuple[subprocess.CompletedProcess[str], float]:
+        return run_suite(
+            [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(directory), "-p", "test_*.py"],
+            directory.parent, env=py_env,
+        )
+
+    # Keep each discovery in its own process. Collect results in the original
+    # order so a later failure cannot hide an earlier one or race the report.
     if should_run_tests:
         for test_script in sorted(skills_root.rglob("scripts/test_*.py")):
-            rel_posix = test_script.relative_to(repo).as_posix()
-            res = subprocess.run(
-                [sys.executable, "-B", str(test_script)],
-                cwd=str(test_script.parent.parent),
-                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                text=True,
-                env=py_env,
-            )
-            record_test_result(rel_posix, res, python_test_count(res))
+            res, elapsed = run_suite([sys.executable, "-B", str(test_script)], test_script.parent.parent, env=py_env)
+            record_test_result(test_script.relative_to(repo).as_posix(), res, python_test_count(res), elapsed)
 
         test_dirs = sorted({p.parent for p in skills_root.rglob("tests/test_*.py")})
-        for tests_dir in test_dirs:
-            rel_posix = tests_dir.relative_to(repo).as_posix()
-            res = subprocess.run(
-                [
-                    sys.executable,
-                    "-B",
-                    "-m",
-                    "unittest",
-                    "discover",
-                    "-s",
-                    str(tests_dir),
-                    "-p",
-                    "test_*.py",
-                ],
-                cwd=str(tests_dir.parent),
-                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                text=True,
-                env=py_env,
-            )
-            record_test_result(rel_posix, res, python_test_count(res))
+        workers = ThreadPoolExecutor(max_workers=args.jobs) if args.jobs > 1 else nullcontext()
+        with workers as pool:
+            dispatch = pool.map if pool else map
+            for directory, (res, elapsed) in zip(test_dirs, dispatch(run_discovery, test_dirs), strict=True):
+                record_test_result(directory.relative_to(repo).as_posix(), res, python_test_count(res), elapsed)
 
         if node_exe:
             for test_script in sorted(skills_root.rglob("tests/*.test.mjs")):
                 rel_posix = test_script.relative_to(repo).as_posix()
-                res = subprocess.run(
+                res, elapsed = run_suite(
                     [node_exe, "--test", "--experimental-test-isolation=none", "--test-reporter=junit", str(test_script)],
-                    cwd=test_script.parent.parent,
-                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
+                    test_script.parent.parent, encoding="utf-8", errors="replace",
                 )
                 try:
                     report = ET.fromstring(res.stdout)
@@ -463,7 +460,7 @@ def main() -> int:
                     )
                 except ET.ParseError:
                     count = 0
-                record_test_result(rel_posix, res, count)
+                record_test_result(rel_posix, res, count, elapsed)
 
     return finish(errors, warnings, discovered, cli_smokes, test_suites, skipped, args)
 
