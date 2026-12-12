@@ -55,7 +55,8 @@ class BenchmarkTests(unittest.TestCase):
             return 1, b"project_slug: bench\nstatus: ok\n" + (extra if tree == benchmark.ROOT else b"")
 
         extra = b""
-        with patch.object(sys, "argv", argv), patch("benchmark.invoke", side_effect=fake), \
+        with patch.object(sys, "argv", argv), patch("benchmark.time.time", return_value=100.9), \
+                patch("benchmark.invoke", side_effect=fake), \
                 patch("gate.resolve_bash_runner", return_value=("bash", "native")), \
                 patch("builtins.print") as output:
             for saved in (good.replace(b"21600", b"216000"), good + b"- lease_seconds: 21600\n",
@@ -64,6 +65,7 @@ class BenchmarkTests(unittest.TestCase):
                           good.replace(b"README.md", b"README.md-other"),
                           good.replace(b"in_progress", b"in_progress_wrong"),
                           good.replace(b"21700", b"4102444800"),
+                          good.replace(b": 100\n", b": 86500\n").replace(b"21700", b"108100"),
                           good.replace(b"- updated_at_epoch: 100\n", b""),
                           good.replace(b"created_at_epoch: 100", b"created_at_epoch: 99"),
                           good.replace(b"21700", b"21700x"),

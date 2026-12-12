@@ -99,8 +99,10 @@ def sessions(tree, sandbox, bash, count, now):
         raise RuntimeError("session listing: wrong session ids")
 
     own = ("--project", "bench", "--session-id", "probe")
+    started_at = int(time.time())
     upsert, created = call("upsert_active_session.sh", *own, "--task", "inspect fixture",
                            "--scope", "README.md", "--next-step", "check result", "--conflicts", "none")
+    finished_at = int(time.time())
     require_fields(created, {"project_slug": "bench", "status": "ok"}, "upsert")
     saved = require_fields((active / "probe.md").read_bytes(), {
         "session_id": "probe", "task": "inspect fixture", "status": "in_progress",
@@ -113,6 +115,8 @@ def sessions(tree, sandbox, bash, count, now):
             raise RuntimeError(f"saved session: missing or incorrect {key!r}")
         epochs.append(int(value))
     created_at, updated_at, expires_at = epochs
+    if not started_at <= created_at <= finished_at:
+        raise RuntimeError("saved session: creation outside the upsert interval")
     if created_at != updated_at or expires_at != updated_at + 21600:
         raise RuntimeError("saved session: inconsistent timestamps or expiry")
     finish, closed = call("finish_active_session.sh", *own)
