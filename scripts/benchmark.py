@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import statistics
 import subprocess
@@ -101,10 +102,19 @@ def sessions(tree, sandbox, bash, count, now):
     upsert, created = call("upsert_active_session.sh", *own, "--task", "inspect fixture",
                            "--scope", "README.md", "--next-step", "check result", "--conflicts", "none")
     require_fields(created, {"project_slug": "bench", "status": "ok"}, "upsert")
-    require_fields((active / "probe.md").read_bytes(), {
+    saved = require_fields((active / "probe.md").read_bytes(), {
         "session_id": "probe", "task": "inspect fixture", "status": "in_progress",
         "next_step": "check result", "scope": "README.md", "lease_seconds": "21600", "conflicts": "none",
     }, "saved session", prefix="- ")
+    epochs = []
+    for key in ("created_at_epoch", "updated_at_epoch", "expires_at_epoch"):
+        value = saved.get(key, "")
+        if not re.fullmatch(r" [0-9]{1,19}", value) or int(value) >= 2**63:
+            raise RuntimeError(f"saved session: missing or incorrect {key!r}")
+        epochs.append(int(value))
+    created_at, updated_at, expires_at = epochs
+    if created_at != updated_at or expires_at != updated_at + 21600:
+        raise RuntimeError("saved session: inconsistent timestamps or expiry")
     finish, closed = call("finish_active_session.sh", *own)
     require_fields(closed, {"project_slug": "bench", "status": "ok"}, "finish")
     verify()

@@ -39,7 +39,8 @@ class BenchmarkTests(unittest.TestCase):
     def test_sessions_validate_receipts_before_reporting_speedup(self):
         good = (b"# Active Session\n\n- session_id: probe\n- task: inspect fixture\n"
                 b"- scope: README.md\n- conflicts: none\n- status: in_progress\n"
-                b"- next_step: check result\n- lease_seconds: 21600\n")
+                b"- next_step: check result\n- lease_seconds: 21600\n"
+                b"- created_at_epoch: 100\n- updated_at_epoch: 100\n- expires_at_epoch: 21700\n")
         listing = b"project_slug: bench\nstatus: empty\n"
         argv = ["benchmark.py", "--baseline", "old", "--sessions", "0", "--runs", "1", "--progress"]
 
@@ -61,7 +62,12 @@ class BenchmarkTests(unittest.TestCase):
                           good + b"- task: something else\n", good.replace(b"- scope:", b"- other_scope:"),
                           good.replace(b"probe", b"probe-other"),
                           good.replace(b"README.md", b"README.md-other"),
-                          good.replace(b"in_progress", b"in_progress_wrong")):
+                          good.replace(b"in_progress", b"in_progress_wrong"),
+                          good.replace(b"21700", b"4102444800"),
+                          good.replace(b"- updated_at_epoch: 100\n", b""),
+                          good.replace(b"created_at_epoch: 100", b"created_at_epoch: 99"),
+                          good.replace(b"21700", b"21700x"),
+                          good + b"- updated_at_epoch: 100\n"):
                 with self.subTest(saved=saved):
                     with self.assertRaises(RuntimeError):
                         benchmark.main()
