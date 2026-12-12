@@ -94,3 +94,58 @@ class SkillProfilesTest(unittest.TestCase):
             (installed / f"{CLARIFIER}/helper.py").write_text("raise SystemExit(3)", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, f"{CLARIFIER}: version mismatch"):
                 skill_profiles.report(ROOT, ["personal"], installed)
+
+    def test_canonical_cli_selection_and_scope(self):
+        args = ["skill_profiles.py", "--skill", "open-source-maintainer",
+                "--skill", "fast-forward-synchronizer", "--skill", "open-source-maintainer"]
+        output = io.StringIO()
+        with patch.object(sys, "argv", args), contextlib.redirect_stdout(output):
+            skill_profiles.main()
+        selected = json.loads(output.getvalue())
+        self.assertEqual(selected["count"], 2)
+        self.assertEqual(selected["profiles"], ["governance", "manual-git"])
+        self.assertEqual(selected["skills"], [
+            row for row in skill_profiles.report(ROOT)["skills"]
+            if row["name"] in {"open-source-maintainer", "fast-forward-synchronizer"}
+        ])
+        for invalid in (["--skill", "not-in-catalog"], ["--skill", "engineering/open-source-maintainer"],
+                        ["--skill", "grill"], ["--profile", "governance"]):
+            with self.subTest(invalid=invalid), patch.object(sys, "argv", args + invalid):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    skill_profiles.main()
+                self.assertEqual(error.exception.code, 2)
+
+    def test_single_install_integrity_and_name_collision(self):
+        name = "open-source-maintainer"
+        source = ROOT / "skills" / "engineering" / name
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp)
+            target = installed / name
+
+            def verify():
+                return skill_profiles.report(ROOT, installed=installed, exact=True, skill_names=[name])
+
+            with self.assertRaisesRegex(ValueError, f"{name}: missing"):
+                verify()
+            shutil.copytree(source, target)
+            clean = verify()
+            self.assertEqual(clean["count"], 1)
+            helper = target / "scripts" / "assess.py"
+            original = helper.read_bytes()
+            helper.write_bytes(b"raise SystemExit(3)")
+            with self.assertRaisesRegex(ValueError, f"{name}: version mismatch"):
+                verify()
+            self.assertEqual(helper.read_bytes(), b"raise SystemExit(3)")
+            helper.unlink()
+            with self.assertRaisesRegex(ValueError, f"{name}: version mismatch"):
+                verify()
+            self.assertFalse(helper.exists())
+            helper.write_bytes(original)
+            self.assertEqual(verify(), clean)
+
+            alias = installed / "duplicate" / "SKILL.md"
+            alias.parent.mkdir()
+            alias.write_bytes((source / "SKILL.md").read_bytes())
+            with self.assertRaisesRegex(ValueError, f"{name}: unexpected skill in duplicate"):
+                verify()
+            self.assertEqual(alias.read_bytes(), (source / "SKILL.md").read_bytes())
