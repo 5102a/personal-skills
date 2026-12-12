@@ -130,6 +130,75 @@ def source_version(args):
     return skill_version(args.skill_dir)
 
 
+OWNERS = ("skill", "project", "environment", "authorization", "unknown")
+OBS_FIELDS = ("skill", "version", "project", "case", "criteria", "kind", "trigger", "cause",
+              "owner", "priority", "recheck", "evidence", "time")
+
+
+def has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone()
+
+
+def observe(db, args, skill, version, criteria, evidence):
+    # One atomic write: only an attributed skill failure may open a defect.
+    db.execute("""CREATE TABLE IF NOT EXISTS observations (
+        skill TEXT, version TEXT, project TEXT, "case" TEXT, criteria TEXT, kind TEXT,
+        trigger TEXT, cause TEXT, owner TEXT, priority TEXT, recheck TEXT, evidence TEXT, time TEXT,
+        UNIQUE(skill, project, evidence))""")
+    data = (skill, version, args.project, args.case, criteria, args.kind, args.trigger,
+            args.cause, args.owner, args.priority, args.recheck, evidence)
+    key = (skill, args.project, evidence)
+    existing = db.execute("SELECT * FROM observations WHERE skill=? AND project=? AND evidence=?", key).fetchone()
+    if existing:
+        if existing[:-1] != data:
+            raise ValueError("conflicting observation for this receipt")
+        return dict(zip(OBS_FIELDS, existing))
+    if db.execute("SELECT 1 FROM records WHERE skill=? AND project=? AND evidence=?", key).fetchone():
+        raise ValueError("cannot relabel existing defect evidence")
+    now = datetime.now(timezone.utc).isoformat()
+    db.execute("INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", (*data, now))
+    if args.owner == "skill":
+        db.execute("INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (*data[:5], "observe", "fail", evidence, now))
+    return dict(zip(OBS_FIELDS, (*data, now)))
+
+
+def review(db, args):
+    # Select the latest attribution before filtering; older classifications
+    # must not return as current just because a filter matches them.
+    rows = db.execute("""SELECT * FROM (
+        SELECT *, ROW_NUMBER() OVER (
+            PARTITION BY skill, project, "case", criteria ORDER BY rowid DESC
+        ) AS position FROM observations
+    ) WHERE position=1 ORDER BY CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+        cause, skill, project, "case", criteria""")
+    items = []
+    for row in rows:
+        if any(value is not None and row[field] != value for field, value in (
+            ("cause", args.cause), ("owner", args.owner), ("skill", args.skill),
+            ("project", args.project), ("case", args.case), ("criteria", args.criteria_hash),
+        )):
+            continue
+        item = {field: row[field] for field in OBS_FIELDS}
+        item["state"] = "unresolved" if row["owner"] == "unknown" else "external"
+        if row["owner"] == "skill":
+            # Validate the specific receipt, then replay the *whole* case.
+            # Earlier baselines still own dependencies after a new observation.
+            anchor = db.execute("""SELECT 1 FROM records WHERE skill=:skill AND project=:project
+                AND "case"=:case AND criteria=:criteria AND version=:version AND evidence=:evidence
+                AND phase='observe' AND result='fail'""", item).fetchone()
+            if not anchor:
+                raise ValueError("missing observation anchor")
+            events = db.execute("""SELECT * FROM records
+                WHERE skill=:skill AND project=:project AND "case"=:case AND criteria=:criteria
+                ORDER BY rowid""", item)
+            case, = summarize(events, summary=True)["cases"]
+            item.update(state=case["state"], baseline=case["baseline"], candidate=case["candidate"])
+        if args.state is None or item["state"] == args.state:
+            items.append(item)
+    return {"observations": items}
+
+
 def record(args, path):
     skill, version = source_version(args)
     criteria = fingerprint(args.criteria, require_content=True)
@@ -161,6 +230,13 @@ def record(args, path):
                 phase TEXT, result TEXT, evidence TEXT, time TEXT,
                 UNIQUE(skill, project, "case", evidence))""")
             db.execute('CREATE INDEX IF NOT EXISTS records_version ON records(version, skill, project, "case", criteria)')
+            if args.command == "observe":
+                return observe(db, args, skill, version, criteria, evidence)
+            if has_table(db, "observations") and db.execute(
+                "SELECT 1 FROM observations WHERE skill=? AND project=? AND evidence=?",
+                (skill, args.project, evidence),
+            ).fetchone():
+                raise ValueError("receipt already used for an observation")
             fields = FIELDS
             data = (skill, version, args.project, args.case, criteria, args.phase, args.result, evidence)
             existing = db.execute(
@@ -241,14 +317,18 @@ def statistics(db, where, values, paired_only):
 
 def report(args, path):
     tasks = args.command == "stats"
-    table = "tasks" if tasks else "records"
-    empty = {"groups" if tasks else "cases": []}
+    table, key = {"stats": ("tasks", "groups"), "status": ("records", "cases"),
+                  "review": ("observations", "observations")}[args.command]
+    empty = {key: []}
     if not path.exists():
         return empty
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+        db.execute("BEGIN")
+        if not has_table(db, table):
             return empty
+        if args.command == "review":
+            return review(db, args)
         filters = {"skill": args.skill, "project": args.project, "criteria": args.criteria_hash,
                    "case": getattr(args, "case", None)}
         clauses = [f'"{k}"=?' for k, v in filters.items() if v is not None]
@@ -292,6 +372,21 @@ def main():
     create.add_argument("--skill-dir", type=Path, required=True)
     create.add_argument("--case", type=alias, required=True)
     create.add_argument("--phase", choices=("observe", "replay", "followup"), required=True)
+    observation = commands.add_parser("observe", help="register a redacted finding and its attribution")
+    observation.add_argument("--skill-dir", type=Path, required=True)
+    observation.add_argument("--case", type=alias, required=True)
+    observation.add_argument("--kind", choices=("miss", "false-positive", "overreach", "rework", "other"),
+                             required=True)
+    observation.add_argument("--trigger", choices=("explicit", "automatic", "unknown"), default="unknown")
+    observation.add_argument("--cause", type=alias, required=True)
+    observation.add_argument("--owner", choices=OWNERS, default="unknown")
+    observation.add_argument("--priority", choices=("high", "normal", "low"), default="normal")
+    observation.add_argument("--recheck", type=alias, required=True)
+    pending = commands.add_parser("review", help="find the latest attribution and follow-up state per case")
+    pending.add_argument("--owner", choices=OWNERS)
+    pending.add_argument("--cause", type=alias)
+    pending.add_argument("--case", type=alias)
+    pending.add_argument("--state", choices=("unresolved", "external", "needs_change", "needs_followup", "verified"))
     task = commands.add_parser("task", help="register one normal task, separate from defect investigations")
     source = task.add_mutually_exclusive_group(required=True)
     source.add_argument("--skill-dir", type=Path)
@@ -300,10 +395,11 @@ def main():
     task.add_argument("--task", type=alias, required=True)
     for key in METRICS:
         task.add_argument("--" + key.replace("_", "-"), type=count)
-    for command in (create, task):
+    for command in (create, task, observation):
         command.add_argument("--project", type=alias, required=True)
         command.add_argument("--criteria", type=Path, required=True)
-        command.add_argument("--result", choices=("pass", "fail", "unknown"), required=True)
+        if command is not observation:
+            command.add_argument("--result", choices=("pass", "fail", "unknown"), required=True)
         command.add_argument("--evidence", type=Path, required=True)
     status = commands.add_parser("status", help="show defect cases and per-version states")
     status.add_argument("--case", type=alias)
@@ -311,7 +407,7 @@ def main():
     status.add_argument("--summary", action="store_true", help="omit raw receipt rows")
     stats = commands.add_parser("stats", help="show normal task counts and metric coverage")
     stats.add_argument("--paired-only", action="store_true", help="only tasks present in all three arms")
-    for command in (status, stats):
+    for command in (status, stats, pending):
         command.add_argument("--skill", type=skill_name)
         command.add_argument("--project", type=alias)
         command.add_argument("--criteria-hash", type=sha256)
@@ -319,7 +415,7 @@ def main():
     state_root = os.environ.get("AGENT_CONTEXT_HOME")
     path = (Path(state_root) if state_root else Path.home() / ".agents") / "skill-evolution" / "evidence.sqlite3"
     try:
-        if args.command in ("record", "task"):
+        if args.command in ("record", "task", "observe"):
             value = record(args, path)
         else:
             value = report(args, path)
