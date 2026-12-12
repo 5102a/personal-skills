@@ -13,14 +13,14 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES: dict[str, tuple[str, ...]] = {
-    "personal": ("grill", "work-writing-style"),
-    "engineering": ("design-audit-implement", "yagni-ladder", "git-dirty-worktree-bucketing",
-                    "technical-proposal-writing"),
-    "coordination": ("session-coordination", "agent-collaboration"),
-    "frontend": ("js-ts-coding-guidelines", "browser-perf-optimization", "ui-screenshot-compare"),
-    "governance": ("ai-native-engineering-control", "project-open-source-gate"),
-    "manual-git": ("safe-git-fast-forward-sync", "single-commit-rebase"),
-    "maintainer": ("custom-skill-creator", "skill-evolution"),
+    "personal": ("requirements-clarifier", "workplace-writer"),
+    "engineering": ("bug-diagnostician", "test-first-developer", "design-reviewer",
+                    "complexity-reviewer", "worktree-change-classifier", "technical-proposal-writer"),
+    "coordination": ("session-coordinator", "worktree-coordinator"),
+    "frontend": ("js-ts-reviewer", "web-performance-optimizer", "ui-screenshot-comparator"),
+    "governance": ("engineering-controls-auditor", "open-source-maintainer"),
+    "manual-git": ("fast-forward-synchronizer", "single-commit-rebaser"),
+    "maintainer": ("custom-skill-creator", "skill-evaluator"),
 }
 
 
@@ -76,7 +76,7 @@ def report(root, profiles=None, installed=None, exact=False):
     entries = catalog(root)
     groups = list(dict.fromkeys(profiles or PROFILES))
     # Only load the trusted implementation next to this script, never a client copy.
-    version = runpy.run_path(str(ROOT / "skills/meta/skill-evolution/scripts/evidence.py"))["skill_version"]
+    version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     skills, errors = [], []
     for group in groups:
         for name in PROFILES[group]:
@@ -90,13 +90,20 @@ def report(root, profiles=None, installed=None, exact=False):
                 elif version(target) != expected:
                     errors.append(f"{name}: version mismatch")
     if exact:
+        # Old copied installations can remain active under the original name.
+        migrations = (ROOT / "scripts/skill-names.tsv").read_text(encoding="utf-8").splitlines()
+        known = set(entries)
+        for line in migrations:
+            _, old, new = line.split("\t")
+            if new in entries:
+                known.add(old)
         selected = {skill["name"] for skill in skills}
         for folder in sorted(installed.iterdir()) if installed.is_dir() else ():
             file = folder / "SKILL.md"
             if not file.is_file() or folder.name in selected:
                 continue
-            name = folder.name if folder.name in entries else declared_name(file)
-            if isinstance(name, str) and name in entries:
+            name = folder.name if folder.name in known else declared_name(file)
+            if isinstance(name, str) and name in known:
                 errors.append(f"{name}: unexpected skill in {folder.name}")
     if errors:
         raise ValueError(", ".join(errors))

@@ -1,0 +1,5 @@
+interface:
+  display_name: "快进同步"
+  short_description: "用户明确要求快进同步时检查未提交改动及分叉。"
+policy:
+  allow_implicit_invocation: false

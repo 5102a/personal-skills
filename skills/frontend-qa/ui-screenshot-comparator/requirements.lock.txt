@@ -1,0 +1,17 @@
+# Verified compatible dependency snapshot for ui-screenshot-comparator (Python 3.12).
+# Direct dependencies from requirements.txt plus their transitive closure.
+# All listed packages use permissive OSI-approved licenses (MIT / BSD / Apache-2.0).
+
+# Direct dependencies
+numpy==2.4.6                    # BSD-3-Clause (with bundled 0BSD/MIT/Zlib/CC0 components)
+opencv-python-headless==5.0.0.93  # Apache-2.0
+Pillow==13.0.0                  # MIT-CMU
+scikit-image==0.26.0            # BSD-3-Clause / BSD-2-Clause / MIT
+scipy==1.18.1                   # BSD-3-Clause
+
+# Transitive dependencies (via scikit-image)
+imageio==2.37.4                 # BSD-2-Clause
+lazy-loader==0.5                # BSD-3-Clause
+networkx==3.6.1                 # BSD-3-Clause
+packaging==26.3                 # Apache-2.0 OR BSD-2-Clause
+tifffile==2026.8.16             # BSD-3-Clause

@@ -15,8 +15,18 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SESSION = Path("skills/engineering/session-coordination/scripts")
-UI = Path("skills/frontend-qa/ui-screenshot-compare/scripts/compare_ui.py")
+
+
+def scripts_for(tree, current, previous):
+    """Resolve each trusted snapshot independently across the catalog rename."""
+    folder = Path("skills") / current
+    if not (tree / folder).is_dir():
+        folder = Path("skills") / previous
+    return folder / "scripts"
+
+
+def ui_scripts(tree):
+    return scripts_for(tree, "frontend-qa/ui-screenshot-comparator", "frontend-qa/ui-screenshot-compare")
 
 
 def invoke(tree, sandbox, args):
@@ -50,8 +60,10 @@ def sessions(tree, sandbox, bash, count, now):
     for name, data in records.items():
         (active / name).write_bytes(data)
 
+    scripts = scripts_for(tree, "engineering/session-coordinator", "engineering/session-coordination")
+
     def call(cmd, *args):
-        return invoke(tree, sandbox, [bash, "--noprofile", "--norc", (SESSION / cmd).as_posix(), *args])
+        return invoke(tree, sandbox, [bash, "--noprofile", "--norc", (scripts / cmd).as_posix(), *args])
 
     def verify():
         if {f.name: f.read_bytes() for f in active.iterdir()} != records:
@@ -93,7 +105,7 @@ def make_pair(folder):
 
 def screenshot(tree, sandbox, candidate):
     dest = sandbox / ("candidate" if candidate else "baseline")
-    args = [sys.executable, "-B", str(UI), str(sandbox / "ref.png"), str(sandbox / "actual.png"), "-o", str(dest)]
+    args = [sys.executable, "-B", str(ui_scripts(tree) / "compare_ui.py"), str(sandbox / "ref.png"), str(sandbox / "actual.png"), "-o", str(dest)]
     elapsed, stdout = invoke(tree, sandbox, args + (["--summary"] if candidate else []))
     raw = (dest / "report.json").read_bytes()
     report, receipt = json.loads(raw), json.loads(stdout)
@@ -109,7 +121,7 @@ def screenshot(tree, sandbox, candidate):
     # Compare both relative names and hashes. Checkouts have different absolute roots.
     for identity in (report["profile"], report["profile"]["metric_registry"]):
         path = Path(identity["path"]).resolve()
-        identity["path"] = path.relative_to(tree).as_posix()
+        identity["path"] = path.relative_to(tree / ui_scripts(tree).parent).as_posix()
         if identity["sha256"] != hashlib.sha256(path.read_bytes()).hexdigest():
             raise RuntimeError("profile or registry hash mismatch")
     images = {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in dest.glob("*.png")}
@@ -139,7 +151,7 @@ def make_calibration(folder):
             cases.append(dict(id=name, split=split, expected=kind, source_group=split,
                               reference=f"{split}-pass.png", actual=f"{name}.png"))
     manifest = dict(profile_name="paired", cases=cases,
-                    renderer_profile=dict(path=str(ROOT / UI.parents[1] / "assets/templates/profiles/web-web-strict.json"),
+                    renderer_profile=dict(path=str(ROOT / ui_scripts(ROOT).parent / "assets/templates/profiles/web-web-strict.json"),
                                           schema_version="1.1", profile_name="web-web-strict"))
     (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
@@ -147,7 +159,7 @@ def make_calibration(folder):
 def calibrate(tree, sandbox, candidate):
     dest = sandbox / ("candidate" if candidate else "baseline")
     elapsed, stdout = invoke(tree, sandbox, [
-        sys.executable, "-B", str(UI.with_name("calibrate.py")), "--manifest", str(sandbox / "manifest.json"),
+        sys.executable, "-B", str(ui_scripts(tree) / "calibrate.py"), "--manifest", str(sandbox / "manifest.json"),
         "--output-dir", str(dest),
     ])
     result = json.loads(stdout)

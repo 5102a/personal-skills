@@ -1,0 +1,4 @@
+interface:
+  display_name: "工作树协作"
+  short_description: "Coordinate file claims in shared worktrees"
+  default_prompt: "Use $worktree-coordinator to inspect and coordinate shared-worktree file claims."

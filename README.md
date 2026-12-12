@@ -2,6 +2,18 @@
 
 个人通用 Agent Skills 沉淀仓库，聚焦**跨项目、跨设备、零业务耦合**的高频研发与协作工作流，配套细分分类体系与自动化质量准入门禁，适用于 Claude Code、Codex、OpenCode、Trae 等主流 Agent 客户端。
 
+## 按任务选择
+
+| 当前任务 | 从这里开始 | 何时换入口 |
+| --- | --- | --- |
+| 需求还有关键取舍 | `requirements-clarifier` | 决定已定，写 RFC 或分解实施计划用 `technical-proposal-writer` |
+| 实现与预期不符 | `design-reviewer` 对照需求和工程规范 | 复现不稳定或根因有多种解释时用 `bug-diagnostician` |
+| 实现可独立验收的行为 | `test-first-developer` | 只评估是否需要抽象时用 `complexity-reviewer` |
+| 多个会话同时推进 | `session-coordinator` 交接状态 | 在同一工作树编辑前用 `worktree-coordinator` 检查占用 |
+| 任务反复返工 | `engineering-controls-auditor` 核查环境 | 能复现 Skill 漏判时用 `skill-evaluator`，确认缺少可复用能力后用 `custom-skill-creator` |
+
+名称统一为“对象 + 职责”，见[命名规则和旧名迁移表](docs/skill-naming.md)。安装脚本接受旧名，客户端点名调用请使用新名。已有链接请按迁移表处理。两个 Git 写操作入口仅在明确调用时使用。
+
 ## 目录结构
 
 ```text
@@ -30,46 +42,48 @@ personal-skills/
             └── assets/           # 可选：模板或静态资源
 ```
 
-## 分类与 Skill 清单（5 大类 · 17 个）
+## 分类与 Skill 清单（5 大类 · 19 个）
 
 ### 1. `engineering/` — 工程方法论与多 Agent 协作
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
-| [`grill`](skills/engineering/grill/SKILL.md) | 需求、方案、架构动手前轻量压测对齐（Fast / Standard / Deep 三档） | `references/`, `assets/`, `scripts/` |
-| [`yagni-ladder`](skills/engineering/yagni-ladder/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
-| [`design-audit-implement`](skills/engineering/design-audit-implement/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
-| [`agent-collaboration`](skills/engineering/agent-collaboration/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
-| [`session-coordination`](skills/engineering/session-coordination/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
-| [`project-open-source-gate`](skills/engineering/project-open-source-gate/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/project-open-source-gate/references/project-assessment.md) |
-| [`ai-native-engineering-control`](skills/engineering/ai-native-engineering-control/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
+| [`requirements-clarifier`](skills/engineering/requirements-clarifier/SKILL.md) | 需求、方案、架构动手前轻量压测对齐（Fast / Standard / Deep 三档） | `references/`, `assets/`, `scripts/` |
+| [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | 偶发故障、性能回归与多种可能根因的对照诊断 | `SKILL.md` |
+| [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | 测试驱动开发（TDD），按公开行为逐轮验证失败、实现和重构 | `SKILL.md` |
+| [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
+| [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
+| [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
+| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
+| [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
+| [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — 前端规范、性能与视觉验收
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
-| [`js-ts-coding-guidelines`](skills/frontend-qa/js-ts-coding-guidelines/SKILL.md) | JavaScript / TypeScript 编写、重构、类型建模与低耦合代码评审规范 | `SKILL.md` |
-| [`browser-perf-optimization`](skills/frontend-qa/browser-perf-optimization/SKILL.md) | Web 性能基线采集 → 优化实现 → 对比验证的端到端闭环 | `scripts/`, `references/`, `assets/`, `tests/` |
-| [`ui-screenshot-compare`](skills/frontend-qa/ui-screenshot-compare/SKILL.md) | 对同一 UI 状态的两张截图执行原子级样式差异验收 | `scripts/`, `references/`, `assets/`, `tests/` |
+| [`js-ts-reviewer`](skills/frontend-qa/js-ts-reviewer/SKILL.md) | JavaScript / TypeScript 编写、重构、类型建模与低耦合代码评审规范 | `SKILL.md` |
+| [`web-performance-optimizer`](skills/frontend-qa/web-performance-optimizer/SKILL.md) | Web 性能基线采集 → 优化实现 → 对比验证的端到端闭环 | `scripts/`, `references/`, `assets/`, `tests/` |
+| [`ui-screenshot-comparator`](skills/frontend-qa/ui-screenshot-comparator/SKILL.md) | 对同一 UI 状态的两张截图执行原子级样式差异验收 | `scripts/`, `references/`, `assets/`, `tests/` |
 
 ### 3. `git-workflow/` — Git 工作流与防错
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
-| [`single-commit-rebase`](skills/git-workflow/single-commit-rebase/SKILL.md) | 带本地备份 ref 与脏工作区保护的单提交 rebase 流程 | `SKILL.md` |
-| [`safe-git-fast-forward-sync`](skills/git-workflow/safe-git-fast-forward-sync/SKILL.md) | 保护未提交改动的前提下安全快进同步主分支 | `tests/` |
-| [`git-dirty-worktree-bucketing`](skills/git-workflow/git-dirty-worktree-bucketing/SKILL.md) | 只读分桶并核对待审、冲突及已有暂存，按需导出 NUL 字面路径清单 | `scripts/`, `tests/` |
+| [`single-commit-rebaser`](skills/git-workflow/single-commit-rebaser/SKILL.md) | 带本地备份 ref 与脏工作区保护的单提交 rebase 流程 | `SKILL.md` |
+| [`fast-forward-synchronizer`](skills/git-workflow/fast-forward-synchronizer/SKILL.md) | 保护未提交改动的前提下安全快进同步主分支 | `tests/` |
+| [`worktree-change-classifier`](skills/git-workflow/worktree-change-classifier/SKILL.md) | 只读分桶并核对待审、冲突及已有暂存，按需导出 NUL 字面路径清单 | `scripts/`, `tests/` |
 
 ### 4. `writing/` — 技术方案与协作写作
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
-| [`technical-proposal-writing`](skills/writing/technical-proposal-writing/SKILL.md) | 通用技术方案、架构设计、RFC / ADR 与实施计划编写及自审 | `references/` |
-| [`work-writing-style`](skills/writing/work-writing-style/SKILL.md) | 一线工程协作写作风格基线（直接、平实、证据匹配、分场景表达） | `SKILL.md` |
+| [`technical-proposal-writer`](skills/writing/technical-proposal-writer/SKILL.md) | 通用技术方案、架构设计、RFC / ADR 与实施计划编写及自审 | `references/` |
+| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | 一线工程协作写作风格基线（直接、平实、证据匹配、分场景表达） | `SKILL.md` |
 
 ### 5. `meta/` — Skill 元能力与自身治理
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/`, `requirements.txt` |
-| [`skill-evolution`](skills/meta/skill-evolution/SKILL.md) | 将实际使用反馈转为版本对照、回归与真实复验 | `scripts/`, `tests/` |
+| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | 将实际使用反馈转为版本对照、回归与真实复验 | `scripts/`, `tests/` |
 
-遇到 Skill 漏检、误报或越界时，使用 [Skill 自我演进](skills/meta/skill-evolution/SKILL.md) 冻结验收并记录脱敏回执。
+遇到 Skill 漏检、误报或越界时，使用 [技能效果评测](skills/meta/skill-evaluator/SKILL.md) 冻结验收并记录脱敏回执。
 
 ## 安装与跨设备同步
 
@@ -80,9 +94,9 @@ personal-skills/
 在 Bash 中逐步执行。预览不写入目录，也不测试软链权限。看到 `[preserve]` 请先核对同名内容的来源，安装器会保留它。
 
 ```bash
-bash scripts/install.sh --dry-run --targets agents project-open-source-gate
-bash scripts/install.sh --targets agents project-open-source-gate
-test -L "$HOME/.agents/skills/project-open-source-gate" && test "$HOME/.agents/skills/project-open-source-gate" -ef skills/engineering/project-open-source-gate
+bash scripts/install.sh --dry-run --targets agents open-source-maintainer
+bash scripts/install.sh --targets agents open-source-maintainer
+test -L "$HOME/.agents/skills/open-source-maintainer" && test "$HOME/.agents/skills/open-source-maintainer" -ef skills/engineering/open-source-maintainer
 ```
 
 末行退出 0 表示 Bash 看到指向本仓对应目录的软链。重复安装同一链接会显示 `[skip]`。更新仓库后链接指向新内容。接下来[验收客户端](#验收客户端)。
@@ -90,8 +104,8 @@ test -L "$HOME/.agents/skills/project-open-source-gate" && test "$HOME/.agents/s
 **仅在需要撤销安装时**执行以下两条命令。移动或删除仓库前，先在原位置按名卸载。
 
 ```bash
-bash scripts/install.sh --dry-run --uninstall --targets agents project-open-source-gate
-bash scripts/install.sh --uninstall --targets agents project-open-source-gate
+bash scripts/install.sh --dry-run --uninstall --targets agents open-source-maintainer
+bash scripts/install.sh --uninstall --targets agents open-source-maintainer
 ```
 
 只会移除目标路径与本次选择一致的软链，保留源目录、其他 Skill、普通文件和目录。检查输出中的 `Unlinked` 或保留原因。
@@ -104,10 +118,10 @@ bash scripts/install.sh --uninstall --targets agents project-open-source-gate
 
 ```powershell
 $skillRoot = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $HOME '.codex' }
-$dest = Join-Path $skillRoot 'skills/project-open-source-gate'
-python -I -B -c "import shutil,sys; shutil.copytree('skills/engineering/project-open-source-gate',sys.argv[1])" "$dest"
+$dest = Join-Path $skillRoot 'skills/open-source-maintainer'
+python -I -B -c "import shutil,sys; shutil.copytree('skills/engineering/open-source-maintainer',sys.argv[1])" "$dest"
 if ($LASTEXITCODE -ne 0) { throw "复制失败，请检查目标目录" }
-git --no-pager diff --no-index --quiet --no-ext-diff --no-textconv -- skills/engineering/project-open-source-gate "$dest"
+git --no-pager diff --no-index --quiet --no-ext-diff --no-textconv -- skills/engineering/open-source-maintainer "$dest"
 if ($LASTEXITCODE -ne 0) { throw "副本核对失败" }
 python -I -B "$dest/scripts/assess.py" .
 ```
@@ -116,7 +130,7 @@ python -I -B "$dest/scripts/assess.py" .
 
 ### 验收客户端
 
-无论选择哪种方式，都应在目标客户端重新扫描或打开新会话，确认只有一个启用的 `project-open-source-gate` 并核对路径。找不到时先检查客户端实际读取的目录。停用后重新扫描，确认原路径已消失。文件一致和脚本可执行只验证包内容，自动触发效果需另测。
+无论选择哪种方式，都应在目标客户端重新扫描或打开新会话，确认只有一个启用的 `open-source-maintainer` 并核对路径。找不到时先检查客户端实际读取的目录。停用后重新扫描，确认原路径已消失。文件一致和脚本可执行只验证包内容，自动触发效果需另测。
 
 ### 其他安装范围
 
@@ -131,7 +145,7 @@ python -I -B "$dest/scripts/assess.py" .
 ./scripts/install.sh --targets agents,claude,codex --category engineering,git-workflow
 
 # 仅安装指定 Skill
-./scripts/install.sh --targets agents,codex grill yagni-ladder js-ts-coding-guidelines
+./scripts/install.sh --targets agents,codex requirements-clarifier complexity-reviewer js-ts-reviewer
 ```
 
 整库安装后，可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对所有入口和内容版本。只验证目录，实际触发须在目标客户端确认。脚本不修改安装目录。
@@ -145,7 +159,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--profile` 会取并集，省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
+重复 `--profile` 会取并集，省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名和遗留的旧名副本。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
 
 ## 质量准入门禁
 
@@ -164,9 +178,13 @@ python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/sk
 - 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，磁盘产物保持不变。
 - 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
 
+## 方法来源
+
+疑难诊断、测试先行、分开评审需求和工程质量等做法参考了 [Matt Pocock 的 Skills](https://github.com/mattpocock/skills) 和 [AI Hero 的任务导航](https://www.aihero.dev/skills)。本库按自己的授权边界、门禁和验收方式编写。
+
 ## 平台支持矩阵
 
-| 平台 | 质量门禁 (`scripts/gate.py`) | Skill 软链安装 (`scripts/install.sh`) | `ui-screenshot-compare` | `browser-perf-optimization` | `agent-collaboration` / `session-coordination` |
+| 平台 | 质量门禁 (`scripts/gate.py`) | Skill 软链安装 (`scripts/install.sh`) | `ui-screenshot-comparator` | `web-performance-optimizer` | `worktree-coordinator` / `session-coordinator` |
 | --- | --- | --- | --- | --- | --- |
 | **macOS** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Linux** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |

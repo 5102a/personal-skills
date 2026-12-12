@@ -26,6 +26,14 @@ Load references only when needed:
 - `output-format`: before final response
 - target-specific facts: only when the target skill intentionally depends on a concrete context
 
+## Instruction Audit
+
+Check what the client actually loads on every request, on selection, and on demand. Report recurring cost separately from occasional reads. Use text length as a proxy only when token counts are unavailable.
+
+- For each suspect instruction, name a decision or failure it affects. Keep essential routing and safety boundaries visible before action. Move rare details behind a specific cue and a working link.
+- In isolated copies, remove or relocate one rule at a time. Compare the same task, near miss, and failure case with and without it. Check decisions, side effects, and extra lookups. Keep safeguards even if a small sample never exercises them.
+- Start fresh sessions without author hints. Test explicit invocation for execution and unnamed requests for automatic selection separately. Verify the loaded version and whether the agent finds needed references in time. Report unsupported or unobserved paths as unverified.
+
 ## Execution Split
 
 Use scripts for repeatable or fragile operations. `SKILL.md` should point to scripts and explain how to interpret output.

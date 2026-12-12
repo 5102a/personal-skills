@@ -1,4 +1,0 @@
-interface:
-  display_name: "Agent Collaboration"
-  short_description: "Coordinate file claims in shared worktrees"
-  default_prompt: "Use $agent-collaboration to inspect and coordinate shared-worktree file claims."

@@ -1,4 +1,0 @@
-interface:
-  display_name: "方案审计落地"
-  short_description: "先审视设计与实现，再收敛最终态并严格落地验证"
-  default_prompt: "Use $design-audit-implement to 审计当前需求的方案与实现，识别设计不合理点和实现偏差，收敛最终态方案，并严格按结论完成实现与验证。"

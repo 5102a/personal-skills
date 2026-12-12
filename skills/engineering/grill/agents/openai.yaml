@@ -1,4 +1,0 @@
-interface:
-  display_name: "Grill"
-  short_description: "Risk-scaled pre-alignment with minimal confirmation"
-  default_prompt: "Use $grill in the lightest safe mode, reuse established facts and decisions, and show only unresolved choices that can change the outcome."

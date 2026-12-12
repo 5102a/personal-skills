@@ -1,0 +1,4 @@
+interface:
+  display_name: "设计与实现审查"
+  short_description: "分别审查规格与工程质量，按授权验证实现"
+  default_prompt: "使用 $design-reviewer 核对需求、工程质量和实际行为，只有明确要求实施时才修改代码。"

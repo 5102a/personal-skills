@@ -1,0 +1,4 @@
+interface:
+  display_name: "会话交接"
+  short_description: "Coordinate active agent tasks and handoffs"
+  default_prompt: "Use $session-coordinator to inspect or update active task coordination state."

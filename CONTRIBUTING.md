@@ -16,7 +16,7 @@
 
 先复现，再判断能否复用相邻 Skill。改动前写明预期结果和必须保留的行为。PR 附修复前证据、命令和改后结果，可稳定复现的问题加回归用例。资料不足时说明缺什么。确认替代能力覆盖原场景后，再通过 PR 合并或退役，并同步入口和索引。
 
-有跨项目复用价值的 Skill 问题，可用 [Skill 自我演进](skills/meta/skill-evolution/SKILL.md) 在本地串联实际观察、候选回放和真实复验。对外仅提交已脱敏的复现及结论。
+有跨项目复用价值的 Skill 问题，可用 [Skill 自我演进](skills/meta/skill-evaluator/SKILL.md) 在本地串联实际观察、候选回放和真实复验。对外仅提交已脱敏的复现及结论。
 
 ## 2. Skill 准入标准
 
@@ -43,4 +43,4 @@
    - **Green**：实现最小修复并附上真实执行命令、退出码与关键输出。
    - **Dispute**：若认为既有门禁规则或测试契约本身有误，先在 PR/Issue 中提出争议并由维护者确认，不直接绕过。
 3. **干净工作区**：确保不提交 `__pycache__/`、`*.pyc`、`.DS_Store` 或临时产物。
-4. **提交风格**：推荐使用 Conventional Commits（如 `feat(skills): ...`、`fix(ui-screenshot-compare): ...`、`docs: ...`、`chore(harness): ...`）。
+4. **提交风格**：推荐使用 Conventional Commits（如 `feat(skills): ...`、`fix(ui-screenshot-comparator): ...`、`docs: ...`、`chore(harness): ...`）。

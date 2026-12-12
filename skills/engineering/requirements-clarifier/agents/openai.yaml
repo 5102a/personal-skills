@@ -1,0 +1,4 @@
+interface:
+  display_name: "需求澄清"
+  short_description: "Risk-scaled pre-alignment with minimal confirmation"
+  default_prompt: "Use $requirements-clarifier in the lightest safe mode, reuse established facts and decisions, and show only unresolved choices that can change the outcome."

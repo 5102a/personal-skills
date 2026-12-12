@@ -65,7 +65,7 @@ def prepare(root, path, seed):
 def check_installation(root, installed):
     # Reuse the local version algorithm. Never import or run code from the
     # catalog under evaluation or from the client's installation directory.
-    version = runpy.run_path(str(ROOT / "skills/meta/skill-evolution/scripts/evidence.py"))["skill_version"]
+    version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     errors = []
     for entry in sorted((root / "skills").glob("*/*/SKILL.md")):
         target = installed / entry.parent.name

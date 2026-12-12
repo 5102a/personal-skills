@@ -1,0 +1,7 @@
+interface:
+  display_name: "技术方案写作"
+  short_description: "编写和评审通用技术方案文档"
+  default_prompt: "使用 $technical-proposal-writer 帮我编写一份技术方案，包含背景、问题、目标、现状、方案设计、方案对比、实施计划、验证、风险回滚与自审，必要时附图。"
+
+policy:
+  allow_implicit_invocation: true
