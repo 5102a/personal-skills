@@ -346,15 +346,21 @@ def combine_error(maps: dict[str, np.ndarray], parameters: dict[str, Any]) -> np
     ).astype(np.float32)
 
 
-def filter_defect_mask(
-    raw_defect: np.ndarray,
-    min_defect_pixels: int,
-) -> tuple[np.ndarray, list[tuple[int, int, int, int, int, np.ndarray]]]:
+def defect_components(raw_defect: np.ndarray) -> tuple[int, np.ndarray, np.ndarray]:
+    """Group nearby defects while preserving raw pixels for area and F1."""
     raw_u8 = raw_defect.astype(np.uint8)
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
     grouped = cv2.morphologyEx(raw_u8, cv2.MORPH_CLOSE, kernel)
     grouped = cv2.dilate(grouped, kernel, iterations=1)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(grouped, connectivity=8)
+    return count, labels, stats
+
+
+def filter_defect_mask(
+    raw_defect: np.ndarray,
+    min_defect_pixels: int,
+) -> tuple[np.ndarray, list[tuple[int, int, int, int, int, np.ndarray]]]:
+    count, labels, stats = defect_components(raw_defect)
     kept = np.zeros(raw_defect.shape, dtype=bool)
     regions: list[tuple[int, int, int, int, int, np.ndarray]] = []
     for index in range(1, count):

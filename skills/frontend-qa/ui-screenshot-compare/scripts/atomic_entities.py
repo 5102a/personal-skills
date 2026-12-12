@@ -16,6 +16,14 @@ from atomic_primitives import KIND_ORDER, bbox_area, contains_anchor, extract_pr
 ROLES = ("canvas", "container", "control", "text_line", "icon", "divider")
 
 
+class EntityLimitExceeded(ValueError):
+    """A v1.1 evidence limit blocked entity construction or matching."""
+
+    def __init__(self, code: str, count: int, limit: int, **context: str):
+        super().__init__(code)
+        self.details = {"count": count, "limit": limit, **context}
+
+
 def _clamp(value: float) -> float:
     return max(0.0, min(1.0, value))
 
@@ -193,8 +201,9 @@ def build_entities(side: str, image: np.ndarray, valid: np.ndarray, parameters: 
         while parent_id is not None and parent_id not in semantic_ids:
             parent_id = by_id[parent_id]["parent_geometry_id"]
         node["semantic_parent_geometry_id"] = parent_id
-    if len(semantic) > parameters.get("max_entities_per_side", 1000):
-        raise ValueError("entity_count_gate_exceeded")
+    limit = parameters.get("max_entities_per_side", 1000)
+    if len(semantic) > limit:
+        raise EntityLimitExceeded("entity_count_gate_exceeded", len(semantic), limit, side=side)
     return {
         "side": side, "nodes": semantic, "all_geometry_nodes": nodes,
         "role_conflicts": conflicts, "raw_edge": primitives["raw_edge"],

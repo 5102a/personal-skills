@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+from bisect import insort
 from typing import Any
 
 import cv2
@@ -88,7 +89,7 @@ def _component_records(mask: np.ndarray, minimum: int = 2) -> list[dict[str, Any
             continue
         records.append({
             "bbox": (x, y, width, height), "area": area,
-            "mask": crop_mask(labels == index, (x, y, width, height)),
+            "mask": labels[y:y + height, x:x + width] == index,
         })
     return sorted(records, key=lambda item: (item["bbox"][1], item["bbox"][0], item["bbox"][2], item["bbox"][3]))
 
@@ -199,16 +200,18 @@ def _group_text(components: list[dict[str, Any]], image_area: int) -> tuple[list
             eligible.append((index, component))
     eligible.sort(key=lambda item: (item[1]["bbox"][1] + item[1]["bbox"][3], item[1]["bbox"][0], item[1]["bbox"][2], item[1]["bbox"][3]))
     lines: list[list[tuple[int, dict[str, Any]]]] = []
+    # Bottoms arrive in sorted order. Once a baseline is more than 16 px
+    # behind, even the tallest eligible glyph (64 px) cannot reopen its line.
+    active: dict[int, tuple[float, float, tuple[int, int, int, int]]] = {}
+    heights: list[list[int]] = []
     for item in eligible:
         _, component = item
         x, y, width, height = component["bbox"]
         best: tuple[float, int] | None = None
-        for line_index, line in enumerate(lines):
-            heights = [part[1]["bbox"][3] for part in line]
-            median_height = type7(heights, .5) or 1
-            last = max(line, key=lambda part: part[1]["bbox"][0])[1]["bbox"]
-            bottoms = [part[1]["bbox"][1] + part[1]["bbox"][3] for part in line]
-            baseline = type7(bottoms, .5) or bottoms[0]
+        for line_index, (median_height, baseline, last) in list(active.items()):
+            if y + height - baseline > 16:
+                del active[line_index]
+                continue
             overlap = max(0, min(last[1] + last[3], y + height) - max(last[1], y)) / max(min(last[3], height), 1)
             gap = max(0, max(x, last[0]) - min(x + width, last[0] + last[2]))
             if abs(y + height - baseline) <= max(2, .25 * median_height) and overlap >= .5 and gap <= max(4, 1.5 * median_height):
@@ -217,9 +220,27 @@ def _group_text(components: list[dict[str, Any]], image_area: int) -> tuple[list
                 if best is None or candidate < best:
                     best = candidate
         if best is None:
-            lines.append([item])
+            line_index = len(lines)
+            lines.append([])
+            heights.append([])
+            last = component["bbox"]
         else:
-            lines[best[1]].append(item)
+            line_index = best[1]
+            last = active[line_index][2]
+            if x > last[0]:  # Preserve the first glyph at a tied rightmost x.
+                last = component["bbox"]
+        line = lines[line_index]
+        line.append(item)
+        ordered = heights[line_index]
+        insort(ordered, height)
+        # Type-7 at .5 is the mean of the two middle order statistics.
+        lo, hi = (len(line) - 1) // 2, len(line) // 2
+        left, right = line[lo][1]["bbox"], line[hi][1]["bbox"]
+        active[line_index] = (
+            (ordered[lo] + ordered[hi]) / 2,
+            (left[1] + left[3] + right[1] + right[3]) / 2,
+            last,
+        )
     proposals: list[dict[str, Any]] = []
     used: set[int] = set()
     for line in lines:

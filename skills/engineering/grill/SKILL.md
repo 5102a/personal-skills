@@ -1,6 +1,6 @@
 ---
 name: grill
-description: Lightweight pre-alignment for requirements, plans, architecture, product decisions, and risky proposals. Use when the user asks to grill, stress-test, clarify, sharpen, challenge, pressure-test, or align an idea before implementation, or when unresolved intent would materially change behavior, risk, cost, or acceptance. Route simple cases directly and use an independent subagent only for genuinely deep or conflicting decisions.
+description: 实现前压测需求或方案、质疑假设、澄清未决取舍。已定结论写文档另选。
 ---
 
 # Grill
@@ -17,8 +17,8 @@ confirmed the decisions that affect it.
 
 ## Choose the lightest mode
 
-Read [mode-policy.md](references/mode-policy.md), then select `Fast`, `Standard`,
-or `Deep` without asking the user to choose a process mode.
+Choose the lightest mode below. Read [mode-policy.md](references/mode-policy.md)
+for ambiguous classifications or a Deep review.
 
 - Use **Fast** for zero or one low-risk root decision with clear evidence. Do
   not create a subagent.
@@ -43,9 +43,11 @@ preference from a short acknowledgment such as “好的”.
 4. Pre-confirm facts, prior decisions, and reversible low-risk defaults. Never
    convert them into approval questions.
 5. If Deep mode applies, read
-   [challenge-protocol.md](references/challenge-protocol.md) and run its bounded
-   independent challenge. Fast and Standard do not pay this cost by default.
-6. Read [output-contract.md](references/output-contract.md) and show only the
+   [challenge-protocol.md](references/challenge-protocol.md) and use its bounded
+   challenge only when delegation is available and authorized. Otherwise
+   test the strongest contrary case locally and mark the review as local.
+   Fast and Standard do not pay this cost by default.
+6. When questions remain, use [output-contract.md](references/output-contract.md). Show only the
    unresolved decisions that can change product behavior, user experience,
    permissions, data, compatibility, cost, rollback, or acceptance.
 7. After approval, summarize the shared understanding once. Do not ask for a

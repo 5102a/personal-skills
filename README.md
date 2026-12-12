@@ -12,6 +12,9 @@ personal-skills/
 │   ├── control-partition.md      # 治理边界与风险分级
 │   └── skill-evals.md            # 代表性 Skill 行为评测
 ├── scripts/
+│   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
+│   ├── skill_profiles.py       # 分组清单与安装范围核验
+│   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
@@ -51,8 +54,8 @@ personal-skills/
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`single-commit-rebase`](skills/git-workflow/single-commit-rebase/SKILL.md) | 带本地备份 ref 与脏工作区保护的单提交 rebase 流程 | `SKILL.md` |
-| [`safe-git-fast-forward-sync`](skills/git-workflow/safe-git-fast-forward-sync/SKILL.md) | 保护未提交改动的前提下安全快进同步主分支 | `SKILL.md` |
-| [`git-dirty-worktree-bucketing`](skills/git-workflow/git-dirty-worktree-bucketing/SKILL.md) | 大型脏工作区只读分桶（提交 / 他方流程 / 排除），产出可执行文件清单 | `SKILL.md` |
+| [`safe-git-fast-forward-sync`](skills/git-workflow/safe-git-fast-forward-sync/SKILL.md) | 保护未提交改动的前提下安全快进同步主分支 | `tests/` |
+| [`git-dirty-worktree-bucketing`](skills/git-workflow/git-dirty-worktree-bucketing/SKILL.md) | 只读分桶并核对待审、冲突及已有暂存，按需导出 NUL 字面路径清单 | `scripts/`, `tests/` |
 
 ### 4. `writing/` — 技术方案与协作写作
 | Skill | 用途 | 配套资源 |
@@ -86,6 +89,19 @@ personal-skills/
 
 Windows 原生 Git Bash 安装需要创建目录软链接的权限。权限不足时安装失败。安装器会保留普通文件、普通目录及指向仓库外的同名链接。
 
+整库安装后，可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对所有入口和内容版本。只验证目录，实际触发须在目标客户端确认。脚本不修改安装目录。
+
+### 按角色核验
+
+共享目录可先选 `personal` 两项。研发目录按需加 `engineering`、`coordination`、`frontend`、`governance` 或 `maintainer`。`manual-git` 仅限明确调用，无法核实宿主支持时保留为按路径读取的本地工具。完整分组见 [分组清单](scripts/skill_profiles.py)。
+
+```bash
+python3 -B scripts/skill_profiles.py --profile personal --profile engineering
+python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
+```
+
+重复 `--profile` 会取并集，省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
+
 ## 质量准入门禁
 
 在仓库根目录使用 Python 3.12、Bash 和 Node.js 22，安装 CI 使用的依赖并运行以下检查。Windows 上可将 `python3` 换成 Python 3.12 的 `python`，软链安装测试需要支持 POSIX 软链的 Bash 环境。
@@ -102,6 +118,15 @@ bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
 
+## 验证实际收益
+
+[行为评测与基准](docs/skill-evals.md)给出离线盲评、三组对照和完整 CLI 复测方法。可在隔离环境中按任务选择以下入口。
+
+- 只查看会话时，使用 `list_active_sessions.sh --read-only`，保留原自动回收模式。
+- 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
+- 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，磁盘产物保持不变。
+- 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
+
 ## 平台支持矩阵
 
 | 平台 | 质量门禁 (`scripts/gate.py`) | Skill 软链安装 (`scripts/install.sh`) | `ui-screenshot-compare` | `browser-perf-optimization` | `agent-collaboration` / `session-coordination` |
@@ -109,7 +134,7 @@ bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "
 | **macOS** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Linux** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
 | **Windows (WSL)** | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 |
-| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 受限（依赖 `bash` 与 POSIX 软链） | 完整支持 | 完整支持 | 受限（`agent-collaboration.py` 依赖 POSIX `fcntl` 文件锁，`session-coordination` 依赖 `bash`） |
+| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 受限（依赖 `bash` 与 POSIX 软链） | 完整支持 | 完整支持 | 占用表使用原生 Python `msvcrt` 文件锁，会话脚本需要 Git Bash |
 
 ## 第三方名称与商标声明
 

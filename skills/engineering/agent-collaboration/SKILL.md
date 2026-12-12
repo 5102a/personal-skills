@@ -1,6 +1,6 @@
 ---
 name: agent-collaboration
-description: 用于同一物理 worktree 下多个 agent 会话并行开发时登记文件、行范围、符号和语义意图占用，查看冲突并在测试前区分本会话改动与外部改动。适用于多会话并行开发、同文件避让、共享 worktree、测试归因和 collab.json 场景；同一项目的不同 worktree 默认不做文件占用协同。
+description: 同一物理 worktree 多会话的文件、行或符号占用，冲突和测试归因。跨工作树交接另选。
 ---
 
 # Agent Collaboration
@@ -21,6 +21,8 @@ description: 用于同一物理 worktree 下多个 agent 会话并行开发时�
 ## 命令
 
 以下命令默认在本 skill 目录下按相对路径 `scripts/...` 执行（实际调用时解析到当前 skill 所在目录的 `scripts/`）。
+
+Windows 原生 Python 可直接执行 `python scripts/agent-collaboration.py status`，其余子命令为 `claim`、`release` 和 `test-preflight`，参数与对应 Bash 入口相同。状态表读写在 Windows 使用 `msvcrt` 字节锁，在 POSIX 使用 `flock`。锁只保护状态表，锁获取失败时应检查错误并重试。
 
 查看当前协作状态：
 
@@ -103,7 +105,7 @@ bash scripts/agent-collab-test-preflight
 - 这是协作提示和轻量文件占用表，不是强制内核锁。
 - 它能规避同一物理 worktree 内的同文件、重叠行范围和同符号并发编辑；跨 worktree 的集成、分支、推送或跨文件语义冲突仍需要代码审查和测试暴露。
 - 行号不是稳定身份。工具会保存声明时的内容 hash 并提示 stale，但无法自动证明代码移动后的语义等价。
-- `test-preflight` 的 diff-aware 检查依赖 Git diff；非 Git 目录或未产生 diff hunk 的文件只能退回 path 级提示。
+- `test-preflight` 依赖 Git 工作树、状态和两份 diff。任一检查失败（包括非 Git 目录）会输出 `attribution: unknown`、`git_error` 并返回 1。已取得的路径和变更块仅供参考，修复后重新预检。Git 命令成功但没有变更块时，只能按路径提示。
 - 直接在共享 worktree 跑测试时，测试环境包含所有会话改动；preflight 只能提示归因风险，不能完全隔离外部改动。
 
 ## 交付前校验

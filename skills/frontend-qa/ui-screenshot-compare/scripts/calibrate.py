@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import re
@@ -12,12 +13,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    # NumPy and SciPy read these settings at import time. Leave host imports alone.
+    from check_prerequisites import configure_cli_threads
+    configure_cli_threads()
+
 import numpy as np
 
 from atomic_profile import AtomicProfile, load_atomic_profile
 from comparison_core import (
     align_pair,
+    combine_error,
     compute_feature_maps,
+    defect_components,
     evaluate_maps,
     load_color,
     load_defect_mask,
@@ -54,6 +62,9 @@ def load_cases(manifest_path: Path) -> tuple[dict[str, Any], list[dict[str, Any]
     base = manifest_path.parent
     alignment_options = manifest.get("alignment", {})
     seen: set[str] = set()
+    # Either side may be reused under a new filename or swapped across splits.
+    origins: dict[tuple, tuple[str, str]] = {}
+    grouped = any("source_group" in raw for raw in raw_cases)
     cases: list[dict[str, Any]] = []
     for raw in raw_cases:
         case_id = str(raw.get("id", ""))
@@ -70,6 +81,16 @@ def load_cases(manifest_path: Path) -> tuple[dict[str, Any], list[dict[str, Any]
         actual_path = resolve(base, raw["actual"])
         reference = load_color(reference_path)
         actual = load_color(actual_path)
+        keys = [("pixels", image.shape, hashlib.sha256(image).digest()) for image in (reference, actual)]
+        if grouped:
+            group = raw.get("source_group")
+            if not isinstance(group, str) or not group.strip():
+                raise ValueError(f"source_group_missing_or_invalid: {case_id}")
+            keys.append(("source_group", group.strip()))
+        for key in keys:
+            prior_split, prior_case = origins.setdefault(key, (split, case_id))
+            if prior_split != split:
+                raise ValueError(f"calibration_split_leakage:{key[0]}: {prior_case}, {case_id}")
         masks = [resolve(base, value) for value in raw.get("masks", [])]
         reference_valid = load_valid_mask(masks, reference.shape[:2])
         aligned_reference, aligned_actual, alignment = align_pair(
@@ -82,6 +103,8 @@ def load_cases(manifest_path: Path) -> tuple[dict[str, Any], list[dict[str, Any]
         )
         ref_x0, ref_y0, ref_x1, ref_y1 = alignment["reference_bounds"]
         valid = reference_valid[ref_y0:ref_y1, ref_x0:ref_x1]
+        if not valid.any():
+            raise ValueError(f"mask_excludes_aligned_pixels: {case_id}")
         expected_mask = None
         if raw.get("defect_mask"):
             reference_expected = load_defect_mask(
@@ -134,21 +157,32 @@ def mask_f1(predicted: np.ndarray, expected: np.ndarray, valid: np.ndarray) -> f
 
 def evaluate(parameters: dict[str, Any], cases: list[dict[str, Any]], split: str) -> dict[str, Any]:
     selected = [case for case in cases if case["split"] == split]
+    scores = []
+    for case in selected:
+        result = evaluate_maps(case["maps"], case["valid"], parameters)
+        expected = case["expected_mask"]
+        f1 = None if expected is None else mask_f1(result["defect_mask"], expected, case["valid"])
+        scores.append((result["changed_pixel_ratio"], f1))
+    return _summarize(parameters, selected, scores)
+
+
+def _summarize(parameters: dict[str, Any], selected: list[dict[str, Any]],
+               scores: list[tuple[float, float | None]]) -> dict[str, Any]:
     recalls: dict[str, list[bool]] = {"pass": [], "fail": []}
     localization_scores: list[float] = []
     pass_changed_ratios: list[float] = []
     details = []
-    for case in selected:
-        result = evaluate_maps(case["maps"], case["valid"], parameters)
-        correct = result["verdict"] == case["expected"]
+    for case, (ratio, f1) in zip(selected, scores, strict=True):
+        predicted = "fail" if ratio >= float(parameters["failure_changed_pixel_ratio"]) else "pass"
+        correct = predicted == case["expected"]
         recalls[case["expected"]].append(correct)
         if case["expected"] == "pass":
-            pass_changed_ratios.append(result["changed_pixel_ratio"])
-        if case["expected_mask"] is not None:
-            localization_scores.append(mask_f1(result["defect_mask"], case["expected_mask"], case["valid"]))
+            pass_changed_ratios.append(ratio)
+        if f1 is not None:
+            localization_scores.append(f1)
         details.append({
-            "id": case["id"], "expected": case["expected"], "predicted": result["verdict"],
-            "changed_pixel_ratio": round(result["changed_pixel_ratio"], 6), "correct": correct,
+            "id": case["id"], "expected": case["expected"], "predicted": predicted,
+            "changed_pixel_ratio": round(ratio, 6), "correct": correct,
             "alignment": case["alignment"],
         })
     balanced_accuracy = float(np.mean([
@@ -194,6 +228,46 @@ def candidate_parameters(baseline: dict[str, Any]):
             yield candidate
 
 
+def _case_scores(case: dict[str, Any], batch: list[dict[str, Any]]) -> dict[tuple, tuple[float, float | None]]:
+    """One weight combination, one label image per threshold, only scalar results retained."""
+    valid = case["valid"]
+    valid_count = int(valid.sum())
+    expected = case["expected_mask"]
+    if expected is not None:
+        expected = expected & valid
+        expected_count = int(expected.sum())
+    combined = combine_error(case["maps"], batch[0])
+    scores = {}
+    for threshold, candidates in itertools.groupby(batch, key=lambda p: p["combined_error_threshold"]):
+        raw = (combined >= float(threshold)) & valid
+        count, labels, _ = defect_components(raw)
+        areas = np.bincount(labels[raw], minlength=count)
+        areas[0] = 0  # Background is never selected by filter_defect_mask.
+        if expected is not None:
+            hits = np.bincount(labels[raw & expected], minlength=count)
+        for minimum in dict.fromkeys(int(p["min_defect_pixels"]) for p in candidates):
+            keep = areas >= minimum
+            changed = int(areas[keep].sum())
+            f1 = None
+            if expected is not None:
+                denominator = changed + expected_count
+                f1 = 2.0 * int(hits[keep].sum()) / denominator if denominator else 1.0
+            scores[threshold, minimum] = (changed / valid_count, f1)
+        del labels
+    return scores
+
+
+def evaluate_candidates(baseline: dict[str, Any], cases: list[dict[str, Any]]):
+    """Preserve product order: ties must favor the first candidate."""
+    selected = [case for case in cases if case["split"] == "train"]
+    for _, group in itertools.groupby(candidate_parameters(baseline), key=lambda p: p["weights"]):
+        batch = list(group)
+        tables = [_case_scores(case, batch) for case in selected]
+        for candidate in batch:
+            key = candidate["combined_error_threshold"], int(candidate["min_defect_pixels"])
+            yield candidate, _summarize(candidate, selected, [table[key] for table in tables])
+
+
 def main() -> int:
     args = parse_args()
     manifest_path = args.manifest.expanduser().resolve()
@@ -206,9 +280,8 @@ def main() -> int:
     best_parameters = baseline
     best_train = baseline_train
     candidate_count = 0
-    for candidate in candidate_parameters(baseline):
+    for candidate, metrics in evaluate_candidates(baseline, cases):
         candidate_count += 1
-        metrics = evaluate(candidate, cases, "train")
         rank = (metrics["objective"], -metrics["mean_pass_changed_pixel_ratio"])
         best_rank = (best_train["objective"], -best_train["mean_pass_changed_pixel_ratio"])
         if rank > best_rank:

@@ -1,6 +1,6 @@
 ---
 name: session-coordination
-description: 用于跨项目维护和读取并行 agent 会话的共享上下文，帮助同一项目下的多个进行中会话互相感知任务范围、查看 active sessions、完成 handoff，并避免文件或职责冲突。适用于用户提到多会话协作、交接、并行 agent、会话状态、会话看板或当前谁在做什么等场景。
+description: 跨会话查看活跃任务、登记、交接，不裁定文件行占用。
 ---
 
 # Session Coordination
@@ -33,7 +33,8 @@ description: 用于跨项目维护和读取并行 agent 会话的共享上下文
 
 以下命令均位于本 skill 目录下的 `scripts/`：
 
-- 查看已有会话：`bash scripts/list_active_sessions.sh`
+- 只读查看有效会话用 `bash scripts/list_active_sessions.sh --read-only [项目名 [工作目录]]`。省略项目名时可传空字符串以指定工作目录。不会创建目录、登记会话或移动过期记录。
+- 需要兼容旧版自动回收时用 `bash scripts/list_active_sessions.sh [项目名 [工作目录]]`。
 - 登记或更新当前会话：`bash scripts/upsert_active_session.sh --task "一句话任务" --scope "模块/目录/文件" --next-step "最近一步"`
 - 收尾当前会话：`bash scripts/finish_active_session.sh`
 - 主动回收过期会话：`bash scripts/reap_stale_sessions.sh`
@@ -47,17 +48,17 @@ description: 用于跨项目维护和读取并行 agent 会话的共享上下文
 - 已经发现同一项目下存在多个进行中的 Agent 会话。
 - 任务会改多个模块、多个文件，且存在与其他会话冲突的可能。
 
-只有闲聊、一次性极小查询或完全无需进入实质工作流的回答，才可以不登记。
+只读审查、查询、分析和拟稿不登记、不续租、不清理，也不执行收尾。需要排查冲突时只用 `--read-only`。闲聊和无需协作的单步任务也无需登记。以下登记和收尾步骤适用于获准写入的协作任务。
 
 ## 3. 工作流
 
 ### 开始前
 
 1. 计算当前项目的 `project-slug`。
-2. 运行 `list_active_sessions.sh`，查看 `active-sessions/` 目录里是否已有其他会话文件。
+2. 运行 `list_active_sessions.sh --read-only`，查看 `active-sessions/` 目录里是否已有其他会话文件。
 3. 先读已有会话摘要，再判断是否存在职责或文件范围冲突。
 4. 在第一次实质工作前，运行 `upsert_active_session.sh` 自动创建或更新自己的会话文件。
-5. `list_active_sessions.sh`、`upsert_active_session.sh` 和 `finish_active_session.sh` 会顺手回收租约过期的残留会话，避免异常退出后长期挂在活跃列表里。
+5. 未加 `--read-only` 的 `list_active_sessions.sh`、`upsert_active_session.sh` 和 `finish_active_session.sh` 会顺手回收租约过期的残留会话，避免异常退出后长期挂在活跃列表里。
 
 ### 进行中
 
@@ -75,7 +76,7 @@ description: 用于跨项目维护和读取并行 agent 会话的共享上下文
 
 ## 4. 文件规则
 
-- 一个活跃会话只对应一个文件。
+- 一个活跃会话只对应一个文件。更新和收尾会短暂占用对应的 `.md.lock` 目录。发生冲突时先核对写入方与最新状态。强制中断可能留下锁，确认归属且无写入者后再按授权处理，不能直接抢锁。
 - 文件名直接用会话 ID，避免重名和歧义。
 - 内容保持短小，目标是 30 秒内让另一个会话看懂。
 - 不写长篇推理，不复制完整聊天记录，不粘贴大段代码。
@@ -120,6 +121,6 @@ description: 用于跨项目维护和读取并行 agent 会话的共享上下文
 
 ## 7. 交付前校验
 
-- 开工前已运行 `list_active_sessions.sh` 并排查范围冲突，再通过 `upsert_active_session.sh` 登记当前会话。
-- 收尾时已运行 `finish_active_session.sh`（完成则关闭，暂停则 `--status paused` 并写清 `--next-step`）。
+- 已用 `list_active_sessions.sh --read-only` 排查范围冲突。仅获准写入的协作任务通过 `upsert_active_session.sh` 登记当前会话。
+- 仅对自己登记的会话，在收尾时运行 `finish_active_session.sh`（完成则关闭，暂停则 `--status paused` 并写清 `--next-step`）。
 - 未把长篇设计方案或聊天流水塞进活跃会话摘要文件。

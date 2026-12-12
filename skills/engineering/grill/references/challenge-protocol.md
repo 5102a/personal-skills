@@ -1,6 +1,8 @@
 # Bounded Challenge Protocol
 
-Use this protocol only in Deep mode.
+Use this protocol only in Deep mode. Follow the host’s permission and model
+limits. When delegation is unavailable, use the checks below locally without
+claiming an independent review.
 
 ## Brief
 

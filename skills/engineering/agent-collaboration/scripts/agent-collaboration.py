@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import contextlib
-import fcntl
+import errno
 import hashlib
 import json
 import os
@@ -10,6 +10,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 
 DEFAULT_LEASE_SECONDS = 6 * 60 * 60
@@ -39,26 +44,28 @@ HIGH_RISK_INTENT_TYPES = {
 
 
 def run_git(args, cwd):
+    return subprocess.check_output(
+        ["git", "-C", str(cwd), *args], stderr=subprocess.PIPE,
+        encoding="utf-8", errors="surrogateescape",
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ).rstrip("\n")
+
+
+def git_root(cwd, errors=None):
     try:
-        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape").strip()
-    except subprocess.CalledProcessError:
-        return ""
+        top = run_git(["rev-parse", "--show-toplevel"], cwd)
+        if top:
+            return Path(top)
+        if errors is not None:
+            errors.append("rev-parse: no worktree root")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        if errors is not None:
+            errors.append(f"rev-parse: {exc}")
+    return Path(cwd).resolve()
 
 
-def run_git_preserve(args, cwd):
-    try:
-        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape").rstrip("\n")
-    except subprocess.CalledProcessError:
-        return ""
-
-
-def git_root(cwd):
-    top = run_git(["rev-parse", "--show-toplevel"], cwd)
-    return Path(top) if top else Path(cwd).resolve()
-
-
-def worktree_slug(cwd):
-    root = git_root(cwd).resolve()
+def worktree_slug(root):
+    root = root.resolve()
     digest = hashlib.sha1(str(root).encode("utf-8")).hexdigest()[:12]
     return f"{root.name}--{digest}"
 
@@ -93,7 +100,10 @@ def timestamp(epoch):
 def context_dir(cwd, explicit_project=None):
     root = agent_context_home()
     slug = explicit_project or worktree_slug(cwd)
-    context_root = (root / "project-context").resolve()
+    # Resolve after creation so concurrent creators see the same Windows long path.
+    context_root = root / "project-context"
+    context_root.mkdir(parents=True, exist_ok=True)
+    context_root = context_root.resolve()
     path = (context_root / slug).resolve()
     if slug in {".", ".."} or Path(slug).name != slug or path.parent != context_root:
         raise SystemExit("error: project slug must name a single directory inside project-context")
@@ -110,12 +120,30 @@ def collab_file(cwd, explicit_project=None):
 def state_lock(path):
     lock_path = path.with_suffix(path.suffix + ".lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with lock_path.open("w", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    with lock_path.open("a+b") as handle:
+        # Windows permits byte-range locks beyond EOF, including an empty file.
+        handle.seek(0)
+        if os.name == "nt":
+            # LK_LOCK sleeps a full second per retry even for short writes.
+            deadline = time.monotonic() + 10
+            while True:
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK) or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.01)
+        else:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             yield
         finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            if os.name == "nt":
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def load_state(path):
@@ -146,6 +174,12 @@ def normalize_path(path, root):
     root = root.resolve()
     candidate = (root / path).resolve()
     return candidate.relative_to(root).as_posix() if candidate.is_relative_to(root) else candidate.as_posix()
+
+
+def path_key(path):
+    # resolve() cannot recover the on-disk spelling of a path that does not
+    # exist yet. Compare platform identities, keeping original names for I/O.
+    return os.path.normcase(path)
 
 
 def file_path(root, rel_path):
@@ -204,7 +238,10 @@ def hash_lines(lines, start, end):
 def git_blob_oid(root, rel_path):
     if Path(rel_path).is_absolute():
         return ""
-    return run_git(["rev-parse", f"HEAD:{rel_path}"], root)
+    try:
+        return run_git(["rev-parse", f"HEAD:{rel_path}"], root)
+    except (OSError, subprocess.CalledProcessError):
+        return ""  # Untracked paths and unborn branches have no HEAD blob.
 
 
 def parse_lines_specs(values):
@@ -268,8 +305,9 @@ def make_claim(path, args, root):
         mode = "scoped" if (ranges or symbols or args.intent or args.intent_type) else "file"
     if mode == "file" and (ranges or symbols):
         raise SystemExit("error: --mode file cannot be combined with --lines or --symbol")
-    lines = read_lines(root, path)
-    blob_oid = git_blob_oid(root, path)
+    if ranges or any("start" in symbol and "end" in symbol for symbol in symbols):
+        lines = read_lines(root, path)
+        blob_oid = git_blob_oid(root, path)
     enriched_ranges = []
     for item in ranges:
         enriched_ranges.append({
@@ -330,7 +368,10 @@ def all_claims(state):
 
 
 def all_claim_paths(info):
-    return sorted(dict.fromkeys([claim["path"] for claim in claims_for_session(info)]))
+    names = {}
+    for claim in claims_for_session(info):
+        names.setdefault(path_key(claim["path"]), claim["path"])
+    return sorted(names.values())
 
 
 def ranges_overlap(left, right):
@@ -364,7 +405,7 @@ def high_risk_type(claim):
 
 
 def compare_claims(requested, existing):
-    if requested.get("path") != existing.get("path"):
+    if path_key(requested["path"]) != path_key(existing["path"]):
         return None
     if requested.get("mode") == "advisory" or existing.get("mode") == "advisory":
         return ("warning", "same file but at least one claim is advisory")
@@ -384,9 +425,38 @@ def compare_claims(requested, existing):
     return None
 
 
-def stale_reasons(root, claim):
+def stale_by_session(root, claims_by_session):
+    # Read each path once across sessions, retaining only the stale results.
+    by_path = {}
+    stale = {sid: [] for sid in claims_by_session}
+    for sid, claims in claims_by_session.items():
+        for index, claim in enumerate(claims):
+            by_path.setdefault(path_key(claim["path"]), []).append((sid, index, claim))
+    for entries in by_path.values():
+        path = entries[0][2]["path"]
+        needs_hash = any(
+            item.get("content_hash")
+            for _, _, claim in entries
+            for key in ("ranges", "symbols")
+            for item in claim.get(key) or []
+        )
+        if needs_hash:
+            lines = read_lines(root, path)
+        else:
+            lines = [] if file_path(root, path).exists() else None
+        for sid, index, claim in entries:
+            reasons = stale_reasons(lines, claim)
+            if reasons:
+                stale[sid].append((index, claim, reasons))
+        del lines
+    return {
+        sid: [(claim, reasons) for _, claim, reasons in sorted(entries)]
+        for sid, entries in stale.items()
+    }
+
+
+def stale_reasons(lines, claim):
     reasons = []
-    lines = read_lines(root, claim["path"])
     if lines is None:
         return ["file missing"]
     for item in claim.get("ranges", []) or []:
@@ -424,7 +494,7 @@ def format_claim(claim):
 def command_status(args):
     cwd = Path(args.workdir).resolve()
     root = git_root(cwd)
-    slug, path = collab_file(cwd, args.project)
+    slug, path = collab_file(root, args.project)
     with state_lock(path):
         state = load_state(path)
         expired = prune_expired(state)
@@ -438,10 +508,12 @@ def command_status(args):
     print(f"status: {'empty' if not state.get('sessions') else 'ok'}")
     if expired:
         print(f"reaped_expired_sessions: {', '.join(expired)}")
-    for sid, info in sorted(state.get("sessions", {}).items()):
-        claims = claims_for_session(info)
-        stale = [(claim, stale_reasons(root, claim)) for claim in claims]
-        stale = [(claim, reasons) for claim, reasons in stale if reasons]
+    sessions = sorted(state.get("sessions", {}).items())
+    claims_by_session = {sid: claims_for_session(info) for sid, info in sessions}
+    stale_sessions = stale_by_session(root, claims_by_session)
+    for sid, info in sessions:
+        claims = claims_by_session[sid]
+        stale = stale_sessions[sid]
         print()
         print(f"[{sid}]")
         print(f"task: {info.get('task', '')}")
@@ -464,7 +536,7 @@ def command_status(args):
 def command_claim(args):
     cwd = Path(args.workdir).resolve()
     root = git_root(cwd)
-    slug, path = collab_file(cwd, args.project)
+    slug, path = collab_file(root, args.project)
     sid = args.session_id or session_id()
     requested_paths = [normalize_path(item, root) for item in args.paths]
     requires_single_path = bool(args.lines or args.symbols or args.mode in {"scoped", "advisory"})
@@ -477,10 +549,12 @@ def command_claim(args):
         prune_expired(state)
         conflicts = []
         warnings = []
+        by_path = {}
+        for owner_sid, existing in all_claims(state):
+            if owner_sid != sid:
+                by_path.setdefault(path_key(existing["path"]), []).append((owner_sid, existing))
         for requested in requested_claims:
-            for owner_sid, existing in all_claims(state):
-                if owner_sid == sid:
-                    continue
+            for owner_sid, existing in by_path.get(path_key(requested["path"]), ()):
                 result = compare_claims(requested, existing)
                 if not result:
                     continue
@@ -506,7 +580,7 @@ def command_claim(args):
         existing_claims = claims_for_session(record)
         claim_keys = {
             json.dumps([
-                claim.get("path"),
+                path_key(claim["path"]),
                 claim.get("mode"),
                 claim.get("ranges", []),
                 claim.get("symbols", []),
@@ -516,7 +590,7 @@ def command_claim(args):
         }
         for claim in requested_claims:
             key = json.dumps([
-                claim.get("path"),
+                path_key(claim["path"]),
                 claim.get("mode"),
                 claim.get("ranges", []),
                 claim.get("symbols", []),
@@ -547,7 +621,7 @@ def command_claim(args):
 def command_release(args):
     cwd = Path(args.workdir).resolve()
     root = git_root(cwd)
-    slug, path = collab_file(cwd, args.project)
+    slug, path = collab_file(root, args.project)
     sid = args.session_id or session_id()
     with state_lock(path):
         state = load_state(path)
@@ -561,12 +635,12 @@ def command_release(args):
             return 0
 
         if args.paths:
-            release_paths = {normalize_path(item, root) for item in args.paths}
+            release_paths = {path_key(normalize_path(item, root)) for item in args.paths}
             current_claims = claims_for_session(sessions[sid])
-            remaining = [claim for claim in current_claims if claim["path"] not in release_paths]
+            remaining = [claim for claim in current_claims if path_key(claim["path"]) not in release_paths]
             if remaining:
                 sessions[sid]["owned_claims"] = remaining
-                sessions[sid]["owned_paths"] = sorted({claim["path"] for claim in remaining})
+                sessions[sid]["owned_paths"] = all_claim_paths(sessions[sid])
             else:
                 sessions.pop(sid, None)
         else:
@@ -582,7 +656,7 @@ def command_release(args):
 
 
 def git_dirty_paths(root):
-    output = run_git_preserve(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"], root)
+    output = run_git(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"], root)
     return sorted({record[3:] for record in output.split("\0") if record})
 
 
@@ -618,13 +692,19 @@ def parse_diff_hunks(output):
     return hunks
 
 
-def git_diff_hunks(root):
-    outputs = [
-        run_git(["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-renames", "--unified=0", "--no-color", "--"], root),
-        run_git(["-c", "core.quotepath=false", "diff", "--cached", "--no-ext-diff", "--no-renames", "--unified=0", "--no-color", "--"], root),
-    ]
+def git_diff_hunks(root, errors=None):
     hunks = []
-    for output in outputs:
+    for flags in ([], ["--cached"]):
+        try:
+            output = run_git([
+                "-c", "core.quotepath=false", "diff", *flags, "--no-ext-diff",
+                "--no-renames", "--unified=0", "--no-color", "--",
+            ], root)
+        except (OSError, subprocess.CalledProcessError) as exc:
+            if errors is None:
+                raise
+            errors.append(f"{' '.join(['diff', *flags])}: {exc}")
+            continue
         hunks.extend(parse_diff_hunks(output))
     return hunks
 
@@ -632,7 +712,7 @@ def git_diff_hunks(root):
 def hunk_covered_by_claims(hunk, claims):
     ranges = []
     for claim in claims:
-        if hunk["path"] != claim.get("path"):
+        if path_key(hunk["path"]) != path_key(claim["path"]):
             continue
         if claim.get("mode") == "file":
             return True
@@ -649,58 +729,75 @@ def hunk_covered_by_claims(hunk, claims):
 
 def command_preflight(args):
     cwd = Path(args.workdir).resolve()
-    root = git_root(cwd)
-    slug, path = collab_file(cwd, args.project)
-    state = load_state(path)
-    prune_expired(state)
+    errors = []
+    root = git_root(cwd, errors)
+    slug, path = collab_file(root, args.project)
+    with state_lock(path):
+        state = load_state(path)
+        if prune_expired(state):
+            save_state(path, state)
     sid = args.session_id or session_id()
     current_info = (state.get("sessions", {}).get(sid, {}) or {})
     current_claims = claims_for_session(current_info)
-    owned = set(all_claim_paths(current_info))
-    dirty = set(git_dirty_paths(root))
-    owned_dirty = sorted(dirty & owned)
-    external_dirty = sorted(dirty - owned)
-    declared_clean = sorted(owned - dirty)
-    hunks = git_diff_hunks(root)
+    by_path = {}
+    for claim in current_claims:
+        by_path.setdefault(path_key(claim["path"]), []).append(claim)
+    root_known = not errors
+    dirty = None
+    if root_known:
+        try:
+            dirty = set(git_dirty_paths(root))
+        except (OSError, subprocess.CalledProcessError) as exc:
+            errors.append(f"status: {exc}")
+    owned_dirty, external_dirty, declared_clean = [], [], []
+    if dirty is not None:
+        dirty_keys = set()
+        for item in sorted(dirty):
+            key = path_key(item)
+            dirty_keys.add(key)
+            (owned_dirty if key in by_path else external_dirty).append(item)
+        declared_clean = sorted(by_path[key][0]["path"] for key in by_path.keys() - dirty_keys)
+    hunks = git_diff_hunks(root, errors) if root_known else []
     out_of_scope_hunks = []
     for hunk in hunks:
-        if hunk["path"] not in owned:
+        key = path_key(hunk["path"])
+        if key not in by_path:
             continue
-        if hunk_covered_by_claims(hunk, current_claims):
+        if hunk_covered_by_claims(hunk, by_path[key]):
             continue
         out_of_scope_hunks.append(hunk)
-    stale = [(claim, stale_reasons(root, claim)) for claim in current_claims]
-    stale = [(claim, reasons) for claim, reasons in stale if reasons]
+    stale = stale_by_session(root, {sid: current_claims})[sid]
 
     print(f"project_slug: {slug}")
     print(f"worktree_root: {root}")
     print(f"collab_file: {path}")
     print(f"session_id: {sid}")
-    print(f"git_root: {root}")
+    print(f"git_root: {root if root_known else 'unknown'}")
+    empty_paths = "- 无" if dirty is not None else "- unknown"
     print()
     print("owned_dirty_paths:")
     for item in owned_dirty:
         print(f"- {item}")
     if not owned_dirty:
-        print("- 无")
+        print(empty_paths)
     print()
     print("declared_owned_but_clean:")
     for item in declared_clean:
         print(f"- {item}")
     if not declared_clean:
-        print("- 无")
+        print(empty_paths)
     print()
     print("external_dirty_paths:")
     for item in external_dirty:
         print(f"- {item}")
     if not external_dirty:
-        print("- 无")
+        print(empty_paths)
     print()
     print("out_of_scope_dirty_hunks:")
     for hunk in out_of_scope_hunks:
         print(f"- {hunk['path']}:{hunk['start']}:{hunk['end']}")
     if not out_of_scope_hunks:
-        print("- 无")
+        print("- unknown" if errors else "- 无")
     print()
     print("stale_claims:")
     for claim, reasons in stale:
@@ -708,6 +805,12 @@ def command_preflight(args):
     if not stale:
         print("- 无")
     print()
+    if errors:
+        print("attribution: unknown")
+        for error in errors:
+            print(f"git_error: {error}")
+        print("message: Git 检查不完整，已有结果仅供参考，请修复后重试。")
+        return 1
     if external_dirty:
         print("attribution: mixed-worktree")
         print("message: 当前测试环境包含其他会话或未声明改动；若失败涉及 external_dirty_paths，不能直接归因本会话。")

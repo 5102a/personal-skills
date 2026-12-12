@@ -36,7 +36,8 @@ manifest 顶层可配置 `alignment`：`mode`、`max_shift`、`min_overlap_ratio
 
 - `train` 和 `validation` 必须同时存在 `pass`、`fail` 样本。
 - 至少 4 个 case；正式校准建议至少 10 个，并覆盖文本、颜色、间距、边框和图标差异。
-- 同一原始截图的轻微变体不得跨 train/validation，避免数据泄漏。
+- 同一原始截图及其轻微变体必须放在同一 split。加载器对两侧完整解码图像按尺寸和像素 SHA-256 检查，改名、无损重编码或互换 reference/actual 都不能跨 split 重用，冲突报 `calibration_split_leakage:pixels`。
+- 有裁剪、调色、微调等同源变体时，在 case 中填写 `"source_group": "capture-001"`，共享原图的 case 使用同一个组名。只要一个 case 声明该字段，所有 case 都须填写非空字符串；同组跨 split 报 `calibration_split_leakage:source_group`。旧清单可全部省略，此时只检查像素完全相同的图像，不能据此证明变体独立。分组由数据提供方核对。
 - 没有独立 validation 时停止，禁止用训练指标激活 profile。
 
 ## Search and Acceptance Gate

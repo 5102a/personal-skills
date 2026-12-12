@@ -9,14 +9,20 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    # NumPy and SciPy read these settings at import time. Leave host imports alone.
+    from check_prerequisites import configure_cli_threads
+    configure_cli_threads()
+
 import cv2
 import numpy as np
 
 from atomic_acceptance import build_failure_report, evaluate_atomic
 from atomic_capture import project_metadata, route_capture
 from atomic_color import color_capture_audit, inspect_color_context
+from atomic_entities import EntityLimitExceeded
 from atomic_profile import ProfileError, apply_legacy_calibration, load_atomic_profile, resolve_builtin_profile
-from atomic_reporting import build_complete_report, write_atomic_files
+from atomic_reporting import build_cli_summary, build_complete_report, write_atomic_files
 from atomic_scale import scale_consistency_gate
 from comparison_core import align_pair, load_color, load_profile, load_valid_mask
 from legacy_evidence import build_legacy_evidence, write_legacy_files
@@ -45,6 +51,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("positional_actual", nargs="?", type=Path, metavar="ACTUAL")
     parser.add_argument("-o", "--output", type=Path, default=Path("ui-diff-result"))
     parser.add_argument("--pair", choices=("web-web", "figma-web"))
+    parser.add_argument("--summary", action="store_true", help="print a compact atomic receipt and keep the full report on disk")
     parser.add_argument("--legacy", action="store_true", help="run the legacy pixel comparator instead of atomic acceptance")
     parser.add_argument("--legacy-evidence", action="store_true", help="add prefixed legacy heatmap/localization evidence")
     parser.add_argument("--debug-artifacts", action="store_true", help="write aligned and side-by-side diagnostic images")
@@ -78,6 +85,8 @@ def _normalize_args(args: argparse.Namespace) -> argparse.Namespace:
         raise RuntimeArgsError("positional_and_legacy_input_flags_conflict")
     if positional_used:
         args.reference, args.actual = args.positional_reference, args.positional_actual
+    if args.summary and args.legacy:
+        raise RuntimeArgsError("summary_is_only_for_atomic_mode")
     if args.atomic and args.legacy:
         raise RuntimeArgsError("atomic_and_legacy_modes_conflict")
     if args.legacy and args.legacy_evidence:
@@ -121,13 +130,20 @@ def ensure_output(output: Path, force: bool) -> Path:
     return resolved
 
 
+def _print_atomic(report: dict[str, Any], output: Path, summary: bool) -> None:
+    if summary:
+        print(json.dumps(build_cli_summary(report, output), separators=(",", ":")))
+    else:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
 def _write_atomic_failure(
-    output: Path, variant: str, gate: str, code: str, message: str, details: dict[str, Any],
+    args: argparse.Namespace, output: Path, variant: str, gate: str, code: str, message: str, details: dict[str, Any],
 ) -> int:
     report = build_failure_report(variant, gate, code, message, details)
     placeholder = np.zeros((1, 1, 3), np.uint8)
     write_atomic_files(report, placeholder, placeholder, output)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    _print_atomic(report, output, args.summary)
     return 2
 
 
@@ -138,13 +154,13 @@ def _write_debug(output: Path, reference: np.ndarray, actual: np.ndarray) -> Non
 
 
 def _align(
-    reference: np.ndarray, actual: np.ndarray, options: dict[str, Any], output: Path, *, atomic: bool,
+    args: argparse.Namespace, reference: np.ndarray, actual: np.ndarray, options: dict[str, Any], output: Path,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]] | int:
     try:
         return align_pair(reference, actual, **options)
     except ValueError as error:
-        if atomic:
-            return _write_atomic_failure(output, "blocked", "alignment", "alignment_unsafe", str(error), options)
+        if not args.legacy:
+            return _write_atomic_failure(args, output, "blocked", "alignment", "alignment_unsafe", str(error), options)
         raise
 
 
@@ -153,7 +169,7 @@ def _run_legacy(args: argparse.Namespace, output: Path, reference: np.ndarray, a
         "mode": args.alignment_mode, "max_shift": args.max_shift,
         "min_overlap_ratio": args.min_overlap_ratio, "min_alignment_score": args.min_alignment_score,
     }
-    aligned = _align(reference, actual, options, output, atomic=False)
+    aligned = _align(args, reference, actual, options, output)
     aligned_reference, aligned_actual, alignment = aligned
     ref_x0, ref_y0, ref_x1, ref_y1 = alignment["reference_bounds"]
     valid = valid_full[ref_y0:ref_y1, ref_x0:ref_x1]
@@ -203,14 +219,14 @@ def _run_atomic(args: argparse.Namespace, output: Path, reference: np.ndarray, a
     try:
         profile, metadata, color_context = _load_atomic_context(args, reference, actual)
     except ProfileError as error:
-        return _write_atomic_failure(output, "error", "profile", "renderer_profile_invalid", str(error), {})
+        return _write_atomic_failure(args, output, "error", "profile", "renderer_profile_invalid", str(error), {})
     alignment_options = {
         "mode": profile.alignment["mode"],
         "max_shift": int(profile.alignment["max_shift"]["value"]),
         "min_overlap_ratio": float(profile.alignment["min_overlap_ratio"]),
         "min_alignment_score": float(profile.alignment["min_alignment_score"]),
     }
-    aligned = _align(reference, actual, alignment_options, output, atomic=True)
+    aligned = _align(args, reference, actual, alignment_options, output)
     if isinstance(aligned, int):
         return aligned
     aligned_reference, aligned_actual, alignment = aligned
@@ -220,14 +236,14 @@ def _run_atomic(args: argparse.Namespace, output: Path, reference: np.ndarray, a
     )
     if scale["status"] == "blocked":
         return _write_atomic_failure(
-            output, "blocked", "scale_consistency", "scale_mismatch",
+            args, output, "blocked", "scale_consistency", "scale_mismatch",
             "diagnostic scale differs from identity", scale,
         )
     capture_route = route_capture(metadata, args.reference_renderer, args.actual_renderer, scale, color_context)
     if capture_route["errors"]:
         selected = sorted(capture_route["errors"], key=lambda item: 0 if item["variant"] == "error" else 1)[0]
         gate = "profile" if selected["variant"] == "error" else "capture"
-        return _write_atomic_failure(output, selected["variant"], gate, selected["code"], "verified capture mismatch", selected)
+        return _write_atomic_failure(args, output, selected["variant"], gate, selected["code"], "verified capture mismatch", selected)
 
     ref_x0, ref_y0, ref_x1, ref_y1 = alignment["reference_bounds"]
     act_x0, act_y0, act_x1, act_y1 = alignment["actual_bounds"]
@@ -247,9 +263,9 @@ def _run_atomic(args: argparse.Namespace, output: Path, reference: np.ndarray, a
     )
     performance = atomic["performance"]
     if performance["charged_local_pixel_visits"] > 4 * performance["valid_pixel_count_p"]:
-        return _write_atomic_failure(output, "blocked", "atomic_evidence", "charged_local_pixel_visits_gate_exceeded", "bbox-local pixel visits exceeded the v1.1 performance contract", performance)
+        return _write_atomic_failure(args, output, "blocked", "atomic_evidence", "charged_local_pixel_visits_gate_exceeded", "bbox-local pixel visits exceeded the v1.1 performance contract", performance)
     if performance["candidate_pairs_k"] > performance["candidate_limit"]:
-        return _write_atomic_failure(output, "blocked", "atomic_evidence", "candidate_complexity_gate_exceeded", "entity candidate count exceeded the v1.1 performance contract", performance)
+        return _write_atomic_failure(args, output, "blocked", "atomic_evidence", "candidate_complexity_gate_exceeded", "entity candidate count exceeded the v1.1 performance contract", performance)
 
     report = build_complete_report(
         profile=profile, reference_path=args.reference, actual_path=args.actual, mask_paths=args.mask,
@@ -266,7 +282,7 @@ def _run_atomic(args: argparse.Namespace, output: Path, reference: np.ndarray, a
                 (str(path), load_color(path)) for path in args.responsive_actual
             ]
         except (OSError, ValueError) as error:
-            return _write_atomic_failure(output, "blocked", "input", "responsive_input_invalid", str(error), {})
+            return _write_atomic_failure(args, output, "blocked", "input", "responsive_input_invalid", str(error), {})
         responsive = analyze_responsive(
             responsive_screenshots,
             profile.atomic_acceptance["algorithm_parameters"],
@@ -289,7 +305,7 @@ def _run_atomic(args: argparse.Namespace, output: Path, reference: np.ndarray, a
         write_legacy_files(legacy_report, legacy_artifacts, output, prefixed=True)
     if args.debug_artifacts:
         _write_debug(output, aligned_reference, aligned_actual)
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    _print_atomic(report, output, args.summary)
     return 0
 
 
@@ -299,7 +315,7 @@ def _run(args: argparse.Namespace, output: Path) -> int:
         valid_full = load_valid_mask(args.mask, reference.shape[:2])
     except (OSError, ValueError) as error:
         if not args.legacy:
-            return _write_atomic_failure(output, "blocked", "input", "required_input_invalid", str(error), {})
+            return _write_atomic_failure(args, output, "blocked", "input", "required_input_invalid", str(error), {})
         raise
     if args.legacy:
         return _run_legacy(args, output, reference, actual, valid_full)
@@ -312,18 +328,23 @@ def main() -> int:
         args = _normalize_args(args)
     except RuntimeArgsError as error:
         output = ensure_output(args.output, args.force)
-        return _write_atomic_failure(output, "error", "input", "arguments_conflict", str(error), {})
+        return _write_atomic_failure(args, output, "error", "input", "arguments_conflict", str(error), {})
     output = ensure_output(args.output, args.force)
     if args.reference is None or args.actual is None:
         missing = [side for side, value in (("reference", args.reference), ("actual", args.actual)) if value is None]
         if not args.legacy:
-            return _write_atomic_failure(output, "blocked", "input", "required_input_missing", "both screenshots are required", {"missing": missing})
+            return _write_atomic_failure(args, output, "blocked", "input", "required_input_missing", "both screenshots are required", {"missing": missing})
         raise ValueError("reference_and_actual_are_required")
     try:
         return _run(args, output)
+    except EntityLimitExceeded as error:
+        return _write_atomic_failure(
+            args, output, "blocked", "atomic_evidence", str(error),
+            f"{error.details['count']} exceeds limit {error.details['limit']}", error.details,
+        )
     except Exception as error:
         if not args.legacy:
-            return _write_atomic_failure(output, "error", "execution", "atomic_execution_error", str(error), {"type": type(error).__name__})
+            return _write_atomic_failure(args, output, "error", "execution", "atomic_execution_error", str(error), {"type": type(error).__name__})
         raise
 
 

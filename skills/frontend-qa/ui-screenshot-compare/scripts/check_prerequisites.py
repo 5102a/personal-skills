@@ -21,6 +21,13 @@ REQUIRED_MODULES = {
 }
 
 
+def configure_cli_threads() -> None:
+    """Avoid reserving two machine-wide OpenBLAS pools for a short Windows CLI."""
+    settings = ("OPENBLAS_NUM_THREADS", "OPENBLAS_DEFAULT_NUM_THREADS", "GOTO_NUM_THREADS", "OMP_NUM_THREADS")
+    if sys.platform == "win32" and not any(name in os.environ for name in settings):
+        os.environ["OPENBLAS_NUM_THREADS"] = "1"
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path)
@@ -162,4 +169,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    configure_cli_threads()
     raise SystemExit(main())

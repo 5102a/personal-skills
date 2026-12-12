@@ -1,6 +1,6 @@
 ---
 name: ui-screenshot-compare
-description: 对同一 UI 状态的两张截图执行可观测原子样式验收；以截图为必需证据，按 renderer profile 处理同源 Web 或 Figma-Web 差异，并输出 geometry、typography、surface、border、effect、icon 原子的 Pass/Warn/Fail。可选 Figma layer 或 DOM computed-style metadata 只增强定位与归因。
+description: 同状态 Web 或 Figma-Web 双截图样式验收，单图缺证则停。排除自然图。
 ---
 
 # UI Screenshot Compare
@@ -34,11 +34,11 @@ description: 对同一 UI 状态的两张截图执行可观测原子样式验收
    ```bash
    python3 scripts/check_prerequisites.py --reference <reference> --actual <actual> --output-dir <output>
    ```
-2. 依赖缺失时只说明隔离环境安装命令；未获授权不得安装。
+2. 依赖缺失时只说明隔离环境安装命令，未获授权不得安装。Windows 直接运行前置检查、比较和校准 CLI 时，若未配置 OpenBLAS 或 OpenMP 线程数，进程内默认用一个 OpenBLAS 线程。已有设置优先，作为模块导入时保留宿主配置。对照时记录线程设置。
 3. 默认只需两张截图，输出 `report.json`、`report.md`、整体标注 `comparison.png`、50% 对齐复核 `alignment-overlay.png`、透明纯差异 `difference-only.png` 与组件细节 `comparison-components.png`：
    ```bash
-   python3 scripts/compare_ui.py <reference.png> <actual.png> -o <output>
-   python3 scripts/compare_ui.py <figma.png> <web.png> --pair figma-web -o <output>
+   python3 scripts/compare_ui.py <reference.png> <actual.png> -o <output> --summary
+   python3 scripts/compare_ui.py <figma.png> <web.png> --pair figma-web -o <output> --summary
    ```
 4. Fidelity 先检查 raw dimensions；差异超过0.5%时标记 `fidelity_capture=warn` 并建议按 Figma viewport 重截。之后只做安全整数平移与交集裁剪；Figma-Web profile 可吸收最多64px的截图原点偏差。全流程禁止 resize、缩放归一化、旋转、透视和非刚性配准。
 5. 需要响应式验收时读取 `references/responsive-acceptance.md`，重复传入 `--responsive-actual`；不同 viewport 不比较 absolute position：
@@ -46,7 +46,7 @@ description: 对同一 UI 状态的两张截图执行可观测原子样式验收
    python3 scripts/compare_ui.py figma.png web-design-size.png --pair figma-web -o result \
      --responsive-actual web-tablet.png --responsive-actual web-mobile.png
    ```
-6. 输出 complete/blocked/error；按 `references/output-format.md` 核对 Top 10 编号、分类图例、整体框、50% 叠加、纯差异与组件面板。默认定位是人工验收辅助，不直接作为 CI hard gate。
+6. 首次用 `--summary` 读取状态、总裁决、分类、异常数、限制与风险。blocked/error 先读 errors，实体或候选超限时不得据此判定通过。按 `report_path` 和 `report_sha256` 核对完整报告，按需读取证据。省略该选项仍打印完整报告，纯 `--legacy` 不支持摘要。按 `references/output-format.md` 核对 Top 10 编号、分类图例、整体框、50% 叠加、纯差异与组件面板。默认定位是人工验收辅助，不直接作为 CI hard gate。
 
 ## Advanced Options
 

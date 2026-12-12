@@ -75,3 +75,86 @@ printf '%s\n' '- session_id: race' '- expires_at_epoch: 1' > "$active/race.md"
   [[ "$result" == 3 ]]
 )
 [[ -f "$active/race.md" && "$(cat "$active/race.md")" == *"task: renewed"* ]]
+
+# Read-only inspection skips expired records without touching either directory.
+inspect="$AGENT_CONTEXT_HOME/project-context/check"
+mkdir -p "$inspect/active-sessions"
+printf '%s\n' '- session_id: stale' '- expires_at_epoch: 1' > "$inspect/active-sessions/stale.md"
+printf '%s\r\n' '- session_id: current' '- task:   first: * \ path' '- task: duplicate' \
+  '- status: paused' '- updated_at_epoch: 9999999999' '- lease_seconds: 008' > "$inspect/active-sessions/current.md"
+printf '%s' '- next_step: no newline' >> "$inspect/active-sessions/current.md"
+listing="$(bash "$scripts/list_active_sessions.sh" --read-only check)"
+[[ "$listing" == *"count: 1"* && "$listing" != *'stale.md'* ]]
+[[ "$listing" == *'task: first: * \ path'* && "$listing" != *duplicate* ]]
+[[ "$listing" == *'next_step: no newline'* && "$listing" == *'expires_at: '* ]]
+[[ -f "$inspect/active-sessions/stale.md" && ! -e "$inspect/stale-sessions" ]]
+listing="$(bash "$scripts/list_active_sessions.sh" --read-only missing)"
+[[ "$listing" == *"status: empty"* && ! -e "$AGENT_CONTEXT_HOME/project-context/missing" ]]
+listing="$(bash "$scripts/reap_stale_sessions.sh" --project check --grace-seconds 9999999999)"
+[[ "$listing" == *'reaped_count: 0'* && -f "$inspect/active-sessions/stale.md" ]]
+listing="$(bash "$scripts/list_active_sessions.sh" check)"
+[[ "$listing" == *"count: 1"* && -f "$inspect/stale-sessions/stale.md" ]]
+[[ ! -e "$inspect/active-sessions/stale.md" ]]
+
+# Even a failed attempt to finish or replace a busy session must preserve it.
+mkdir "$inspect/active-sessions/current.md.lock"
+before="$(cat "$inspect/active-sessions/current.md")"
+if bash "$scripts/finish_active_session.sh" --project check --session-id current; then
+  echo "finished session held by another writer" >&2
+  exit 1
+fi
+if bash "$scripts/upsert_active_session.sh" --project check --session-id current --task change; then
+  echo "overwrote session held by another writer" >&2
+  exit 1
+fi
+[[ -d "$inspect/active-sessions/current.md.lock" && "$(cat "$inspect/active-sessions/current.md")" == "$before" ]]
+rmdir "$inspect/active-sessions/current.md.lock"
+
+# A lease renewed after parsing but before checksumming must remain visible.
+printf '%s\n' '- expires_at_epoch: 1' > "$inspect/active-sessions/window.md"
+(
+  source "$scripts/session_common.sh"
+  cksum() {
+    printf '%s\n' '- session_id: fresh' '- expires_at_epoch: 9999999999' > "$inspect/active-sessions/window.md"
+    command cksum <"$inspect/active-sessions/window.md"
+  }
+  scan_sessions "$inspect" list > "$temp_dir/view"
+)
+[[ "$(<"$temp_dir/view")" == *'session_id: fresh'* ]]
+[[ -f "$inspect/active-sessions/window.md" && ! -e "$inspect/stale-sessions/window.md" ]]
+
+# A writer can renew after the recheck, just before the archive claim.
+late="$inspect/active-sessions/late.md"
+printf '%s\n' '- session_id: late' '- expires_at_epoch: 1' > "$late"
+(
+  source "$scripts/session_common.sh"
+  mv() {
+    if [[ "$*" == *late.md.claimed* ]]; then
+      printf '%s\n' '- session_id: late' '- task: late renewal' '- expires_at_epoch: 9999999999' > "$late"
+    fi
+    command mv "$@"
+  }
+  scan_sessions "$inspect" list > "$temp_dir/late-view"
+)
+[[ -f "$late" && ! -e "$inspect/stale-sessions/late.md" ]]
+[[ "$(<"$temp_dir/late-view")" == *'task: late renewal'* ]] || { echo 'lost renewed session in list' >&2; exit 1; }
+
+# A tab left by an older writer is still field whitespace, not a missing lease.
+printf '%s\n' '- updated_at_epoch: 1' $'- expires_at_epoch:\t2999999999\t' > "$inspect/active-sessions/tab.md"
+listing="$(bash "$scripts/reap_stale_sessions.sh" --project check --dry-run)"
+[[ "$listing" == *'reaped_count: 0'* ]] || { echo 'misread tab-prefixed expiry' >&2; exit 1; }
+
+# A regular active record needs no field-extraction processes or checksums.
+(
+  unset AGENT_CONTEXT_HOME
+  export HOME="$temp_dir/home"
+  mkdir -p "$HOME/.agents/project-context/fast/active-sessions"
+  printf '%s\n' '- task: visible' '- expires_at_epoch: 9999999999' '- expires_at: future' \
+    > "$HOME/.agents/project-context/fast/active-sessions/fast.md"
+  if (( BASH_VERSINFO[0] >= 5 )); then
+    PATH="$temp_dir/no-tools"
+  fi
+  set -- fast
+  source "$scripts/list_active_sessions.sh" > "$temp_dir/fast"
+  [[ "$(<"$temp_dir/fast")" == *'task: visible'* ]]
+)

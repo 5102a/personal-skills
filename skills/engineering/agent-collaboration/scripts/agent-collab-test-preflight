@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-exec python3 "$SCRIPT_DIR/agent-collaboration.py" test-preflight "$@"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
+interpreter=python3
+if ! command -v python3 >/dev/null; then interpreter=python; fi
+exec "$interpreter" -B "$SCRIPT_DIR/agent-collaboration.py" test-preflight "$@"

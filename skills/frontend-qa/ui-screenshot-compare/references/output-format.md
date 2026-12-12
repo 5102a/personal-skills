@@ -1,5 +1,14 @@
 # Output Format
 
+## CLI 摘要
+
+原子模式默认向 stdout 打印完整报告。传入 `--summary` 时，只打印一行 JSON，磁盘上的完整报告、证据产物和退出码保持不变。可与 `--legacy-evidence` 同用，与纯像素模式 `--legacy` 互斥。
+
+- `status` 为 `complete` 时退出码为 0，仍需查看 `overall_verdict` 和 `category_summary`（类别到裁决的映射）。`warn_count`、`fail_count`、`not_evaluated_count` 按原子计数，`issue_count` 为 Warn 与 Fail 原子数之和，可能与按实体聚合的 Top Issues 数量不同。
+- `limitations` 列出限制代码。`risks` 保留 `fidelity_capture`、`scale_consistency`、`hard_signal_count`，以及独立的 `responsive_status`、`responsive_verdict`（未请求时为 null）。
+- `blocked` 或 `error` 退出码为 2，裁决和原子计数为 null，分类与风险为空对象。`errors[]` 提供 gate、code 和 message。单侧实体数、单个实体候选数、总候选数超限分别返回 `entity_count_gate_exceeded`、`entity_candidate_gate_exceeded`、`candidate_complexity_gate_exceeded`，均属 `atomic_evidence` 阻塞。完整报告的错误 details 记录触发时的 count 和 limit。
+- `report_path` 为本次 report.json 绝对路径，`report_sha256` 按文件原始字节计算。核对后按需读取完整字段和 artifacts。命令解析失败或输出目录保护拒绝写入时没有本次报告，不得复用旧结果。
+
 ## Stable JSON 1.1
 
 默认写 `report.json`、`report.md`、整页标注 `comparison.png`、50% 对齐复核 `alignment-overlay.png`、透明纯差异 `difference-only.png`、组件细节 `comparison-components.png`；JSON仍保持完整1.1原子字段。`--debug-artifacts` 才写原始 aligned/side-by-side，`--legacy-evidence` 才写 `legacy-report.json/md`、`legacy-heatmap.png`、`legacy-defect-mask.png`。Artifacts字段只列本次真实生成文件。

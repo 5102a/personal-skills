@@ -2,10 +2,9 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 source "$SCRIPT_DIR/session_common.sh"
-
-AGENT_CONTEXT_ROOT="$(agent_context_root)"
 TASK=""
 SCOPE=""
 STATUS="in_progress"
@@ -85,11 +84,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-TASK="$(normalize_field "$TASK")"
-SCOPE="$(normalize_field "$SCOPE")"
-STATUS="$(normalize_field "$STATUS")"
-CONFLICTS="$(normalize_field "$CONFLICTS")"
-NEXT_STEP="$(normalize_field "$NEXT_STEP")"
+normalize_field TASK "$TASK"
+normalize_field SCOPE "$SCOPE"
+normalize_field STATUS "$STATUS"
+normalize_field CONFLICTS "$CONFLICTS"
+normalize_field NEXT_STEP "$NEXT_STEP"
 
 if [ -z "$SESSION_ID" ]; then
   printf 'error: session_id is required, provide --session-id or AGENT_SESSION_ID\n' >&2
@@ -136,16 +135,21 @@ validate_path_component session_id "$SESSION_ID"
 ACTIVE_DIR="$AGENT_CONTEXT_ROOT/project-context/$PROJECT_SLUG/active-sessions"
 SESSION_FILE="$ACTIVE_DIR/$SESSION_ID.md"
 
-mkdir -p "$ACTIVE_DIR"
-"$SCRIPT_DIR/reap_stale_sessions.sh" --project "$PROJECT_SLUG" --workdir "$WORKDIR_INPUT" --quiet
+[[ -d "$ACTIVE_DIR" ]] || mkdir -p "$ACTIVE_DIR"
+lock_session "$SESSION_FILE"
+scan_sessions "${ACTIVE_DIR%/*}" quiet
 
-NOW_EPOCH="$(current_epoch)"
-CREATED_AT_EPOCH="$(normalize_field "$(read_field "$SESSION_FILE" "created_at_epoch")")"
+set_current_epoch
+CREATED_AT_EPOCH=""
+if [[ -f "$SESSION_FILE" ]]; then
+  read_session "$SESSION_FILE"
+  CREATED_AT_EPOCH="$record_created_at_epoch"
+fi
 if ! is_non_negative_integer "$CREATED_AT_EPOCH"; then
   CREATED_AT_EPOCH="$NOW_EPOCH"
 fi
 
-EXPIRES_AT_EPOCH="$((NOW_EPOCH + LEASE_SECONDS))"
+EXPIRES_AT_EPOCH="$((NOW_EPOCH + 10#$LEASE_SECONDS))"
 write_session_file \
   "$SESSION_FILE" \
   "$SESSION_ID" \

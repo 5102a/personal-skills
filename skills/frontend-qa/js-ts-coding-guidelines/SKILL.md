@@ -1,6 +1,6 @@
 ---
 name: js-ts-coding-guidelines
-description: 用于指导 JavaScript/TypeScript 代码编写、重构、代码评审和架构收敛。适用于前端、Node.js、CLI、SDK、库代码、React/Vue 组件、业务服务、工具函数、类型建模、错误处理、异步流程、模块拆分、低耦合改造、可读性优化、测试补齐和 Code Review 场景；目标是写出类型清晰、职责单一、边界明确、优雅易读、低耦合、可验证的 JS/TS 代码。
+description: JS/TS 实现与审查，类型、外部输入、架构、异步与边界验证。
 ---
 
 # JS/TS 编码范式与规范

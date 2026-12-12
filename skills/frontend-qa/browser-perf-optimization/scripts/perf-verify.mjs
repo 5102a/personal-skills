@@ -4,7 +4,7 @@
  *
  * Usage:
  *   PERF_COOKIE="..." PERF_HEADER="..." PERF_VERIFY_SELECTOR="#chat-input"
- *   PERF_VERIFY_INTERACT=true   # also try clicking/focusing the selector
+ *   PERF_VERIFY_INTERACT=true   # check focus and insertion of x in a text field
  *   PERF_TIMEOUT=60000
  *   node perf-verify.mjs <url>
  *
@@ -22,6 +22,8 @@ if (!TARGET_URL) {
 const COOKIE = process.env.PERF_COOKIE || '';
 const HEADER = process.env.PERF_HEADER || '';
 const SELECTOR = process.env.PERF_VERIFY_SELECTOR || 'body';
+const EXPECT_URL = process.env.PERF_VERIFY_EXPECT_URL || '';
+const READY_SELECTOR = process.env.PERF_VERIFY_READY_SELECTOR || '';
 const DO_INTERACT = process.env.PERF_VERIFY_INTERACT === 'true';
 const TIMEOUT = Number(process.env.PERF_TIMEOUT || 60_000);
 const BROWSER_PATH = process.env.PERF_BROWSER_PATH || '';
@@ -52,6 +54,16 @@ async function main() {
   if (BROWSER_PATH) launchOpts.executablePath = BROWSER_PATH;
   else if (BROWSER_CHANNEL) launchOpts.channel = BROWSER_CHANNEL;
   const browser = await chromium.launch(launchOpts);
+  let result;
+  try {
+    result = await run(browser, urlObj);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+}
+
+async function run(browser, urlObj) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   if (COOKIE) {
     await context.addCookies(parseCookies(COOKIE, urlObj));
@@ -66,61 +78,99 @@ async function main() {
       const reqUrl = new URL(req.url());
       const merged = { ...req.headers() };
       if (reqUrl.origin === targetOrigin) Object.assign(merged, headers);
-      route.continue({ headers: merged });
+      return route.continue({ headers: merged });
     });
   }
 
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(String(e.message || e)));
+  let errors = 0;
+  page.on('pageerror', () => { errors++; });
   page.on('console', (msg) => {
-    if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    if (msg.type() === 'error') errors++;
   });
+
+  const expected = new URL(EXPECT_URL || TARGET_URL, urlObj);
+  function checkDestination() {
+    const current = new URL(page.url());
+    // Explicit expectations include query and fragment. Otherwise allow tracking
+    // parameters, trailing slashes and ordinary in-page anchors.
+    const path = (url) => url.pathname.replace(/\/$/, '');
+    const route = (url) => /^#!?\//.test(url.hash) ? url.hash.split('?')[0] : '';
+    const matches = EXPECT_URL ? current.href === expected.href :
+      current.origin === expected.origin && path(current) === path(expected) && route(current) === route(expected);
+    if (!matches) throw new CheckFailure('Unexpected destination URL', 7);
+  }
 
   const response = await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
   if (!response || !response.ok()) {
-    await browser.close();
-    throw new Error(response ? 'HTTP ' + response.status() : 'Navigation returned no HTTP response');
+    throw new CheckFailure(response ? 'HTTP ' + response.status() : 'Navigation returned no HTTP response');
   }
   await page.waitForLoadState('networkidle', { timeout: TIMEOUT }).catch(() => {});
 
-  // Check selector
+  if (READY_SELECTOR) {
+    try {
+      await page.waitForSelector(READY_SELECTOR, { state: 'visible', timeout: TIMEOUT });
+    } catch {
+      throw new CheckFailure('Required application state not visible', 8);
+    }
+  }
+  checkDestination();
   const el = await page.$(SELECTOR);
-  if (!el) {
-    console.error(`FAIL: selector "${SELECTOR}" not found`);
-    await browser.close();
-    process.exit(3);
-  }
-  const visible = await el.isVisible().catch(() => false);
-  if (!visible) {
-    console.error(`FAIL: selector "${SELECTOR}" not visible`);
-    await browser.close();
-    process.exit(4);
-  }
+  if (!el) throw new CheckFailure('Target not found', 3);
+  if (!await el.isVisible()) throw new CheckFailure('Target not visible', 4);
 
-  // Optional interaction: click/focus and type a character
   if (DO_INTERACT) {
     try {
-      await el.click({ timeout: 5000 });
-      await el.focus();
+      if (!await el.isEditable()) throw new Error();
+      await el.click({ timeout: Math.min(5000, TIMEOUT) });
+      checkDestination();
+      const readText = (node) => {
+        if (!node.isConnected || node.getRootNode().activeElement !== node) throw new Error();
+        if (node.isContentEditable) return node.textContent;
+        if (node.tagName === 'TEXTAREA' ||
+            (node.tagName === 'INPUT' && ['text', 'search', 'tel', 'email', 'url'].includes(node.type))) {
+          return node.value;
+        }
+        throw new Error();
+      };
+      const before = await el.evaluate(readText);
       await page.keyboard.type('x', { delay: 10 });
+      await page.evaluate((timeout) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('No paint')), timeout);
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          clearTimeout(timer);
+          resolve();
+        }));
+      }), TIMEOUT);
+      const after = await el.evaluate(readText);
+      // A pre-existing x plus an unrelated value change is insufficient.
+      let index = 0;
+      while (index < before.length && before[index] === after[index]) index++;
+      if (after.length !== before.length + 1 || after[index] !== 'x' ||
+          after.slice(index + 1) !== before.slice(index)) throw new Error();
     } catch (e) {
-      console.error(`FAIL: could not interact with "${SELECTOR}": ${e.message}`);
-      await browser.close();
-      process.exit(5);
+      if (e instanceof CheckFailure) throw e;
+      throw new CheckFailure('Target did not accept text input', 5);
     }
   }
 
-  if (errors.length > 0) {
-    console.error(`FAIL: ${errors.length} page error(s):\n  ${errors.slice(0, 5).join('\n  ')}`);
-    await browser.close();
-    process.exit(6);
+  if (READY_SELECTOR && !await page.locator(READY_SELECTOR).first().isVisible()) {
+    throw new CheckFailure('Required application state disappeared', 8);
   }
+  checkDestination();
+  if (errors) throw new CheckFailure(errors + ' page error(s)', 6);
+  return { ok: true, selector: SELECTOR, interacted: DO_INTERACT };
+}
 
-  console.log(JSON.stringify({ ok: true, selector: SELECTOR, interacted: DO_INTERACT }, null, 2));
-  await browser.close();
+// Browser exceptions may contain URLs, selector values or page content.
+class CheckFailure extends Error {
+  constructor(message, code = 1) {
+    super(message);
+    this.code = code;
+  }
 }
 
 main().catch((e) => {
-  console.error('perf-verify failed:', e.message || e);
-  process.exit(1);
+  const known = e instanceof CheckFailure;
+  console.error('perf-verify failed:', known ? e.message : e?.name === 'TimeoutError' ? 'Timeout' : 'Browser or configuration error');
+  process.exit(known ? e.code : 1);
 });

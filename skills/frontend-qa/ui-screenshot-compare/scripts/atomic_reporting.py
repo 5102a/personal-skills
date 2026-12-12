@@ -185,6 +185,39 @@ def build_complete_report(
     }
 
 
+def build_cli_summary(report: dict[str, Any], output: Path) -> dict[str, Any]:
+    """Summarize the finalized report without changing its on-disk schema."""
+    path = output / "report.json"
+    categories = report.get("category_summary", {})
+    summary = {
+        "status": report["execution"]["status"],
+        "overall_verdict": report.get("overall_verdict"),
+        "category_summary": {name: item["verdict"] for name, item in categories.items()},
+        "limitations": [item["code"] for item in report["limitations"]],
+        "risks": {},
+        "warn_count": None, "fail_count": None, "not_evaluated_count": None, "issue_count": None,
+        "errors": [
+            {key: error[key] for key in ("gate", "code", "message")}
+            for error in report["execution"]["errors"]
+        ],
+        "report_path": str(path.resolve()),
+        "report_sha256": sha256_file(path),
+    }
+    if summary["status"] == "complete":
+        for verdict in ("warn", "fail", "not_evaluated"):
+            summary[f"{verdict}_count"] = sum(item[verdict] for item in categories.values())
+        summary["issue_count"] = summary["warn_count"] + summary["fail_count"]
+        responsive = report["extensions"].get("responsive", {})
+        summary["risks"] = {
+            "fidelity_capture": report["extensions"]["fidelity_capture"]["status"],
+            "scale_consistency": report["alignment"]["scale_consistency"]["status"],
+            "responsive_status": responsive.get("status"),
+            "responsive_verdict": responsive.get("verdict"),
+            "hard_signal_count": sum(signal["detected"] for signal in report["hard_signals"]),
+        }
+    return summary
+
+
 def _metric_exceedance(metric: dict[str, Any], verdict: str) -> float:
     value = float(metric["normalized"]["value"])
     divisor = float(metric["thresholds"]["warn_max" if verdict == "fail" else "pass_max"])

@@ -38,7 +38,7 @@ Use when any of these is true:
 - one Standard review failed to converge because new material uncertainty was
   exposed.
 
-Use at most one fresh subagent for an independent challenge. A second agent is
+When authorized and available, use at most one fresh subagent for an independent challenge. A second agent is
 not another vote and is not needed. Follow the bounded protocol in
 `challenge-protocol.md`.
 

@@ -1,6 +1,6 @@
 ---
 name: skill-evolution
-description: 当可复用 Skill 在实际使用中反复漏检、误报、越界或增加返工，或用户要求验证一个 Skill 改版是否有效时使用。冻结验收，比较旧版和候选版，记录脱敏回执，在真实任务复验并决定保留、回滚或重开。
+description: 验证 Skill 改版效果与返工，固定验收，对照版本回放并在真实任务复验。
 ---
 
 # Skill 自我演进
@@ -35,6 +35,32 @@ python -B "$evidence_cli" status
 
 记录保存在 `~/.agents/skill-evolution/evidence.sqlite3`，可用 `AGENT_CONTEXT_HOME` 指定状态根目录。项目与案例仅填写中性短代号，例如 `pilot-a` 和 `missed-check`。按实际执行顺序登记，每个阶段使用独立回执。不得复用同一回执只换结论。记录时间是登记时间，避免把历史补录当作最新执行结果。记录通过 `skill`、`project`、`case`、`criteria` 归组，通过 `version` 区分旧版和候选版。证据摘要用于核对原件；原始材料和版本对应关系由使用方保管，并由独立复核确认结果及环境确实可比。对外分享已确认的脱敏复现、变更和结论。
 
-下次遇到同类任务，先用只读的 `status` 找到同一项目代号、案例代号和验收指纹的记录。`observed` 表示已有观察，`needs_change` 表示仍需处理问题，`needs_followup` 表示候选已通过回放、等待真实复验，`verified` 表示已登记该候选在此案例的现场通过，仍需核对原件。复验时核对使用的是原候选版本，使用新的现场回执登记。推广到其他项目时分别登记，等同一改法在不同情境得到验证再归纳共同规则。
+## 按案例复查
 
-评估效果时，按同一口径连续记录真实任务的成功和失败，未知单列。只登记缺陷的记录缺少分母，无法估算总体成功率。比较漏检、误报、人工返工和新增开销，分别报告实际结果。
+默认 `status` 保留全部明细。先缩小到相关案例，按需用登记输出中的验收和版本 SHA-256 继续筛选。
+
+```bash
+python -B "$evidence_cli" status --skill example-skill --project pilot-a --case missed-check --summary
+python -B "$evidence_cli" status --criteria-hash "$criteria_sha" --version "$candidate_sha"
+```
+
+`--summary` 省略逐条回执。`--version` 选择包含该版本的完整案例，保留旧版和其他候选的证据。顶层 `baseline`、`candidate` 和 `state` 描述当前处理进度。多个候选交错复验时，按 `candidates[版本指纹]` 查各自的旧版和状态，避免用另一候选的结果替代。
+
+- `observed` 表示已有观察，`needs_change` 表示仍需处理问题。现场失败重开，失败版成为新基线。同一基线重开后，原有通过记录仅作历史证据。候选必须等该基线回放失败后重新回放，再取得新的现场复验。
+- `needs_followup` 表示候选已通过回放。用原候选和新现场回执登记通过后才记为 `verified`。未知结果不推动状态，回放退化后需重新验证。仍须核对原件，推广到其他项目时分别登记。
+
+## 统计正常任务
+
+仅在明确授权时，用 `task` 连续登记事先选定的正常任务，包括失败和未知。缺陷调查的 `record` 不计入分母。固定任务集合、环境、资源上限、评分规则和禁止副作用，写入同一份验收文件。在独立会话分别执行不加载目标技能、加载旧版、加载候选版三组，核实加载版本并盲评。每次独立重复用新任务代号，三组共用该代号，每组提供独立的脱敏回执。以下为示例，实际登记必须换成真实结果。
+
+```bash
+python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm none --skill example-skill --result fail --evidence without.md
+python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm baseline --skill-dir /path/to/old/example-skill --result unknown --evidence old.md
+python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm candidate --skill-dir /path/to/new/example-skill --result pass --evidence new.md --corrections 0 --elapsed-ms 5800 --tokens 900 --tool-calls 2
+python -B "$evidence_cli" stats --project pilot-a --skill example-skill
+python -B "$evidence_cli" stats --project pilot-a --skill example-skill --criteria-hash "$trial_sha" --paired-only
+```
+
+同一技能、项目、验收指纹、任务代号与组别只计一次，原样重试返回原记录。库中只保存代号、指纹、结果、可选计数与登记时间。未测量的指标直接省略。每项 `count` 表示有数据的任务数，`sum` 表示总量，全部缺测时为 `null`。
+
+先用 `stats` 检查各组 `total`、`pass`、`fail`、`unknown` 和三组齐全的 `paired`。`--paired-only` 仅统计三组齐全的任务，按旧版和候选版本组合分别对照，仍单列未知。报告通过数占总数的比例、未配对和未知样本、人工纠正与资源覆盖情况。回执登记不能证明三组环境一致或采样无偏，缺少可比证据时不推断整体收益。

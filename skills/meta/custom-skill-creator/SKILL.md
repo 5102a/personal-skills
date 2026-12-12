@@ -1,6 +1,6 @@
 ---
 name: custom-skill-creator
-description: 创建、改造或审查通用 Agent Skill（兼容 Claude Code、Codex、OpenCode、Trae 等客户端）。用于把任意可复用能力设计成渐进式披露、分层路由、阶段门控、稳定输出模板和脚本化执行入口；不绑定特定仓库、项目、业务域或历史背景。
+description: 创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。
 ---
 
 # Custom Skill Creator

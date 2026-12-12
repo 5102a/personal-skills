@@ -166,3 +166,148 @@ class EvidenceTest(unittest.TestCase):
         self.record("replay", "pass", "green after regression")
         self.record("followup", "pass", "live after regression")
         self.assertEqual(self.state(), "needs_change")
+
+    def test_interleaved_candidates_and_filtered_summary(self):
+        baseline = self.record("observe", "fail", "defect")["version"]
+        self.record("replay", "fail", "baseline red")
+        self.version("B")
+        b = self.record("replay", "pass", "B green")["version"]
+        self.version("C")
+        c = self.record("replay", "pass", "C green")["version"]
+        self.version("B")
+        live = self.record("followup", "pass", "B live")
+        self.record("observe", "unknown", "other case", project="other")
+        args = ("--project", "demo", "--case", "case-1", "--skill", "example-skill",
+                "--criteria-hash", live["criteria"], "--version", b)
+        group, = self.invoke("status", *args)["cases"]
+        self.assertEqual(len(group["records"]), 5)
+        self.assertEqual(group["candidates"], {
+            b: {"state": "verified", "baseline": baseline},
+            c: {"state": "needs_followup", "baseline": baseline},
+        })
+        self.assertEqual((group["candidate"], group["state"]), (c, "needs_followup"))
+        group.pop("records")
+        self.assertEqual(self.invoke("status", "--summary", *args)["cases"], [group])
+        for flag in ("--version", "--criteria-hash"):
+            self.assertEqual(self.invoke("status", flag, "0" * 64)["cases"], [])
+            self.invoke("status", flag, "invalid", ok=False)
+        self.record("followup", "fail", "B regression")
+        self.record("followup", "pass", "B retry without replay")
+        self.version("C")
+        self.record("followup", "pass", "C live")
+        case, = self.invoke("status", *args)["cases"]
+        self.assertEqual(case["candidates"][b]["state"], "needs_change")
+        self.assertEqual(case["candidates"][c]["state"], "verified")
+        self.assertEqual(case["state"], "needs_change")
+
+    def test_baseline_pass_invalidates_all_dependent_replays(self):
+        self.record("observe", "fail", "defect")
+        self.record("replay", "fail", "baseline red")
+        for body in ("B", "C"):
+            self.version(body)
+            self.record("replay", "pass", f"{body} green")
+        self.version("original")
+        self.record("replay", "pass", "not reproducible")
+        self.version("B")
+        self.record("followup", "pass", "invalid green")
+        group, = self.status()
+        self.assertFalse(group["baseline_reproduced"])
+        self.assertEqual({c["state"] for c in group["candidates"].values()}, {"needs_change"})
+
+    def task(self, arm, task, result, receipt, *metrics, ok=True):
+        path = self.root / "task-private.txt"
+        path.write_text(receipt, encoding="utf-8")
+        source = ("--skill", "example-skill") if arm == "none" else ("--skill-dir", self.skill)
+        return self.invoke("task", *source, "--project", "demo", "--criteria", self.criteria,
+                           "--arm", arm, "--task", task, "--result", result, "--evidence", path,
+                           *metrics, ok=ok)
+
+    def test_task_denominator_pairing_coverage_and_privacy(self):
+        self.assertEqual(self.invoke("stats"), {"groups": []})
+        self.assertFalse(self.context.exists())
+        self.task("none", "t1", "fail", "no skill")
+        self.task("baseline", "t1", "unknown", "old")
+        self.version("new")
+        args = ("candidate", "t1", "pass", "private material", "--corrections", "0",
+                "--tokens", "230", "--elapsed-ms", "50", "--tool-calls", "2")
+        row = self.task(*args)
+        self.assertEqual(self.task(*args), row)
+        self.task("candidate", "t1", "fail", "different result", ok=False)
+        self.task("candidate", "t2", "pass", "private material", ok=False)
+        self.task("candidate", "t2", "unknown", "missing data")
+        self.assertEqual(self.status(), [])
+        self.record("observe", "fail", "defect only")
+        groups = self.invoke("stats", "--skill", "example-skill", "--project", "demo",
+                             "--criteria-hash", row["criteria"])["groups"]
+        self.assertEqual(len(groups), 3)
+        by_arm = {g["arm"]: g for g in groups}
+        self.assertEqual(by_arm["none"]["fail"], 1)
+        self.assertEqual(by_arm["baseline"]["unknown"], 1)
+        candidate = by_arm["candidate"]
+        self.assertEqual([candidate[k] for k in ("total", "pass", "fail", "unknown", "paired")],
+                         [2, 1, 0, 1, 1])
+        for key, value in (("tokens", 230), ("tool_calls", 2), ("elapsed_ms", 50), ("corrections", 0)):
+            self.assertEqual(candidate[key], {"count": 1, "sum": value})
+            self.assertEqual(by_arm["none"][key], {"count": 0, "sum": None})
+        self.assertEqual(self.invoke("stats", "--project", "other"), {"groups": []})
+        self.assertEqual(self.invoke("stats", "--criteria-hash", "0" * 64), {"groups": []})
+        for path in self.context.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(b"private material", path.read_bytes())
+                self.assertNotIn(b"task-private.txt", path.read_bytes())
+
+    def test_task_rejects_mislabeled_arm_or_invalid_metrics(self):
+        for value in ("-1", "1.5", str(2**63)):
+            self.task("none", "t1", "pass", "receipt", "--tokens", value, ok=False)
+        receipt = self.root / "valid.txt"
+        receipt.write_text("actual receipt", encoding="utf-8")
+        for arm, option, source in (("none", "--skill-dir", self.skill), ("baseline", "--skill", "example-skill")):
+            self.invoke("task", option, source, "--project", "demo", "--criteria", self.criteria,
+                        "--arm", arm, "--task", "t1", "--result", "pass", "--evidence", receipt,
+                        ok=False)
+        self.assertFalse(self.context.exists())
+
+    def test_paired_controls_are_not_pooled_across_versions(self):
+        for task in ("t1", "t2", "t3"):
+            self.task("none", task, "fail", f"{task} without")
+            self.version("baseline")
+            self.task("baseline", task, "pass", f"{task} old")
+            if task != "t3":
+                self.version(f"candidate {task}")
+                self.task("candidate", task, "pass", f"{task} new")
+        groups = self.invoke("stats", "--paired-only")["groups"]
+        self.assertEqual(len(groups), 6)
+        self.assertEqual(len({g["candidate_version"] for g in groups}), 2)
+        self.assertEqual(len({g["baseline_version"] for g in groups}), 1)
+        self.assertTrue(all(g["total"] == g["paired"] == 1 for g in groups))
+
+    def test_reopened_baseline_cannot_reuse_a_previous_live_pass(self):
+        self.record("observe", "fail", "first observation")
+        self.record("replay", "fail", "first reproduction")
+        self.version("B")
+        self.record("replay", "pass", "first candidate")
+        self.record("followup", "pass", "first live")
+        self.assertEqual(self.state(), "verified")
+        self.version("original")
+        self.record("observe", "fail", "second observation")
+        self.record("replay", "fail", "second reproduction")
+        self.version("B")
+        self.record("replay", "pass", "second candidate")
+        self.assertEqual(self.state(), "needs_followup")
+        self.record("followup", "pass", "second live")
+        self.assertEqual(self.state(), "verified")
+
+    def test_single_candidate_replay_regression_requires_another_live_receipt(self):
+        self.record("observe", "fail", "original defect")
+        self.record("replay", "fail", "red")
+        self.assertEqual(self.invoke("stats"), {"groups": []})
+        self.version("candidate")
+        self.record("replay", "pass", "green")
+        self.record("followup", "pass", "live")
+        self.record("replay", "fail", "regression")
+        self.record("followup", "pass", "too early")
+        self.assertEqual(self.state(), "needs_change")
+        self.record("replay", "pass", "green again")
+        self.assertEqual(self.state(), "needs_followup")
+        self.record("followup", "pass", "live again")
+        self.assertEqual(self.state(), "verified")

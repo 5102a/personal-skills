@@ -31,6 +31,17 @@
 - 无新的 `pageerror`、console error、请求失败或白屏。
 - 消息历史、认证、权限、校验和异常降级仍满足原行为。
 
+### 脚本证据边界
+
+宿主指定 AAP 时通过 AAP 验证下列语义，记录实际取得的证据，跳过 Playwright 启动和安装。获准直接用 Playwright 时，两个脚本都接受目标 URL 参数，进程退出码为 0 仅说明已配置的检查通过。
+
+- 采集时优先等 `PERF_WAIT_FOR_MARK`，未设时才等 `PERF_WAIT_FOR_SELECTOR`。新基准设置 `PERF_MARK_MATCH=exact`，逐字匹配 mark 或 measure 名。默认 `legacy` 保留同名、冒号后缀与双下划线前缀匹配，可能误命中 `__readyLater__`。核对实际条目名、类型及 `markMatch`，前后环境保持一致。
+- `rawMarks`、`rawMeasures` 仍为各自最后观测条目的 startTime，单位毫秒。`measureDetails[name]` 提供 startTime、duration 和 endTime。`marks` 同名优先 mark，只有 measure 时改用 endTime。历史基准若采用 measure 起点须重测。对比耗时读取 duration。资源计数、脚本传输量和按 .css 路径统计的传输量来自同一快照。
+- 验证前后核对同源、路径和 `#/` 或 `#!/` 路由，默认忽略查询参数、路径末尾斜杠和普通锚点。预期合法跳转或需严格限定查询参数时设置 `PERF_VERIFY_EXPECT_URL`，以目标 URL 为基准解析后完整匹配。意外地址退出码为 7。
+- `PERF_VERIFY_SELECTOR` 默认 body，仅可证明可见。登录态、租户和同址错误页需设置能唯一识别应用就绪状态的 `PERF_VERIFY_READY_SELECTOR`，等待可见并在结束时复核，失败退出码为 8。按实际业务另验延迟跳转和异常路径。
+- 仅在获准写入的测试文本框或 contenteditable 上启用 `PERF_VERIFY_INTERACT=true`。验证可编辑、点击获焦、输入 x 后隔两帧回读，要求原文本仅增加一个 x，失败退出码为 5。选区替换、格式化输入、按钮、iframe 等用专门的业务断言。输入可能触发自动保存。
+- 输出去除 URL 用户信息、查询、片段和原始浏览器异常正文。路径、selector 和计时名称仍可出现，禁止包含敏感信息。只用非敏感环境标记作 header。离线运行 `node --test tests/measurement.test.mjs` 可回归脚本分支，VM 不覆盖真实浏览器。
+
 ### Performance
 
 - 默认参考阈值:`LCP ≤ 2.5s`、`FCP ≤ 1.8s`、`INP ≤ 200ms`、`CLS ≤ 0.1`、`TTFB ≤ 0.8s`;用户目标优先。

@@ -10,6 +10,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from atomic_entities import EntityLimitExceeded
 from atomic_primitives import bbox_iou
 
 
@@ -97,6 +98,8 @@ def match_entities(reference: dict[str, Any], actual: dict[str, Any], parameters
     ref_to_act = {ref_canvas["geometry_id"]: act_canvas["geometry_id"]}
     used_ref, used_act = {ref_canvas["geometry_id"]}, {act_canvas["geometry_id"]}
     candidate_k = 0
+    per_entity_limit = parameters.get("max_candidates_per_entity", 32)
+    total_limit = 32 * max(len(reference["nodes"]), len(actual["nodes"]))
 
     for role_group in (("container", "control"), ("text_line", "icon", "divider")):
         progress = True
@@ -125,9 +128,14 @@ def match_entities(reference: dict[str, Any], actual: dict[str, Any], parameters
                             cost = _cost(ref_node, act_node, ref_nodes[ref_parent_id], act_nodes[act_parent_id], ref_index, act_index, len(refs), len(acts))
                             if cost <= threshold:
                                 feasible.append((cost, ref_node["geometry_id"], act_node["geometry_id"], ref_node, act_node))
-                        if len(feasible) > parameters.get("max_candidates_per_entity", 32):
-                            raise ValueError("entity_candidate_gate_exceeded")
+                        if len(feasible) > per_entity_limit:
+                            raise EntityLimitExceeded(
+                                "entity_candidate_gate_exceeded", len(feasible), per_entity_limit,
+                                geometry_id=ref_node["geometry_id"],
+                            )
                         candidate_k += len(feasible)
+                        if candidate_k > total_limit:
+                            raise EntityLimitExceeded("candidate_complexity_gate_exceeded", candidate_k, total_limit)
                         candidates.extend(feasible)
                     for cost, _, _, ref_node, act_node in sorted(candidates):
                         if ref_node["geometry_id"] in used_ref or act_node["geometry_id"] in used_act:
@@ -161,8 +169,6 @@ def match_entities(reference: dict[str, Any], actual: dict[str, Any], parameters
         parent_geometry_id = node["semantic_parent_geometry_id"]
         row["parent_entity_id"] = side_map.get(parent_geometry_id) if parent_geometry_id is not None else None
     entity_rows.sort(key=lambda row: row["entity_id"])
-    if candidate_k > 32 * max(len(reference["nodes"]), len(actual["nodes"])):
-        raise ValueError("candidate_complexity_gate_exceeded")
     return {
         "entities": entity_rows,
         "matches": [(ref_node, act_node, ref_entity[ref_node["geometry_id"]], cost, confidence) for ref_node, act_node, cost, confidence in accepted],

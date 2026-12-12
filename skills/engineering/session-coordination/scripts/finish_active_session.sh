@@ -2,10 +2,9 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 source "$SCRIPT_DIR/session_common.sh"
-
-AGENT_CONTEXT_ROOT="$(agent_context_root)"
 STATUS="closed"
 NEXT_STEP=""
 LEASE_SECONDS=""
@@ -73,8 +72,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-STATUS="$(normalize_field "$STATUS")"
-NEXT_STEP="$(normalize_field "$NEXT_STEP")"
+normalize_field STATUS "$STATUS"
+normalize_field NEXT_STEP "$NEXT_STEP"
 
 if [ "$STATUS" = "completed" ]; then
   STATUS="closed"
@@ -103,9 +102,14 @@ validate_path_component session_id "$SESSION_ID"
 
 ACTIVE_DIR="$AGENT_CONTEXT_ROOT/project-context/$PROJECT_SLUG/active-sessions"
 SESSION_FILE="$ACTIVE_DIR/$SESSION_ID.md"
-"$SCRIPT_DIR/reap_stale_sessions.sh" --project "$PROJECT_SLUG" --workdir "$WORKDIR_INPUT" --quiet
+session_exists=0
+if [[ -d "$ACTIVE_DIR" ]]; then
+  lock_session "$SESSION_FILE"
+  scan_sessions "${ACTIVE_DIR%/*}" quiet
+  if [[ -f "$SESSION_FILE" ]]; then session_exists=1; fi
+fi
 
-if [ ! -f "$SESSION_FILE" ]; then
+if [[ "$session_exists" == 0 ]]; then
   printf 'project_slug: %s\n' "$PROJECT_SLUG"
   printf 'active_dir: %s\n' "$ACTIVE_DIR"
   printf 'session_file: %s\n' "$SESSION_FILE"
@@ -115,10 +119,11 @@ if [ ! -f "$SESSION_FILE" ]; then
 fi
 
 if [ "$STATUS" = "paused" ] || [ "$KEEP_FILE" -eq 1 ]; then
-  TASK="$(normalize_field "$(read_field "$SESSION_FILE" "task")")"
-  SCOPE="$(normalize_field "$(read_field "$SESSION_FILE" "scope")")"
-  CONFLICTS="$(normalize_field "$(read_field "$SESSION_FILE" "conflicts")")"
-  CREATED_AT_EPOCH="$(normalize_field "$(read_field "$SESSION_FILE" "created_at_epoch")")"
+  read_session "$SESSION_FILE"
+  normalize_field TASK "$record_task"
+  normalize_field SCOPE "$record_scope"
+  normalize_field CONFLICTS "$record_conflicts"
+  CREATED_AT_EPOCH="$record_created_at_epoch"
 
   if [ -z "$TASK" ]; then
     TASK="待补充"
@@ -144,8 +149,8 @@ if [ "$STATUS" = "paused" ] || [ "$KEEP_FILE" -eq 1 ]; then
     exit 1
   fi
 
-  NOW_EPOCH="$(current_epoch)"
-  EXPIRES_AT_EPOCH="$((NOW_EPOCH + LEASE_SECONDS))"
+  set_current_epoch
+  EXPIRES_AT_EPOCH="$((NOW_EPOCH + 10#$LEASE_SECONDS))"
   write_session_file \
     "$SESSION_FILE" \
     "$SESSION_ID" \

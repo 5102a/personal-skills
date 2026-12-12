@@ -1,6 +1,6 @@
 ---
 name: project-open-source-gate
-description: 在项目从私有转为公开前，依据可复核证据执行开源门禁，覆盖许可证、依赖、历史凭证、隐私、安全、构建、发布产物、CI、治理文档与仓库公开设置；输出可执行的 GO/NO-GO 和带验收条件的阻断清单。仅用于公开前审查与发布后复核，不代替法律意见或未经授权的实际公开操作。
+description: 评估仓库或制品公开前的证据与风险，给 GO/NO-GO。排除宣传和写简介。
 ---
 
 # Project Open Source Gate

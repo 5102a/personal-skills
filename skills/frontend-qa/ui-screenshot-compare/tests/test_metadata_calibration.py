@@ -80,6 +80,12 @@ class CalibrationProducerConsumerTests(unittest.TestCase):
             changed = plain.copy(); cv2.rectangle(changed, (10, 10), (70, 48), (20, 20, 20), -1)
             for name, image in (("pass-ref.png", plain), ("pass-act.png", plain), ("fail-ref.png", plain), ("fail-act.png", changed)):
                 cv2.imwrite(str(root / name), image)
+            holdout = np.full((80, 112, 3), 235, np.uint8)
+            cv2.circle(holdout, (54, 38), 29, (140, 140, 140), 3)
+            holdout_changed = holdout.copy()
+            cv2.circle(holdout_changed, (54, 38), 23, (12, 12, 12), -1)
+            cv2.imwrite(str(root / "holdout.png"), holdout)
+            cv2.imwrite(str(root / "holdout-changed.png"), holdout_changed)
             manifest = {
                 "profile_name": "producer-consumer",
                 "renderer_profile": {"path": str(PROFILE), "schema_version": "1.1", "profile_name": "web-web-strict"},
@@ -87,16 +93,17 @@ class CalibrationProducerConsumerTests(unittest.TestCase):
                 "cases": [
                     {"id": "train-pass", "split": "train", "reference": "pass-ref.png", "actual": "pass-act.png", "expected": "pass"},
                     {"id": "train-fail", "split": "train", "reference": "fail-ref.png", "actual": "fail-act.png", "expected": "fail"},
-                    {"id": "validation-pass", "split": "validation", "reference": "pass-ref.png", "actual": "pass-act.png", "expected": "pass"},
-                    {"id": "validation-fail", "split": "validation", "reference": "fail-ref.png", "actual": "fail-act.png", "expected": "fail"},
+                    {"id": "validation-pass", "split": "validation", "reference": "holdout.png", "actual": "holdout.png", "expected": "pass"},
+                    {"id": "validation-fail", "split": "validation", "reference": "holdout.png", "actual": "holdout-changed.png", "expected": "fail"},
                 ],
             }
             manifest_path = root / "manifest.json"; manifest_path.write_text(json.dumps(manifest))
             output = root / "output"
             completed = subprocess.run(
-                [sys.executable, str(SCRIPTS / "calibrate.py"), "--manifest", str(manifest_path),
+                [sys.executable, "-B", str(SCRIPTS / "calibrate.py"), "--manifest", str(manifest_path),
                  "--output-dir", str(output), "--min-improvement", "0"],
                 text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             self.assertEqual(completed.returncode, 0, completed.stderr)
             report_path = output / "calibration-report.json"

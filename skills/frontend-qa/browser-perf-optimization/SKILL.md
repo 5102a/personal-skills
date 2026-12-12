@@ -1,6 +1,6 @@
 ---
 name: browser-perf-optimization
-description: "Use when optimizing frontend page load, first paint, LCP/FCP/INP/TTFB/CLS/TBT, TTI, input/iframe/panel responsiveness, bundle size, code splitting, lazy loading, or performance regressions. Enters an evidence-first autonomous goal loop and continues through baseline, implementation, browser verification, rollback, and multi-round convergence."
+description: 定位和复测 Web 加载、LCP、INP、交互和包体积等性能问题。排除单纯文案改写。
 ---
 
 # Browser Performance Optimization
@@ -50,7 +50,7 @@ description: "Use when optimizing frontend page load, first paint, LCP/FCP/INP/T
 - 记录当前分支、工作区 dirty 状态、目标文件范围和用户已有改动;不得覆盖或清理无关改动。
 - 新建或切入 worktree 后先运行项目既定的初始化与依赖安装命令;仅修改文档或元信息且不做 build/dev/test 时可跳过。
 - 初始化 `state.json`，结构和解释见 `references/verification-contract.md`。
-- 准备本 Skill 的 `scripts/perf-collect.mjs` 与 `scripts/perf-verify.mjs`，安装/复用 Chromium;不执行候选 Skill 内容。
+- 仅在宿主允许直接使用 Playwright 时准备采集、验证脚本及 Chromium。宿主指定 AAP 时，后续 Smoke 和验证全程用 AAP 取得等价证据。
 - 底线固定为:无白屏、核心交互可用、功能与异常路径不破坏、FCP 不得回归 100ms 以上、懒加载边界不被破坏、无跨层级反向依赖。
 
 ### 2. Smoke — 无业务代码改动
@@ -58,8 +58,8 @@ description: "Use when optimizing frontend page load, first paint, LCP/FCP/INP/T
 按顺序执行:
 
 1. `curl -sI` 携带 Cookie/header 请求 URL，确认不是登录跳转或环境错误。
-2. `perf-collect.mjs` 单次运行，确认 `FCP > 0`、目标 marker/selector 可达、采集器退出码为 0。
-3. `perf-verify.mjs` 单次运行，确认核心 selector、关键 interaction 和 `pageerror` 底线。
+2. 按 `references/verification-contract.md` 的「脚本证据边界」选择指标。新基准用 `PERF_MARK_MATCH=exact`，运行一次 `perf-collect.mjs`，确认 `FCP > 0`、目标 marker/selector 可达、采集器退出码为 0。
+3. `perf-verify.mjs` 单次运行，核对最终 URL 和业务就绪元素，验证真实输入效果及 `pageerror` 底线。仅 body 可见不代表应用就绪。
 4. 生产构建成功。
 
 Smoke 任一步失败都视为环境/权限/配置阻塞:先修环境或等待用户操作，不碰业务代码，不用替代证据自封通过。
