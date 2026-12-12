@@ -4,10 +4,17 @@
 
 ## 1. 从使用反馈到复验
 
-1. **记录场景。** 缺陷、误触发或执行低效用现有 [Bug Report](.github/ISSUE_TEMPLATE/bug_report.md)，新增能力或重大调整用 [Skill Proposal](.github/ISSUE_TEMPLATE/skill_proposal.md)。提供可脱敏复现的输入、实际结果、影响及已知频率。安全问题按 [SECURITY.md](SECURITY.md) 私下报告。
-2. **确定改动。** 先复现，再查近邻 Skill 是否能覆盖。根据影响和可验证证据决定修复、改进现有能力、合并或新增。资料不足时在原 Issue 写清缺什么，收到新证据后再评估。
-3. **定义验收。** 改动前写明预期结果和必须保留的行为。PR 关联原 Issue，附修复前证据与改动后的复验结果。可稳定复现的问题加回归用例。新增或重大调整按行为场景验收。
-4. **使用后复验。** 再次遇到原场景时，在原 Issue 补实际版本、结果和影响。复现未消除或出现退化时重开。确认替代能力覆盖原场景后，再通过 PR 合并或退役，并同步入口和索引。
+先查已开放和已关闭的 [Issue](https://github.com/5102a/personal-skills/issues) 与 [PR](https://github.com/5102a/personal-skills/pulls)。对照症状、版本和复现条件，确认有没有人在处理。同一问题沿用原记录。
+
+| 情况 | 从哪里开始 | 在哪里复验 |
+| --- | --- | --- |
+| 已有反馈或提案 | 在原记录补证据，PR 关联原 Issue 或 PR | 在原记录补实际版本、结果与影响，复发时重开或请维护者重开 |
+| 没有现成记录的独立小修 | 可直接提 PR，说明问题、影响、验收条件和无需另开 Issue 的理由 | 在该 PR 记录结果 |
+| 新缺陷、漏选、误触发或执行低效，需要跟踪 | 提交 [Bug Report](.github/ISSUE_TEMPLATE/bug_report.md)，附脱敏输入、实际结果、影响和已知频率 | 修复 PR 关联该 Issue，复验结果回填同一处 |
+| 新 Skill 或重大调整 | 先用 [Skill Proposal](.github/ISSUE_TEMPLATE/skill_proposal.md) 说明场景、近邻、取舍和三类行为样例。已有等价提案时沿用 | 在原提案确认验收标准，再由实现 PR 给出证据 |
+| 漏洞、凭据或敏感信息 | 只走 [私密报告](SECURITY.md) | 留在私密线程，不在公开 PR 或 Issue 引用敏感细节 |
+
+先复现，再判断能否复用相邻 Skill。改动前写明预期结果和必须保留的行为。PR 附修复前证据、命令和改后结果，可稳定复现的问题加回归用例。资料不足时说明缺什么。确认替代能力覆盖原场景后，再通过 PR 合并或退役，并同步入口和索引。
 
 有跨项目复用价值的 Skill 问题，可用 [Skill 自我演进](skills/meta/skill-evolution/SKILL.md) 在本地串联实际观察、候选回放和真实复验。对外仅提交已脱敏的复现及结论。
 
@@ -24,15 +31,9 @@
 
 ## 3. 本地验证
 
-在仓库根目录使用 Python 3.12、Bash 和 Node.js 22，安装 CI 使用的依赖并运行以下检查。Windows 上可将 `python3` 换成 Python 3.12 的 `python`，软链安装测试需要支持 POSIX 软链的 Bash 环境。
+从仓库根目录按[准入指南](docs/admission-gate.md#三本地运行门禁)执行。复验 PR 时先用[目标分支的元门禁](docs/admission-gate.md#pr-基线复验)检查已提交的差异，再按[完整质量检查](docs/admission-gate.md#完整质量检查)安装依赖并运行严格门禁、仓库回归、安装器及各 Skill 的 Bash 测试。外部候选在无敏感凭据的隔离环境中验证。
 
-```bash
-python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt
-python3 -B scripts/gate.py --strict
-python3 -B -m unittest discover -s tests -p 'test_*.py'
-bash tests/test_install.sh
-bash -ec 'shopt -s nullglob; for script in skills/*/*/tests/test_*.sh; do bash "$script"; done'
-```
+记录实际 base、head、命令、退出码和脱敏结果。基线或内容变化时重新验证。审批和合并按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)执行。
 
 ## 4. PR 规范与 Red/Green/Dispute 约定
 
