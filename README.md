@@ -40,7 +40,7 @@ personal-skills/
 | [`design-audit-implement`](skills/engineering/design-audit-implement/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
 | [`agent-collaboration`](skills/engineering/agent-collaboration/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordination`](skills/engineering/session-coordination/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
-| [`project-open-source-gate`](skills/engineering/project-open-source-gate/SKILL.md) | 私有项目公开前的证据化 GO/NO-GO 门禁与阻断修复清单 | `SKILL.md` |
+| [`project-open-source-gate`](skills/engineering/project-open-source-gate/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/project-open-source-gate/references/project-assessment.md) |
 | [`ai-native-engineering-control`](skills/engineering/ai-native-engineering-control/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — 前端规范、性能与视觉验收
