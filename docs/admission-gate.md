@@ -43,7 +43,7 @@
 4. **模型中立提示（Warning）**：检测硬编码特定商业模型版本（如 `gpt-5.4`），建议改为能力描述（如“强推理子 Agent”）。
 
 ### Layer 3：可执行与可验证门禁（Hard Fail）
-1. **脚本静态检查**：所有 `.py` 通过 `ast.parse`（不产生字节码污染）、`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。存在 JavaScript 脚本时需要安装 Node.js。
+1. **脚本静态检查**：技能内与仓库 `scripts/` 顶层的 Python 文件通过 `ast.parse`，函数名使用 `snake_case`（保留 unittest 生命周期方法名）。`.sh` 通过 `bash -n`（Windows 下自动优先定位 Git Bash 并转换 POSIX 路径）、`.js/.mjs` 通过 `node --check`。存在 JavaScript 脚本时需要安装 Node.js。
 2. **CLI 烟测与行为回归**：自动对关键 Python CLI 执行 `--help` 烟测，并默认执行所有 `skills/**/scripts/test_*.py` 与 `skills/**/tests/test_*.py`，Node.js 22 使用内置测试运行器逐文件执行 `skills/**/tests/*.test.mjs`。已发现的 Python 或 Node.js 测试套件必须实际运行至少一个用例，不计跳过的用例。另有仓库级回归测试验证门禁与安装器。报告会列出显式跳过项。文件占用、只读 Git 分桶与演进回执均纳入 CLI 烟测，Windows 原生占用表与 POSIX 分别使用平台文件锁。
 3. **Bash 行为测试**：CI 另行执行 `skills/*/*/tests/test_*.sh`。没有匹配测试时跳过，任何一项执行失败都会阻断。
 
@@ -68,7 +68,11 @@ CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检�
 
 ### PR 基线复验
 
-从仓库根目录用 Bash 运行。先核实并获取可信目标分支及候选提交。下例假设 `origin/main` 是最新目标，`HEAD` 为已提交的候选。使用 fork 时选上游仓库的目标引用。复验已有 PR 时先对照平台公布的两个完整提交号，不能把合并预览提交当成 head。缺少对象、引用过期或差异未提交时，先补齐再检查。Windows 可把 `python3` 换成 Python 3.12 的 `python`。
+CI 从 PR 事件读取源分支短名、base 和 head，使用目标提交的元门禁。只检查 PR 引入的非合并提交（按 Git 亲本判断），不追查目标分支历史、标签或主线推送。分支须为单斜杠的 `类型/主题`，主题用小写英文字母和数字，至少一个字母，词间单个连字符。标题须为 `类型(范围): 摘要`，范围可省略，填写时不能全空白，允许在冒号前加 `!`，冒号与摘要间留一个空格。治理前缀仍按[受保护路径](control-partition.md)的原规则检查。类型和示例见[贡献指南](../CONTRIBUTING.md#创建分支)。
+
+本地开发可先在可信工作树运行 `python3 -I -B scripts/meta_gate.py --repo . --base origin/main --head HEAD --branch "$(git branch --show-current)"` 快检。复验 PR 时使用下面的目标版本命令。
+
+从仓库根目录用 Bash 运行。先核实并获取可信目标分支及候选提交。下例要求当前分支就是 PR 的源分支，`origin/main` 是最新目标，`HEAD` 为已提交的候选。使用 fork 时选上游仓库的目标引用。复验已有 PR 时先对照平台公布的两个完整提交号，不能把合并预览提交当成 head。缺少对象、引用过期或差异未提交时，先补齐再检查。Windows 可把 `python3` 换成 Python 3.12 的 `python`。
 
 ```bash
 (
@@ -77,6 +81,8 @@ PR_BASE_SHA="$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')"
 PR_HEAD_SHA="$(git rev-parse --verify 'HEAD^{commit}')"
 GITHUB_WORKSPACE="$(git rev-parse --show-toplevel)"
 printf 'base=%s head=%s\n' "$PR_BASE_SHA" "$PR_HEAD_SHA"
+export PR_HEAD_REF="$(git branch --show-current)"
+: "${PR_HEAD_REF:?Missing PR source branch}"
 base_gate="$(mktemp)"
 trap 'rm -f "$base_gate"' EXIT
 git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"
@@ -85,11 +91,11 @@ python3 -I -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --he
 )
 ```
 
-该步骤与 [PR 工作流](../.github/workflows/skill-gate.yml) 使用同一段命令。仅当退出码为 0、范围与实际变更相符且报告 `META-GATE RESULT: PASS` 才算通过。混合治理和业务 Skill 的差异应报 `mixed_governance_and_skills`。目标版本负责判断改动，候选版本仍须在实际组合上运行完整质量检查。
+本地短名须与 PR 的源分支一致。若在分离头检出中复验，将赋值行改为 `export PR_HEAD_REF=已核实的源分支短名`。该步骤与 [PR 工作流](../.github/workflows/skill-gate.yml) 使用同一段命令。仅当退出码为 0、范围与实际变更相符且报告 `META-GATE RESULT: PASS` 才算通过。混合治理和业务 Skill 的差异应报 `mixed_governance_and_skills`。目标版本负责判断改动，候选版本仍须在实际组合上运行完整质量检查。
 
 ### 核对实际测试版本
 
-基线检查只判断差异。质量测试要覆盖合入目标分支后的内容。GitHub 的 `pull_request` 作业默认检出合并预览。先对照日志里的检出提交、base、head 与本次评审版本。分支已分叉时，只测试候选 `HEAD` 无法覆盖组合结果。
+基线检查覆盖分支短名、提交标题与差异。质量测试要覆盖合入目标分支后的内容。GitHub 的 `pull_request` 作业默认检出合并预览。先对照日志里的检出提交、base、head 与本次评审版本。分支已分叉时，只测试候选 `HEAD` 无法覆盖组合结果。
 
 需要本地复验已有 PR 时，**只在可丢弃的干净克隆中**使用下面的 Bash 命令。`origin` 指向目标仓库。先设置 `PR` 为编号，`base`、`head` 为上一步输出且已核实的两个完整提交号。命令会切换此克隆到分离头指针。预览缺失、任一亲本不符或命令失败时，停止并刷新基线、候选和检查结果。没有 PR 时可在本地预检，合并前仍须核对实际组合。
 

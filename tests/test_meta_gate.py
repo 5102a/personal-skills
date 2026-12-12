@@ -44,14 +44,62 @@ class MetaGateTest(unittest.TestCase):
         self.git("commit", "-qm", subject)
         return self.git("rev-parse", "HEAD")
 
-    def rules(self, base=None, head="HEAD"):
+    def rules(self, base=None, head="HEAD", branch="fix/test-case"):
         result = subprocess.run(
             [sys.executable, "-B", str(GATE), "--repo", str(self.repo),
              "--base", base or self.base, "--head", head, "--json"],
-            env=self.env, capture_output=True, text=True
+            env={**self.env, "PR_HEAD_REF": branch}, capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.assertIn(result.returncode, (0, 1), result.stderr)
         return {violation["rule"] for violation in json.loads(result.stdout)["violations"]}
+
+    def test_pr_branch_is_the_unmodified_short_name(self):
+        for branch in ("fix/relay-reconnect", "docs/v2", "ci/branch-checks", "feat/2fa"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.rules(branch=branch), set())
+        for branch in ("", "main", "fix/", "/x", "fix/123", "fix/1-2", "fix/x/y",
+                       "fix//x", "fix/x--y", "fix/-x", "fix/x-", "fix/x_y", "fix/X",
+                       "fix/x y", "fix/中文", "fix／x", "user/x", "tool/docs/x",
+                       "origin/fix/x", "refs/heads/fix/x", "fix/x\n"):
+            with self.subTest(branch=branch):
+                self.assertEqual(self.rules(branch=branch), {"invalid_branch"})
+
+    def test_every_non_merge_title_including_empty_and_multiline(self):
+        self.git("commit", "--allow-empty", "-qm", "feat(api)!: 添加入口")
+        self.git("commit", "--allow-empty", "-qm", "fix!: change path")
+        self.assertEqual(self.rules(), set())
+        start = self.git("rev-parse", "HEAD")
+        for bad in ("", "Merge topic", "unknown: text", "fix(): text", "fix(  ): text",
+                    "Fix: text", "fix:text", "docs:   ", "docs: \nbody", "docs:  extra space"):
+            with self.subTest(title=bad):
+                self.git("commit", "-q", "--allow-empty", "--allow-empty-message", "--cleanup=verbatim", "-m", bad)
+                self.assertEqual(self.rules(start), {"invalid_commit_title"})
+                start = self.git("rev-parse", "HEAD")
+        self.git("commit", "--allow-empty", "-qm", "docs: valid final title")
+        self.assertEqual(self.rules(), {"invalid_commit_title"})
+        self.assertEqual(self.rules(start), set())
+
+    def test_real_merge_does_not_hide_a_bad_parent(self):
+        self.git("checkout", "-qb", "topic")
+        self.git("commit", "--allow-empty", "-qm", "bad subject")
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "Merge topic", "topic")
+        self.assertEqual(self.rules(), {"invalid_commit_title"})
+
+    def test_normal_breaking_title_cannot_authorize_governance(self):
+        self.write("scripts/install.sh", "Changed\n")
+        self.commit("ci!: change installer")
+        self.assertEqual(self.rules(), {"protected_path_modified"})
+
+    def test_missing_base_fails_closed(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(GATE), "--repo", str(self.repo), "--base", "missing-base"],
+            env={**self.env, "PR_HEAD_REF": "docs/test"}, capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("META-GATE ERROR", result.stderr)
 
     def test_deleted_test_counted_against_its_own_path(self):
         self.write("skills/demo/notes.md", "Notes\n")
@@ -104,6 +152,8 @@ class MetaGateTest(unittest.TestCase):
         self.assertEqual(step["if"], "github.event_name == 'pull_request'")
         self.assertEqual(step["env"]["PR_BASE_SHA"], "${{ github.event.pull_request.base.sha }}")
         self.assertEqual(step["env"]["PR_HEAD_SHA"], "${{ github.event.pull_request.head.sha }}")
+        self.assertEqual(step["env"]["PR_HEAD_REF"], "${{ github.event.pull_request.head.ref }}")
+        self.assertNotIn("${{", step["run"])
         install = next(item for item in steps if "pip install" in item.get("run", ""))
         self.assertLess(steps.index(step), steps.index(install))
         self.assertFalse(step.get("continue-on-error", False))

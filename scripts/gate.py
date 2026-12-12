@@ -162,6 +162,25 @@ def resolve_bash_runner() -> tuple[str | None, str]:
     return None, "native"
 
 
+def check_python(path: Path, relative: str, errors: list[str]) -> None:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    except SyntaxError as exc:
+        errors.append(f"L3 [{relative}]: Python syntax error: {exc}")
+        return
+
+    # unittest dictates the spelling of its lifecycle methods.
+    hooks = {"setUp", "tearDown", "setUpClass", "tearDownClass", "asyncSetUp", "asyncTearDown"}
+    for parent in ast.walk(tree):
+        for node in ast.iter_child_nodes(parent):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if isinstance(parent, ast.ClassDef) and node.name in hooks:
+                continue
+            if not re.fullmatch(r"_*[a-z][a-z0-9]*(?:_[a-z0-9]+)*_*", node.name):
+                errors.append(f"L3 [{relative}:{node.lineno}]: expected snake_case function name")
+
+
 def check_shell_syntax(script_path: Path, bash_exe: str | None, path_style: str) -> str | None:
     if not bash_exe:
         return "bash executable not found"
@@ -345,10 +364,7 @@ def main() -> int:
                             )
 
                 if f.suffix == ".py":
-                    try:
-                        ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
-                    except SyntaxError as exc:
-                        errors.append(f"L3 [{rel_posix}]: Python syntax error: {exc}")
+                    check_python(f, rel_posix, errors)
                 elif f.suffix == ".sh":
                     sh_err = check_shell_syntax(f, bash_exe, bash_path_style)
                     if sh_err:
@@ -369,10 +385,7 @@ def main() -> int:
             if sh_err:
                 errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
         elif script_file.suffix == ".py":
-            try:
-                ast.parse(script_file.read_text(encoding="utf-8"), filename=str(script_file))
-            except SyntaxError as exc:
-                errors.append(f"L3 [{rel_posix}]: Python syntax error: {exc}")
+            check_python(script_file, rel_posix, errors)
 
     # L1: Verify README.md indexes every skill path
     if readme_path.is_file():

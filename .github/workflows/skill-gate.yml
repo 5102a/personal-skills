@@ -28,8 +28,10 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          : "${PR_HEAD_REF:?Missing PR source branch}"
           base_gate="$(mktemp)"
           trap 'rm -f "$base_gate"' EXIT
           git show "$PR_BASE_SHA:scripts/meta_gate.py" > "$base_gate"
