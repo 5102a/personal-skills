@@ -13,12 +13,24 @@ agent_context_root() {
 
 resolve_project_slug() {
   local cwd="$1"
+  local common_dir
   local top
-  if top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"; then
+  if common_dir="$(git -C "$cwd" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ "$(basename "$common_dir")" = ".git" ]; then
+    basename "$(dirname "$common_dir")"
+  elif top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"; then
     basename "$top"
   else
     basename "$cwd"
   fi
+}
+
+validate_path_component() {
+  case "$2" in
+    ''|.|..|*/*|*\\*|*:*|*$'\n'*|*$'\r'*)
+      printf 'error: %s must be a single path component\n' "$1" >&2
+      return 1
+      ;;
+  esac
 }
 
 normalize_field() {
@@ -97,7 +109,10 @@ write_session_file() {
   local lease_seconds="${10}"
   local expires_at_epoch="${11}"
 
-  cat >"$file" <<EOF
+  local tmp_file
+  # Prepare the complete record before replacing the previous version.
+  tmp_file="$(mktemp "${file}.XXXXXXXX")" || return
+  if ! cat >"$tmp_file" <<EOF
 # Active Session
 
 - session_id: $session_id
@@ -114,6 +129,14 @@ write_session_file() {
 - expires_at_epoch: $expires_at_epoch
 - expires_at: $(format_timestamp "$expires_at_epoch")
 EOF
+  then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  if ! mv -f "$tmp_file" "$file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
 }
 
 move_stale_session_file() {
@@ -121,24 +144,45 @@ move_stale_session_file() {
   local target_file="$2"
   local reason="$3"
   local cleaned_at_epoch="$4"
-  local tmp_file
+  local expected="$5"
+  local claimed_file tmp_file
 
-  if [ ! -f "$source_file" ]; then
-    return 0
+  mkdir -p "$(dirname "$target_file")" || return 1
+  claimed_file="$(mktemp "${source_file}.claimed.XXXXXXXX")" || return 1
+  if ! mv -f "$source_file" "$claimed_file" 2>/dev/null; then
+    rm -f "$claimed_file"
+    [ ! -e "$source_file" ] && return 3
+    return 1
   fi
 
-  mkdir -p "$(dirname "$target_file")"
-  tmp_file="$(mktemp)"
-  {
-    # Concurrent reapers may have already moved the same stale session file.
-    if ! cat "$source_file" 2>/dev/null; then
-      rm -f "$tmp_file"
-      return 0
+  # A renewed record must survive a cleanup decision made against its old contents.
+  if [ "$(cksum <"$claimed_file")" != "$expected" ]; then
+    if ln "$claimed_file" "$source_file" 2>/dev/null; then
+      rm -f "$claimed_file"
+      return 3
     fi
-    printf '%s\n' "- stale_reason: $reason"
-    printf '%s\n' "- cleaned_at_epoch: $cleaned_at_epoch"
-    printf '%s\n' "- cleaned_at: $(format_timestamp "$cleaned_at_epoch")"
-  } >"$tmp_file"
-  mv "$tmp_file" "$target_file"
-  rm -f "$source_file"
+    printf 'Session changed during cleanup. Preserved record: %s\n' "$claimed_file" >&2
+    return 1
+  fi
+
+  if tmp_file="$(mktemp "${target_file%.md}.XXXXXXXX")"; then
+    if [ -e "$target_file" ] || [ -L "$target_file" ]; then
+      target_file="$tmp_file.md"
+    fi
+    if {
+      cat "$claimed_file" &&
+      printf '%s\n' "- stale_reason: $reason" "- cleaned_at_epoch: $cleaned_at_epoch" "- cleaned_at: $(format_timestamp "$cleaned_at_epoch")"
+    } >"$tmp_file" && mv "$tmp_file" "$target_file"; then
+      rm -f "$claimed_file"
+      return
+    fi
+    rm -f "$tmp_file"
+  fi
+
+  if ln "$claimed_file" "$source_file" 2>/dev/null; then
+    rm -f "$claimed_file"
+  else
+    printf 'Archive failed. Preserved record: %s\n' "$claimed_file" >&2
+  fi
+  return 1
 }

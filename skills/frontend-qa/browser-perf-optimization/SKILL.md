@@ -28,6 +28,7 @@ description: "Use when optimizing frontend page load, first paint, LCP/FCP/INP/T
 
 - **先测量再改代码，先验证再交付**;没有 baseline 不得实现优化。
 - 默认使用生产构建和 Playwright;开发服务器、单次 Lighthouse 分数、主观「应该更快」不能作为最终证据。
+- 宿主限定浏览器操作工具时，使用获准工具采集等价指标。无法采集的指标标记为未验证，未实际跑过的工具或流程不可记为通过。
 - 每轮只处理 1–2 张优化卡;发生回归后降为 1 张，且始终从通过底线的 `best` 状态继续。
 - 每张优化卡独立提交，提交信息使用 `perf(<scope>): <中文原因>`;不 push、不建 PR，除非用户明确要求。
 - 性能收益必须超过同环境重复测量噪声;无收益或无法归因的改动必须回滚。
@@ -37,6 +38,7 @@ description: "Use when optimizing frontend page load, first paint, LCP/FCP/INP/T
 ## Entry Protocol
 
 1. 解析 repo、目标 URL、登录 Cookie、环境/lane header、核心路径 selector/interaction、性能目标和风险级别。
+   两个脚本中的环境变量只将 Cookie 绑定到目标 URL 的精确主机。跨域登录使用获准环境提供的身份验证方式。
 2. 没有 URL、必要登录态或目标方向时，只提出一组最小澄清问题;回答后继续，不输出停在计划阶段的假交付。
 3. 自动识别包管理器、构建命令、目标包、生产启动方式、类型检查、单测和浏览器验证入口。
 4. 告知用户:`已进入前端性能 goal mode，开始自主测量—优化—验证循环，达标或触发停止条件后输出报告。`

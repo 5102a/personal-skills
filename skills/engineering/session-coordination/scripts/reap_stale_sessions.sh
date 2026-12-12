@@ -37,9 +37,6 @@ collect_project_dirs() {
     return 0
   fi
 
-  if [ -z "$PROJECT_SLUG" ]; then
-    PROJECT_SLUG="$(resolve_project_slug "$WORKDIR_INPUT")"
-  fi
   printf '%s\n' "$AGENT_CONTEXT_ROOT/project-context/$PROJECT_SLUG"
 }
 
@@ -99,6 +96,9 @@ reap_project() {
     local fallback_epoch
     local effective_expires_at_epoch
     local stale_file
+    local revision move_result
+
+    revision="$(cksum 2>/dev/null <"$file")" || continue
 
     session_id="$(normalize_field "$(read_field "$file" "session_id")")"
     status="$(normalize_field "$(read_field "$file" "status")")"
@@ -125,13 +125,16 @@ reap_project() {
       continue
     fi
 
-    reaped_count="$((reaped_count + 1))"
     stale_file="$stale_dir/$(basename "$file")"
 
     if [ "$DRY_RUN" -eq 0 ]; then
-      move_stale_session_file "$file" "$stale_file" "lease_expired" "$now_epoch"
+      move_result=0
+      move_stale_session_file "$file" "$stale_file" "lease_expired" "$now_epoch" "$revision" || move_result=$?
+      [ "$move_result" -ne 3 ] || continue
+      [ "$move_result" -eq 0 ] || return "$move_result"
     fi
 
+    reaped_count="$((reaped_count + 1))"
     if [ "$QUIET" -eq 0 ]; then
       printf '\n[%s]\n' "$(basename "$file")"
       printf 'session_id: %s\n' "$session_id"
@@ -187,6 +190,13 @@ done
 if ! is_non_negative_integer "$GRACE_SECONDS"; then
   printf 'error: --grace-seconds must be a non-negative integer\n' >&2
   exit 1
+fi
+
+if [ "$ALL_PROJECTS" -eq 0 ]; then
+  if [ -z "$PROJECT_SLUG" ]; then
+    PROJECT_SLUG="$(resolve_project_slug "$WORKDIR_INPUT")"
+  fi
+  validate_path_component project "$PROJECT_SLUG"
 fi
 
 while IFS= read -r project_dir; do

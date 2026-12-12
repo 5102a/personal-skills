@@ -38,7 +38,10 @@ def main() -> int:
     text = TEMPLATE.read_text(encoding="utf-8").format(
         name=json.dumps(args.name), description=json.dumps(description, ensure_ascii=False), title=title,
     )
-    args.skill_dir.mkdir(parents=True, exist_ok=False)
+    try:
+        args.skill_dir.mkdir(parents=True, exist_ok=False)
+    except FileExistsError:
+        raise SystemExit("destination already exists") from None
     (args.skill_dir / "SKILL.md").write_text(text, encoding="utf-8")
     print(f"created draft {args.skill_dir}")
     return 0

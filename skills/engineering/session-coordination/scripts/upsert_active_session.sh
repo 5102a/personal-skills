@@ -130,6 +130,9 @@ if ! is_positive_integer "$LEASE_SECONDS"; then
   exit 1
 fi
 
+validate_path_component project "$PROJECT_SLUG"
+validate_path_component session_id "$SESSION_ID"
+
 ACTIVE_DIR="$AGENT_CONTEXT_ROOT/project-context/$PROJECT_SLUG/active-sessions"
 SESSION_FILE="$ACTIVE_DIR/$SESSION_ID.md"
 

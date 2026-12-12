@@ -98,6 +98,9 @@ if [ -z "$PROJECT_SLUG" ]; then
   PROJECT_SLUG="$(resolve_project_slug "$WORKDIR_INPUT")"
 fi
 
+validate_path_component project "$PROJECT_SLUG"
+validate_path_component session_id "$SESSION_ID"
+
 ACTIVE_DIR="$AGENT_CONTEXT_ROOT/project-context/$PROJECT_SLUG/active-sessions"
 SESSION_FILE="$ACTIVE_DIR/$SESSION_ID.md"
 "$SCRIPT_DIR/reap_stale_sessions.sh" --project "$PROJECT_SLUG" --workdir "$WORKDIR_INPUT" --quiet

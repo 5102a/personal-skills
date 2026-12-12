@@ -28,27 +28,15 @@ const NAV_TIMEOUT = Number(process.env.PERF_NAV_TIMEOUT || 60_000);
 const BROWSER_PATH = process.env.PERF_BROWSER_PATH || '';
 const BROWSER_CHANNEL = process.env.PERF_BROWSER_CHANNEL || '';
 
-function isIpLiteral(hostname) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
-}
-
-function parentDomain(hostname) {
-  // e.g. app.example.com -> .example.com so cookies work across auth.example.com etc.
-  if (isIpLiteral(hostname)) return hostname;
-  const parts = hostname.split('.');
-  if (parts.length <= 2) return hostname;
-  return '.' + parts.slice(-2).join('.');
-}
-
 function parseCookies(str, urlObj) {
-  const domain = parentDomain(urlObj.hostname);
+  const url = new URL('/', urlObj).href;
   return str.split(';').map((part) => {
     const idx = part.indexOf('=');
     if (idx < 0) return null;
     const name = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (!name) return null;
-    return { name, value, domain, path: '/' };
+    return { name, value, url };
   }).filter(Boolean);
 }
 
@@ -120,7 +108,11 @@ async function main() {
 
   // Navigate
   const start = Date.now();
-  await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+  const response = await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: NAV_TIMEOUT });
+  if (!response || !response.ok()) {
+    await browser.close();
+    throw new Error(response ? 'HTTP ' + response.status() : 'Navigation returned no HTTP response');
+  }
 
   // Wait for readiness condition
   if (WAIT_FOR_MARK) {
@@ -174,8 +166,9 @@ async function main() {
     const totalJsBytes = performance.getEntriesByType('resource')
       .filter((r) => r.initiatorType === 'script')
       .reduce((sum, r) => sum + (r.transferSize || 0), 0);
+    // shortcut: CSS is identified by its URL extension, use response MIME types if extensionless stylesheets matter.
     const totalCssBytes = performance.getEntriesByType('resource')
-      .filter((r) => r.initiatorType === 'link' || r.name.endsWith('.css'))
+      .filter((r) => new URL(r.name).pathname.toLowerCase().endsWith('.css'))
       .reduce((sum, r) => sum + (r.transferSize || 0), 0);
     const paintByName = {};
     for (const p of performance.getEntriesByType('paint')) {

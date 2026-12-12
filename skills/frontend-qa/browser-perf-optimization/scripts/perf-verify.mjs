@@ -27,26 +27,15 @@ const TIMEOUT = Number(process.env.PERF_TIMEOUT || 60_000);
 const BROWSER_PATH = process.env.PERF_BROWSER_PATH || '';
 const BROWSER_CHANNEL = process.env.PERF_BROWSER_CHANNEL || '';
 
-function isIpLiteral(hostname) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
-}
-
-function parentDomain(hostname) {
-  if (isIpLiteral(hostname)) return hostname;
-  const parts = hostname.split('.');
-  if (parts.length <= 2) return hostname;
-  return '.' + parts.slice(-2).join('.');
-}
-
 function parseCookies(str, urlObj) {
-  const domain = parentDomain(urlObj.hostname);
+  const url = new URL('/', urlObj).href;
   return str.split(';').map((part) => {
     const idx = part.indexOf('=');
     if (idx < 0) return null;
     const name = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
     if (!name) return null;
-    return { name, value, domain, path: '/' };
+    return { name, value, url };
   }).filter(Boolean);
 }
 
@@ -87,7 +76,11 @@ async function main() {
     if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
   });
 
-  await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+  const response = await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+  if (!response || !response.ok()) {
+    await browser.close();
+    throw new Error(response ? 'HTTP ' + response.status() : 'Navigation returned no HTTP response');
+  }
   await page.waitForLoadState('networkidle', { timeout: TIMEOUT }).catch(() => {});
 
   // Check selector

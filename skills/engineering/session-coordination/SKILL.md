@@ -15,13 +15,15 @@ description: 用于跨项目维护和读取并行 agent 会话的共享上下文
 - 项目目录：`~/.agents/project-context/<project-slug>/`
 - 活跃会话目录：`~/.agents/project-context/<project-slug>/active-sessions/`
 - 过期回收目录：`~/.agents/project-context/<project-slug>/stale-sessions/`
+- 回收脚本会跳过检查后已续约的记录。如果脚本被强制终止，或提示保留了 `.claimed.*` 文件，先核对其中的会话 ID 和活跃目录中的同名记录，再决定是否恢复。
 - 模板文件：`~/.agents/project-context/templates/active-session.md`
 - `AGENT_CONTEXT_HOME` 可覆盖状态根目录；未设置时固定使用 `~/.agents`。`AGENT_SESSION_ID` 是首选会话标识，旧的 `CODEX_THREAD_ID` 仅作兼容回退。
 
 `<project-slug>` 的取值规则：
 
-1. 优先取 `git rev-parse --show-toplevel` 的目录名。
-2. 如果当前目录不在 git 仓库内，退化为当前工作目录名。
+1. 常规 Git 仓库使用公共 `.git` 目录对应的仓库名，主检出和关联 worktree 共用同一项目标识。
+2. Git 未返回常规公共 `.git` 目录时，使用仓库根目录名。非 Git 目录使用工作目录名。
+3. 如需访问旧版按 worktree 目录名保存的记录，查看时传入旧项目名，写入或结束时可使用 `--project` 指定。
 
 这样做的原因是它能跨仓库、跨 worktree 共享，不会像仓库内文件那样被 worktree 隔离。
 

@@ -1,11 +1,11 @@
 ---
 name: git-dirty-worktree-bucketing
-description: 在大型脏工作区（数十上百项未提交改动、禁止 git add -A）中，把改动只读分桶为「本次提交 / 交他方流程 / 必须排除」，并产出可直接 xargs git add 的精确文件清单。适用于单提交 PR/MR 收口、未跟踪目录与非 ASCII 文件名混杂、或宿主增量与三方组件/实验产物混在同一工作区的场景。
+description: 在大型脏工作区（数十上百项未提交改动、禁止 git add -A）中，把改动只读分桶为「本次提交 / 交他方流程 / 必须排除」，并产出可按字面路径暂存的精确文件清单。适用于单提交 PR/MR 收口、未跟踪目录与非 ASCII 文件名混杂、或宿主增量与三方组件/实验产物混在同一工作区的场景。
 ---
 
 # 脏工作区分桶：产出可执行提交清单
 
-目标：在禁止 `git add -A` / `git add .` 的前提下，将大型脏工作区切分为**互斥且完备**的桶，落盘为逐行文件清单，避免提交流程依赖临场推导导致漏提功能代码或误夹本地残留。
+目标：在禁止 `git add -A` / `git add .` 的前提下，将大型脏工作区切分为**互斥且完备**的桶，落盘为 NUL 分隔清单，避免提交流程依赖临场推导导致漏提功能代码或误夹本地残留。
 
 ## 铁律
 
@@ -20,49 +20,24 @@ description: 在大型脏工作区（数十上百项未提交改动、禁止 git
 
 ## 标准步骤
 
-### 1. 读取全量并解码非 ASCII 文件名
+### 1. 读取完整文件状态
 
-Git 默认会对非 ASCII 路径做八进制转义（如 `\346\217\220...`），跳过解码会导致中文/emoji 文件静默失配或重复计数：
-
-```python
-import codecs, os, subprocess
-
-def unesc(path: str) -> str:
-    if "\\" in path:
-        try:
-            return codecs.escape_decode(path.encode())[0].decode("utf-8")
-        except Exception:
-            return path
-    return path
-
-raw = subprocess.run(
-    ["git", "status", "--porcelain"],
-    capture_output=True, text=True, cwd=REPO, check=True
-).stdout
-entries = [unesc(line[3:].strip().strip('"')) for line in raw.splitlines() if line.strip()]
-```
-
-### 2. 展开未跟踪目录为真实文件
-
-`git status --porcelain` 中未跟踪**目录**只占 1 个条目，条目数 ≠ 文件数：
+用 Git 展开未跟踪目录并保留路径的原始边界。关闭重命名检测后，重命名按旧路径删除和新路径新增分别审阅。把同一次重命名的两端放在同一桶。
 
 ```python
-def expand(entry: str, root: str) -> list[str]:
-    full = os.path.join(root, entry)
-    if entry.endswith("/") or os.path.isdir(full):
-        return [
-            os.path.relpath(os.path.join(r, f), root)
-            for r, _, fs in os.walk(full)
-            for f in fs
-        ]
-    return [entry]
+import os, subprocess
+
+raw = subprocess.check_output(
+    ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames"],
+    cwd=REPO,
+)
+entries = {os.fsdecode(record[3:]): record[:2] for record in raw.split(b"\0") if record}
+all_files = list(entries)
 ```
 
-交叉校验：`git status --porcelain --untracked-files=all | wc -l` 应与展开后的真实文件总数一致。
+### 2. 按显式路径语义分桶（先排除、再他方流程、默认回落提交）
 
-### 3. 按显式路径语义分桶（先排除、再他方流程、默认回落提交）
-
-把最具体的排除规则放前面，**fallback 必须是提交桶**，这样规则未覆盖的新源码默认进入提交而不是被静默丢弃：
+把最具体的排除规则放前面，对路径规则的默认项逐个确认任务归属，未确认的条目暂留待审：
 
 ```python
 def bucket(x: str) -> str:
@@ -80,12 +55,11 @@ def bucket(x: str) -> str:
     return "B_main"
 ```
 
-### 4. 三项硬断言 + 主源码误排抽查
+### 3. 验收互斥与完备，抽查主源码误排
 
 ```python
-assert not (set(ship) & set(excl)) and not (set(ship) & set(other))
+assert not (set(ship) & set(excl) or set(ship) & set(other) or set(excl) & set(other))
 assert set(ship) | set(excl) | set(other) == set(all_files)
-assert all(os.path.exists(os.path.join(REPO, x)) for x in ship)
 
 # 抽查：凡主源码路径绝不应落入 C 桶
 for probe in ("/src/main/", "/src/", "/packages/", "/apps/"):
@@ -94,21 +68,30 @@ for probe in ("/src/main/", "/src/", "/packages/", "/apps/"):
             print("SUSPECT:", bucket(x), x)  # 正常应为空
 ```
 
-同时核对每个待提交文件确实仍被 `git status` 报为 dirty，防止清单混入幻觉路径。
+重新读取状态，若待提交路径或暂存范围发生变化，重新审阅清单再暂存。
 
-### 5. 落盘清单并安全暂存
+### 4. 落盘清单并安全暂存
 
-分别输出 `commit-file-list-B.txt`、`commit-exclude-list-C.txt`、`other-pipeline-list-A.txt`（均放到工作区外或临时目录，避免本身污染仓库）。
+把各桶的 NUL 清单写到临时目录。删除项也要保留路径。文本汇报采用可见转义，避免文件名里的换行被看成另一项。
 
-执行暂存：
+```python
+to_stage = [path for path in ship if entries[path][1:2] != b" "]
+with open(ship_list, "wb") as manifest:
+    manifest.write(b"".join(os.fsencode(path) + b"\0" for path in to_stage))
+```
+
+仅在用户已授权暂存时，从仓库根目录重读状态并核对待提交文件与已有暂存范围。同一文件同时有已暂存和未暂存改动、冲突状态或归属未确认时，停止自动暂存，保留现有索引并逐项确认范围。状态栏第二列为空的条目已经暂存，无需重复添加（包括已暂存删除）。清单为空时跳过 add，直接核对暂存范围。
 
 ```bash
-xargs -a /tmp/commit-file-list-B.txt git add --
+git --literal-pathspecs add --pathspec-from-file="$ship_list" --pathspec-file-nul
+git diff --cached --name-status
 ```
+
+验收时核对实际暂存路径与已批准的清单及原有暂存状态。遇到计划外路径或差异时停止提交，保留索引供复核。
 
 ## 归属判断纪律
 
-- **主源码永远进提交桶**，哪怕所在目录处于 untracked 状态。
+- **依据任务与来源归属源码**，未跟踪源码也要审阅，归属不明时先标为待确认。
 - **测试与被测代码同批提交**，不把单测拆出导致功能失去回归保护。
 - **来源不明或影响面广的归属配置**（如 `CODEOWNERS`、`owner.yml`）：先核对配置粒度（组件级 vs 文件级），不擅自修改或归类，标为待用户确认。
-- **汇报口径**：同时报告「条目数」和「展开后的文件数」，并单列待用户决定的垃圾清理、过程文档与归属不明项。
+- **汇报口径**：报告各桶实际文件数，并单列待用户决定的垃圾清理、过程文档与归属不明项。

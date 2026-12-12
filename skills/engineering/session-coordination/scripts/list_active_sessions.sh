@@ -4,36 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REAPER_SCRIPT="$SCRIPT_DIR/reap_stale_sessions.sh"
-COMMON_SCRIPT="$SCRIPT_DIR/session_common.sh"
-
-if [ -f "$COMMON_SCRIPT" ]; then
-  # 复用同一套字段解析和租约规则，兼容旧格式会话文件。
-  source "$COMMON_SCRIPT"
-else
-  resolve_project_slug() {
-    local cwd="$1"
-    local top
-    if top="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)"; then
-      basename "$top"
-    else
-      basename "$cwd"
-    fi
-  }
-
-  read_field() {
-    local file="$1"
-    local key="$2"
-    sed -n "s/^- ${key}: *//p" "$file" | head -n 1
-  }
-
-  agent_context_root() {
-    if [ -n "${AGENT_CONTEXT_HOME:-}" ]; then
-      printf '%s\n' "$AGENT_CONTEXT_HOME"
-      return 0
-    fi
-    python3 -c 'from pathlib import Path; print(Path.home() / ".agents")'
-  }
-fi
+source "$SCRIPT_DIR/session_common.sh"
 
 AGENT_CONTEXT_ROOT="$(agent_context_root)"
 PROJECT_SLUG="${1:-}"
@@ -42,6 +13,8 @@ WORKDIR_INPUT="${2:-$PWD}"
 if [ -z "$PROJECT_SLUG" ]; then
   PROJECT_SLUG="$(resolve_project_slug "$WORKDIR_INPUT")"
 fi
+
+validate_path_component project "$PROJECT_SLUG"
 
 if [ -x "$REAPER_SCRIPT" ]; then
   "$REAPER_SCRIPT" --project "$PROJECT_SLUG" --workdir "$WORKDIR_INPUT" --quiet
@@ -73,7 +46,7 @@ printf 'count: %s\n' "${#files[@]}"
 
 for file in "${files[@]}"; do
   expires_at="$(read_field "$file" "expires_at")"
-  if [ -z "$expires_at" ] && [ -f "$COMMON_SCRIPT" ]; then
+  if [ -z "$expires_at" ]; then
     status_value="$(normalize_field "$(read_field "$file" "status")")"
     lease_seconds="$(normalize_field "$(read_field "$file" "lease_seconds")")"
     updated_at_epoch="$(normalize_field "$(read_field "$file" "updated_at_epoch")")"

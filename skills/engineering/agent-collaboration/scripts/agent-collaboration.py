@@ -40,14 +40,14 @@ HIGH_RISK_INTENT_TYPES = {
 
 def run_git(args, cwd):
     try:
-        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, text=True).strip()
+        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape").strip()
     except subprocess.CalledProcessError:
         return ""
 
 
 def run_git_preserve(args, cwd):
     try:
-        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, text=True).rstrip("\n")
+        return subprocess.check_output(["git", "-C", str(cwd), *args], stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape").rstrip("\n")
     except subprocess.CalledProcessError:
         return ""
 
@@ -93,7 +93,10 @@ def timestamp(epoch):
 def context_dir(cwd, explicit_project=None):
     root = agent_context_home()
     slug = explicit_project or worktree_slug(cwd)
-    path = root / "project-context" / slug
+    context_root = (root / "project-context").resolve()
+    path = (context_root / slug).resolve()
+    if slug in {".", ".."} or Path(slug).name != slug or path.parent != context_root:
+        raise SystemExit("error: project slug must name a single directory inside project-context")
     path.mkdir(parents=True, exist_ok=True)
     return slug, path
 
@@ -140,13 +143,9 @@ def save_state(path, state):
 
 
 def normalize_path(path, root):
-    candidate = Path(path)
-    if candidate.is_absolute():
-        try:
-            return candidate.resolve().relative_to(root.resolve()).as_posix()
-        except ValueError:
-            return candidate.resolve().as_posix()
-    return Path(path).as_posix().lstrip("./")
+    root = root.resolve()
+    candidate = (root / path).resolve()
+    return candidate.relative_to(root).as_posix() if candidate.is_relative_to(root) else candidate.as_posix()
 
 
 def file_path(root, rel_path):
@@ -426,10 +425,11 @@ def command_status(args):
     cwd = Path(args.workdir).resolve()
     root = git_root(cwd)
     slug, path = collab_file(cwd, args.project)
-    state = load_state(path)
-    expired = prune_expired(state)
-    if expired:
-        save_state(path, state)
+    with state_lock(path):
+        state = load_state(path)
+        expired = prune_expired(state)
+        if expired:
+            save_state(path, state)
 
     print(f"project_slug: {slug}")
     print(f"worktree_root: {root}")
@@ -563,9 +563,11 @@ def command_release(args):
         if args.paths:
             release_paths = {normalize_path(item, root) for item in args.paths}
             current_claims = claims_for_session(sessions[sid])
-            sessions[sid]["owned_claims"] = [claim for claim in current_claims if claim.get("path") not in release_paths]
-            sessions[sid]["owned_paths"] = all_claim_paths(sessions[sid])
-            if not sessions[sid]["owned_paths"]:
+            remaining = [claim for claim in current_claims if claim["path"] not in release_paths]
+            if remaining:
+                sessions[sid]["owned_claims"] = remaining
+                sessions[sid]["owned_paths"] = sorted({claim["path"] for claim in remaining})
+            else:
                 sessions.pop(sid, None)
         else:
             sessions.pop(sid, None)
@@ -580,26 +582,22 @@ def command_release(args):
 
 
 def git_dirty_paths(root):
-    output = run_git_preserve(["status", "--porcelain=v1", "-uall"], root)
-    paths = []
-    for line in output.splitlines():
-        if not line:
-            continue
-        raw = line[3:]
-        if " -> " in raw:
-            raw = raw.split(" -> ", 1)[1]
-        paths.append(raw.strip().strip('"'))
-    return sorted(dict.fromkeys(paths))
+    output = run_git_preserve(["status", "--porcelain=v1", "-z", "-uall", "--no-renames"], root)
+    return sorted({record[3:] for record in output.split("\0") if record})
 
 
 def parse_diff_hunks(output):
     hunks = []
     current_path = None
+    old_path = None
     for line in output.splitlines():
+        if line.startswith("--- a/"):
+            old_path = line[6:].removesuffix("\t")
+            continue
         if line.startswith("+++ "):
-            raw = line[4:]
+            raw = line[4:].removesuffix("\t")
             if raw == "/dev/null":
-                current_path = None
+                current_path = old_path
             elif raw.startswith("b/"):
                 current_path = raw[2:]
             else:
@@ -607,20 +605,23 @@ def parse_diff_hunks(output):
             continue
         if not current_path or not line.startswith("@@ "):
             continue
-        match = re.search(r"\+(\d+)(?:,(\d+))?", line)
+        match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
         if not match:
             continue
-        start = int(match.group(1))
-        length = int(match.group(2) or "1")
-        end = start if length == 0 else start + length - 1
+        start = int(match.group(3))
+        length = int(match.group(4) or "1")
+        if length == 0:
+            start = int(match.group(1))
+            length = int(match.group(2) or "1")
+        end = start + length - 1
         hunks.append({"path": current_path, "start": start, "end": end})
     return hunks
 
 
 def git_diff_hunks(root):
     outputs = [
-        run_git(["diff", "--no-ext-diff", "--unified=0", "--no-color", "--"], root),
-        run_git(["diff", "--cached", "--no-ext-diff", "--unified=0", "--no-color", "--"], root),
+        run_git(["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-renames", "--unified=0", "--no-color", "--"], root),
+        run_git(["-c", "core.quotepath=false", "diff", "--cached", "--no-ext-diff", "--no-renames", "--unified=0", "--no-color", "--"], root),
     ]
     hunks = []
     for output in outputs:
@@ -628,13 +629,22 @@ def git_diff_hunks(root):
     return hunks
 
 
-def hunk_covered_by_claim(hunk, claim):
-    if hunk["path"] != claim.get("path"):
-        return False
-    if claim.get("mode") == "file":
-        return True
-    hunk_range = {"start": int(hunk["start"]), "end": int(hunk["end"])}
-    return any(ranges_overlap(hunk_range, item) for item in claim_ranges(claim))
+def hunk_covered_by_claims(hunk, claims):
+    ranges = []
+    for claim in claims:
+        if hunk["path"] != claim.get("path"):
+            continue
+        if claim.get("mode") == "file":
+            return True
+        ranges.extend((int(item["start"]), int(item["end"])) for item in claim_ranges(claim))
+    first_uncovered = int(hunk["start"])
+    for start, end in sorted(ranges):
+        if start > first_uncovered:
+            break
+        first_uncovered = max(first_uncovered, end + 1)
+        if first_uncovered > int(hunk["end"]):
+            return True
+    return False
 
 
 def command_preflight(args):
@@ -656,7 +666,7 @@ def command_preflight(args):
     for hunk in hunks:
         if hunk["path"] not in owned:
             continue
-        if any(hunk_covered_by_claim(hunk, claim) for claim in current_claims):
+        if hunk_covered_by_claims(hunk, current_claims):
             continue
         out_of_scope_hunks.append(hunk)
     stale = [(claim, stale_reasons(root, claim)) for claim in current_claims]

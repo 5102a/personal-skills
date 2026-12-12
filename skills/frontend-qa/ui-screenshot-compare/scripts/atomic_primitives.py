@@ -158,6 +158,11 @@ def _split_wide_glyph_blobs(components: list[dict[str, Any]]) -> list[dict[str, 
         if height < 8 or width / max(height, 1) < 1.8:
             results.append(component)
             continue
+        mask = component["mask"]
+        # A border spanning all four sides is structural evidence, not a text run.
+        if min(mask[0].mean(), mask[-1].mean(), mask[:, 0].mean(), mask[:, -1].mean()) >= .7:
+            results.append(component)
+            continue
         count = max(2, int(round(width / max(.9 * height, 1))))
         if count > 8:
             results.append(component)

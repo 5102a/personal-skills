@@ -29,6 +29,9 @@ class CreatorTest(unittest.TestCase):
                 self.assertEqual(scaffold_skill.main(), 0)
             self.assertEqual(list(path.iterdir()), [path / "SKILL.md"])
             text = (path / "SKILL.md").read_text(encoding="utf-8")
+            with patch.object(sys, "argv", args), self.assertRaisesRegex(SystemExit, "destination already exists"):
+                scaffold_skill.main()
+            self.assertEqual((path / "SKILL.md").read_text(encoding="utf-8"), text)
             self.assertEqual(validate_skill.parse_frontmatter(text), ("on", args[-1], None))
             with patch.object(sys, "argv", ["validate", str(path)]):
                 self.assertEqual(validate_skill.main(), 1)
@@ -80,6 +83,28 @@ class CreatorTest(unittest.TestCase):
                     self.assertEqual(validate_skill.main(), 1)
             self.assertNotIn(term, stdout.getvalue())
             self.assertEqual(json.loads(stdout.getvalue())["generic_coupling_hits"][0]["term_index"], 1)
+
+    def test_reference_links_resolve_relative_to_reference_document(self):
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "sample"
+            guide = root / "references" / "guide.md"
+            guide.parent.mkdir(parents=True)
+            entry = "[guide](references/guide.md)"
+            guide.write_text(
+                "[appendix](appendix.md)\n`[example](missing-inline-example.md)`\n"
+                "~~~md\n[example](missing-example.md)\n~~~\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(validate_skill.invalid_resource_links(root, entry), [
+                "references/guide.md -> appendix.md",
+            ])
+            (guide.parent / "appendix.md").touch()
+            self.assertEqual(validate_skill.invalid_resource_links(root, entry), [])
+            (root.parent / "outside.md").touch()
+            guide.write_text("[escape](../../outside.md)", encoding="utf-8")
+            self.assertEqual(validate_skill.invalid_resource_links(root, entry), [
+                "references/guide.md -> ../../outside.md",
+            ])
 
     def test_guidance_accepts_natural_chinese_and_rejects_empty_sections(self):
         self.assertEqual(validate_skill.guidance_issues(
