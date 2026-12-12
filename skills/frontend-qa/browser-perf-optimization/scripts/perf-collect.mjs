@@ -25,9 +25,16 @@ const WAIT_FOR_MARK = process.env.PERF_WAIT_FOR_MARK || '';
 const WAIT_FOR_SELECTOR = process.env.PERF_WAIT_FOR_SELECTOR || '';
 const TIMEOUT = Number(process.env.PERF_TIMEOUT || 90_000);
 const NAV_TIMEOUT = Number(process.env.PERF_NAV_TIMEOUT || 60_000);
+const BROWSER_PATH = process.env.PERF_BROWSER_PATH || '';
+const BROWSER_CHANNEL = process.env.PERF_BROWSER_CHANNEL || '';
+
+function isIpLiteral(hostname) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
+}
 
 function parentDomain(hostname) {
   // e.g. app.example.com -> .example.com so cookies work across auth.example.com etc.
+  if (isIpLiteral(hostname)) return hostname;
   const parts = hostname.split('.');
   if (parts.length <= 2) return hostname;
   return '.' + parts.slice(-2).join('.');
@@ -55,7 +62,10 @@ function parseHeader(str) {
 
 async function main() {
   const urlObj = new URL(TARGET_URL);
-  const browser = await chromium.launch();
+  const launchOpts = {};
+  if (BROWSER_PATH) launchOpts.executablePath = BROWSER_PATH;
+  else if (BROWSER_CHANNEL) launchOpts.channel = BROWSER_CHANNEL;
+  const browser = await chromium.launch(launchOpts);
   const context = await browser.newContext({
     viewport: { width: 1440, height: 900 },
     serviceWorkers: 'block',
@@ -146,6 +156,7 @@ async function main() {
     await page.waitForSelector(WAIT_FOR_SELECTOR, { timeout: TIMEOUT });
   } else {
     await page.waitForLoadState('networkidle', { timeout: TIMEOUT }).catch(() => {});
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))).catch(() => {});
   }
   const elapsed = Date.now() - start;
 
@@ -166,14 +177,18 @@ async function main() {
     const totalCssBytes = performance.getEntriesByType('resource')
       .filter((r) => r.initiatorType === 'link' || r.name.endsWith('.css'))
       .reduce((sum, r) => sum + (r.transferSize || 0), 0);
+    const paintByName = {};
+    for (const p of performance.getEntriesByType('paint')) {
+      paintByName[p.name] = p.startTime;
+    }
     return {
       url: location.href,
       elapsedMs: 0,
       ttfb: Math.round(nav.responseStart - nav.requestStart),
       domContentLoaded: Math.round(nav.domContentLoadedEventEnd - nav.startTime),
       loadEvent: Math.round(nav.loadEventEnd - nav.startTime || 0),
-      firstPaint: Math.round(window.__perf.paints['first-paint'] || 0),
-      fcp: Math.round(window.__perf.paints['first-contentful-paint'] || 0),
+      firstPaint: Math.round(window.__perf.paints['first-paint'] || paintByName['first-paint'] || 0),
+      fcp: Math.round(window.__perf.paints['first-contentful-paint'] || paintByName['first-contentful-paint'] || 0),
       lcp: Math.round(window.__perf.lcp || 0),
       marks: { ...window.__perf.marks, ...window.__perf.measures },
       rawMarks: window.__perf.marks,

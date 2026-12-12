@@ -13,8 +13,8 @@
  */
 import { chromium } from 'playwright';
 
-const URL = process.argv[2];
-if (!URL) {
+const TARGET_URL = process.argv[2];
+if (!TARGET_URL) {
   console.error('Usage: node perf-verify.mjs <url>');
   process.exit(2);
 }
@@ -24,8 +24,15 @@ const HEADER = process.env.PERF_HEADER || '';
 const SELECTOR = process.env.PERF_VERIFY_SELECTOR || 'body';
 const DO_INTERACT = process.env.PERF_VERIFY_INTERACT === 'true';
 const TIMEOUT = Number(process.env.PERF_TIMEOUT || 60_000);
+const BROWSER_PATH = process.env.PERF_BROWSER_PATH || '';
+const BROWSER_CHANNEL = process.env.PERF_BROWSER_CHANNEL || '';
+
+function isIpLiteral(hostname) {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
+}
 
 function parentDomain(hostname) {
+  if (isIpLiteral(hostname)) return hostname;
   const parts = hostname.split('.');
   if (parts.length <= 2) return hostname;
   return '.' + parts.slice(-2).join('.');
@@ -51,8 +58,11 @@ function parseHeader(str) {
 }
 
 async function main() {
-  const urlObj = new URL(URL);
-  const browser = await chromium.launch();
+  const urlObj = new URL(TARGET_URL);
+  const launchOpts = {};
+  if (BROWSER_PATH) launchOpts.executablePath = BROWSER_PATH;
+  else if (BROWSER_CHANNEL) launchOpts.channel = BROWSER_CHANNEL;
+  const browser = await chromium.launch(launchOpts);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   if (COOKIE) {
     await context.addCookies(parseCookies(COOKIE, urlObj));
@@ -77,7 +87,7 @@ async function main() {
     if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
   });
 
-  await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+  await page.goto(TARGET_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
   await page.waitForLoadState('networkidle', { timeout: TIMEOUT }).catch(() => {});
 
   // Check selector
