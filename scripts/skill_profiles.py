@@ -15,7 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILES: dict[str, tuple[str, ...]] = {
     "personal": ("requirements-clarifier", "workplace-writer"),
     "engineering": ("bug-diagnostician", "test-first-developer", "design-reviewer",
-                    "complexity-reviewer", "worktree-change-classifier", "technical-proposal-writer"),
+                    "complexity-reviewer", "semantic-decision-optimizer",
+                    "worktree-change-classifier", "technical-proposal-writer"),
     "coordination": ("session-coordinator", "worktree-coordinator"),
     "frontend": ("js-ts-reviewer", "web-performance-optimizer", "ui-screenshot-comparator"),
     "governance": ("engineering-controls-auditor", "quality-assurance-coordinator", "open-source-maintainer"),

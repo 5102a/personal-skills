@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-这里收录 20 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
+这里收录 21 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
 
 [安装一个 Skill](#安装与跨设备同步) · [按任务选择](#按任务选择) · [查看清单](#技能清单) · [按角色核验](#按角色核验) · [贡献与安全](#贡献与安全)
 
@@ -12,7 +12,7 @@
 
 ### 预览、安装和卸载一个 Skill
 
-使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 20 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
+使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 21 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
 
 ```bash
 git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
@@ -90,6 +90,7 @@ python -I -B "$dest/scripts/assess.py" .
 | [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | 偶发故障、性能回归与多种可能根因的对照诊断 | `SKILL.md` |
 | [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | 测试驱动开发（TDD），按公开行为逐轮验证失败、实现和重构 | `SKILL.md` |
 | [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
+| [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | 在任务、代码或方案中找出可分流的语义判断，用离线回放比较错漏与复核。 | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [离线回放](skills/engineering/semantic-decision-optimizer/references/evaluation.md) |
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
@@ -158,7 +159,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 20 项版本并输出选路题包。上述检查不修改安装目录。
+重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 21 项版本并输出选路题包。上述检查不修改安装目录。
 
 ## 目录结构
 

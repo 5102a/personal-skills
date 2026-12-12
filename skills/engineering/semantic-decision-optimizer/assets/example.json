@@ -1,0 +1,14 @@
+{
+  "labels": ["功能建议", "故障", "其他"],
+  "review_label": "其他",
+  "cases": [
+    {"id": "a", "expected": "功能建议", "end_to_end_ms": 220,
+     "result": {"choice": "功能建议", "confidence": 0.96, "needs_review": false, "cost_usd": 0.00002}},
+    {"id": "b", "expected": "故障", "end_to_end_ms": 180,
+     "result": {"choice": "功能建议", "confidence": 0.83, "needs_review": false, "cost_usd": 0.00001}},
+    {"id": "c", "expected": "故障", "end_to_end_ms": 800,
+     "result": {"choice": "故障", "confidence": 0.73, "needs_review": true, "cost_usd": 0.00003}},
+    {"id": "d", "expected": null, "end_to_end_ms": 650,
+     "result": {"status": "timeout"}}
+  ]
+}

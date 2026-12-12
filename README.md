@@ -2,15 +2,15 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-20 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
+21 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
 
-[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 20 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
+[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 21 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
 
 **Manual invocation only.** `fast-forward-synchronizer` and `single-commit-rebaser` can change Git state. If you cannot verify that your client disables automatic invocation for these skills, keep both outside its discovery paths and read them by path when needed. Installing a skill grants no permission to change a repository, publish, or send data.
 
 ## Try one skill
 
-Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 20 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
+Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 21 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
 
 ```bash
 git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
@@ -90,6 +90,7 @@ The five categories describe where skills live. [Profiles](#check-an-installatio
 | [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | Compare possible causes of intermittent failures and performance regressions. | `SKILL.md` |
 | [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | Use TDD to test, implement, and refactor one observable behavior at a time. | `SKILL.md` |
 | [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | Apply a seven-step checklist to find the simplest change that meets the need. | `SKILL.md` |
+| [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | Identify low-risk semantic decisions, route uncertain cases to review, and replay classification thresholds offline. | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [Replay (Chinese)](skills/engineering/semantic-decision-optimizer/references/evaluation.md) |
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | Compare a design with the implementation and verify changes when authorized. | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | Check overlapping file, line, or symbol claims in a shared worktree. | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | Inspect active sessions and hand off work across worktrees. | `scripts/`, `tests/` |
@@ -158,7 +159,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 20 versions and prints a routing exercise. These checks leave the installation unchanged.
+Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 21 versions and prints a routing exercise. These checks leave the installation unchanged.
 
 ## Repository layout
 
