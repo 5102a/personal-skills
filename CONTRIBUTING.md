@@ -38,7 +38,7 @@ git switch --no-track -c docs/contributor-workflow origin/main
 3. **零业务耦合与安全脱敏**：严禁包含本机绝对路径、密钥/Token、内网域名或雇主专有产品/包名。
 4. **复用性与边界**：先检查已有 Skill，并明确何时使用、何时避免使用与验收产物。新增或重大修改时，记录应触发、相似但不触发、边界处理三类[行为场景](docs/skill-evals.md)及实际结果。
 
-新增 Skill 时同时更新 README 索引，并在 [行为评测目录](docs/skill-evals.md)为该 Skill 补一行。正例、近邻反例、边界例各一列，每列用 `输入 → 可观察判据`，便于仓库回归测试检查覆盖。
+变更技能清单、命令、权限或限制时，同步更新 [English](README.md) 和 [简体中文](README.zh-CN.md) 两版首页并核对链接。新增 Skill 时在 [行为评测目录](docs/skill-evals.md)为该 Skill 补一行。正例、近邻反例、边界例各一列，每列用 `输入 → 可观察判据`，便于仓库回归测试检查覆盖。
 
 ### 写代码和脚本
 

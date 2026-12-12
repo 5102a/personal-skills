@@ -1,209 +1,237 @@
 # personal-skills
 
-这里收录 19 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收和写作。使用前请核对[客户端扫描目录和调用限制](docs/install.md#客户端差异)。
+**English** · [简体中文](README.zh-CN.md)
 
-首次使用可先[固定一个提交并安装单个 Skill](docs/install.md)，已有安装可直接[核验版本](docs/install.md#只读核验)或[恢复与卸载](docs/install.md#恢复和卸载)。
+19 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
 
-## 按任务选择
+[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 19 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
 
-| 当前任务 | 从这里开始 | 何时换入口 |
-| --- | --- | --- |
-| 需求还有关键取舍 | `requirements-clarifier` | 决定已定，写 RFC 或分解实施计划用 `technical-proposal-writer` |
-| 实现与预期不符 | `design-reviewer` 对照需求和工程规范 | 复现不稳定或根因有多种解释时用 `bug-diagnostician` |
-| 实现可独立验收的行为 | `test-first-developer` | 只评估是否需要抽象时用 `complexity-reviewer` |
-| 多个会话同时推进 | `session-coordinator` 交接状态 | 在同一工作树编辑前用 `worktree-coordinator` 检查占用 |
-| 任务反复返工 | `engineering-controls-auditor` 核查环境 | 能复现 Skill 漏判时用 `skill-evaluator`，确认缺少可复用能力后用 `custom-skill-creator` |
+**Manual invocation only.** `fast-forward-synchronizer` and `single-commit-rebaser` can change Git state. If you cannot verify that your client disables automatic invocation for these skills, keep both outside its discovery paths and read them by path when needed. Installing a skill grants no permission to change a repository, publish, or send data.
 
-使用清单里的[规范名](docs/skill-naming.md#一眼看懂职责)安装、核验和点名调用。两个 Git 写操作入口仅在明确调用时使用。
+## Try one skill
 
-## 目录结构
-
-```text
-personal-skills/
-├── README.md
-├── docs/
-│   ├── install.md                # 固定版本、跨机安装与回退
-│   ├── admission-gate.md         # 分类与准入规范
-│   ├── control-partition.md      # 治理边界与风险分级
-│   └── skill-evals.md            # 代表性 Skill 行为评测
-├── scripts/
-│   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
-│   ├── skill_profiles.py       # 分组清单与安装范围核验
-│   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
-│   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
-│   ├── meta_gate.py              # PR 治理边界检查
-│   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
-├── tests/                       # 门禁与安装器回归测试
-├── .github/workflows/
-│   └── skill-gate.yml            # CI 准入门禁流水线
-└── skills/
-    └── <category>/
-        └── <skill-name>/
-            ├── SKILL.md          # 必需：YAML frontmatter (name, description) 与核心指令
-            ├── references/       # 可选：补充规范、协议与检查清单
-            ├── scripts/          # 可选：可复用的确定性脚本与单测
-            └── assets/           # 可选：模板或静态资源
-```
-
-## 分类与 Skill 清单（5 大类 · 19 个）
-
-### 1. `engineering/` — 工程方法论与多 Agent 协作
-| Skill | 用途 | 配套资源 |
-| --- | --- | --- |
-| [`requirements-clarifier`](skills/engineering/requirements-clarifier/SKILL.md) | 需求、方案、架构动手前轻量压测对齐（Fast / Standard / Deep 三档） | `references/`, `assets/`, `scripts/` |
-| [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | 偶发故障、性能回归与多种可能根因的对照诊断 | `SKILL.md` |
-| [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | 测试驱动开发（TDD），按公开行为逐轮验证失败、实现和重构 | `SKILL.md` |
-| [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
-| [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
-| [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
-| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
-| [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
-| [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
-
-### 2. `frontend-qa/` — 前端规范、性能与视觉验收
-| Skill | 用途 | 配套资源 |
-| --- | --- | --- |
-| [`js-ts-reviewer`](skills/frontend-qa/js-ts-reviewer/SKILL.md) | JavaScript / TypeScript 编写、重构、类型建模与低耦合代码评审规范 | `SKILL.md` |
-| [`web-performance-optimizer`](skills/frontend-qa/web-performance-optimizer/SKILL.md) | Web 性能基线采集 → 优化实现 → 对比验证的端到端闭环 | `scripts/`, `references/`, `assets/`, `tests/` |
-| [`ui-screenshot-comparator`](skills/frontend-qa/ui-screenshot-comparator/SKILL.md) | 对同一 UI 状态的两张截图执行原子级样式差异验收 | `scripts/`, `references/`, `assets/`, `tests/` |
-
-### 3. `git-workflow/` — Git 工作流与防错
-| Skill | 用途 | 配套资源 |
-| --- | --- | --- |
-| [`single-commit-rebaser`](skills/git-workflow/single-commit-rebaser/SKILL.md) | 带本地备份 ref 与脏工作区保护的单提交 rebase 流程 | `SKILL.md` |
-| [`fast-forward-synchronizer`](skills/git-workflow/fast-forward-synchronizer/SKILL.md) | 保护未提交改动的前提下安全快进同步主分支 | `tests/` |
-| [`worktree-change-classifier`](skills/git-workflow/worktree-change-classifier/SKILL.md) | 只读分桶并核对待审、冲突及已有暂存，按需导出 NUL 字面路径清单 | `scripts/`, `tests/` |
-
-### 4. `writing/` — 技术方案与协作写作
-| Skill | 用途 | 配套资源 |
-| --- | --- | --- |
-| [`technical-proposal-writer`](skills/writing/technical-proposal-writer/SKILL.md) | 通用技术方案、架构设计、RFC / ADR 与实施计划编写及自审 | `references/` |
-| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | 一线工程协作写作风格基线（直接、平实、证据匹配、分场景表达） | `SKILL.md` |
-
-### 5. `meta/` — Skill 元能力与自身治理
-| Skill | 用途 | 配套资源 |
-| --- | --- | --- |
-| [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/`, `requirements.txt` |
-| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | 将实际使用反馈转为版本对照、回归与真实复验 | `scripts/`, `tests/` |
-
-遇到 Skill 漏检、误报或越界时，使用 [技能效果评测](skills/meta/skill-evaluator/SKILL.md) 冻结验收并记录脱敏回执。
-
-## 安装与跨设备同步
-
-从受信任的仓库根目录开始。第一个示例仅安装开源维护 Skill 到 `~/.agents/skills`。请先确认目标客户端会读取该目录。只想试用时可在独立用户目录操作。
-
-### 预览、安装和卸载一个 Skill
-
-在 Bash 中逐步执行。预览不写入目录，也不测试软链权限。看到 `[preserve]` 请先核对同名内容的来源，安装器会保留它。
+Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 19 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
 
 ```bash
+git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
+cd personal-skills
+git rev-parse HEAD
+bash scripts/install.sh --list
 bash scripts/install.sh --dry-run --targets agents open-source-maintainer
+```
+
+Record the commit printed by `git rev-parse HEAD`. To pin a version, replace `<commit>` in `git switch --detach <commit>` with the reviewed SHA in a clean, dedicated clone before installing. Keep the checkout in place. A symlink follows edits to its source. On another machine, check out the same commit and install locally.
+
+The next step creates a directory symlink under `~/.agents/skills`. Confirm that your client scans this directory. If you see `[preserve]` or `Skip unknown skill`, stop and check the name and ownership, even if the command exits successfully. On Windows, see [Copy without symlinks](#copy-without-symlinks).
+
+```bash
 bash scripts/install.sh --targets agents open-source-maintainer
 test -L "$HOME/.agents/skills/open-source-maintainer" && test "$HOME/.agents/skills/open-source-maintainer" -ef skills/engineering/open-source-maintainer
 ```
 
-末行退出 0 表示 Bash 看到指向本仓对应目录的软链。重复安装同一链接会显示 `[skip]`。更新仓库后链接指向新内容。接下来[验收客户端](#验收客户端)。
+A final exit code of 0 confirms that Bash sees the expected link. Repeating the install should print `[skip]`. Next, [check the client](#check-the-client).
 
-**仅在需要撤销安装时**执行以下两条命令。移动或删除仓库前，先在原位置按名卸载。
+### Remove the link
+
+Before moving or deleting the checkout, preview removal from its original location. Check every proposed removal before running the second command.
 
 ```bash
 bash scripts/install.sh --dry-run --uninstall --targets agents open-source-maintainer
 bash scripts/install.sh --uninstall --targets agents open-source-maintainer
 ```
 
-只会移除目标路径与本次选择一致的软链，保留源目录、其他 Skill、普通文件和目录。检查输出中的 `Unlinked` 或保留原因。
+Look for `Unlinked` or a reason the entry was kept. Only links whose literal targets match the selected sources are removed. Ordinary files, directories, unrelated links, and the source stay in place. For a broken link, inspect it with `readlink` and confirm ownership before acting.
 
-### Windows 无软链权限时
+### Copy without symlinks
 
-原生 Git Bash 需要目录软链权限。预览成功后，安装仍可能报 `Operation not permitted`。可以直接停止，或选择独立复制。只在 Git Bash 可见的模拟链接无法证明原生客户端能读取。请勿同时安装多个副本。
+Native Windows directory symlinks require permission. Git Bash can report `Operation not permitted` after a successful preview. A link visible only to Git Bash may be invisible to a native client. Use one copy or one link per skill.
 
-以下为 **Codex 的 PowerShell 示例**，使用 Git 和 Python 3.12。在仓库根目录逐步执行，先确认目标是当前客户端的用户技能目录。其他客户端按其实际扫描路径调整。已有同名目录时，复制会报错并保留原内容。
+This PowerShell example uses Git and Python 3.12 for Codex. Confirm the destination first. The copy stops if that directory already exists. Adjust the path for other clients.
 
 ```powershell
 $skillRoot = Join-Path $HOME '.agents'
 $dest = Join-Path $skillRoot 'skills/open-source-maintainer'
 python -I -B -c "import shutil,sys; shutil.copytree('skills/engineering/open-source-maintainer',sys.argv[1])" "$dest"
-if ($LASTEXITCODE -ne 0) { throw "复制失败，请检查目标目录" }
+if ($LASTEXITCODE -ne 0) { throw "Copy failed. Check the destination." }
 git --no-pager diff --no-index --quiet --no-ext-diff --no-textconv -- skills/engineering/open-source-maintainer "$dest"
-if ($LASTEXITCODE -ne 0) { throw "副本核对失败" }
+if ($LASTEXITCODE -ne 0) { throw "Copy verification failed." }
 python -I -B "$dest/scripts/assess.py" .
 ```
 
-最后一条只读命令应输出 JSON，`local.incomplete` 为空。若复制中断或校验失败，先检查目录归属和差异，不要合并覆盖。副本不会随仓库更新，软链安装器也不会卸载副本。升级或停用时，确认归属后将自己的副本移出扫描目录。升级时重新复制并校验，确认新版本正常后再处理旧副本。
+The last command runs a read-only assessment. In this repository the JSON field `local.incomplete` should be empty. A copy does not track changes and the symlink installer cannot remove it. If copying stops halfway or verification fails, inspect the differences. Move only your own copy outside the scan path, then copy again from a clean checkout and verify it before discarding any backup. To disable a copy, move it outside the scan path.
 
-### 验收客户端
+### Check the client
 
-无论选择哪种方式，都应在目标客户端重新扫描或打开新会话，确认只有一个启用的 `open-source-maintainer` 并核对路径。找不到时先检查客户端实际读取的目录。停用后重新扫描，确认原路径已消失。文件一致和脚本可执行只验证包内容，自动触发效果需另测。
+Rescan or start a new session. Check the source path and confirm that exactly one `open-source-maintainer` is enabled. After removal, rescan and check that the entry is gone. If the client combines project and user sources, inspect its list in the actual working directory. File checks alone cannot show which skill was loaded or whether it ran automatically.
 
-### 其他安装范围
+The installer maps `agents`, `claude`, `codex`, and `trae` to `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, and `~/.trae/skills`. Check the client’s scan paths and invocation policy before choosing a target. [Client notes and recovery instructions (Chinese)](docs/install.md#客户端差异)
+
+## Choose a workflow
+
+| Task | Start with | When to switch |
+| --- | --- | --- |
+| Resolve a requirement | `requirements-clarifier` | Use `technical-proposal-writer` for an RFC or implementation plan once decisions are settled. |
+| Investigate a mismatch | `design-reviewer` | Use `bug-diagnostician` for intermittent failures or competing explanations. |
+| Implement a testable behavior | `test-first-developer` | Use `complexity-reviewer` to decide whether an abstraction is warranted. |
+| Coordinate concurrent work | `session-coordinator` | Use `worktree-coordinator` before editing in a shared worktree. |
+| Reduce recurring rework | `engineering-controls-auditor` | Use `skill-evaluator` for a reproducible skill failure. Use `custom-skill-creator` only after identifying a gap that spans projects. |
+
+Use the [canonical names (naming guide in Chinese)](docs/skill-naming.md#一眼看懂职责) below for installation, verification, and explicit invocation.
+
+## Skill catalog
+
+The five categories describe where skills live. [Profiles](#check-an-installation) group them by role and can span categories. Linked instructions may be in Chinese.
+
+### 1. `engineering/` — Engineering and coordination
+| Skill | Purpose | Resources |
+| --- | --- | --- |
+| [`requirements-clarifier`](skills/engineering/requirements-clarifier/SKILL.md) | Challenge assumptions before implementation with a Fast, Standard, or Deep review. | `references/`, `assets/`, `scripts/` |
+| [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | Compare possible causes of intermittent failures and performance regressions. | `SKILL.md` |
+| [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | Use TDD to test, implement, and refactor one observable behavior at a time. | `SKILL.md` |
+| [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | Apply a seven-step checklist to find the simplest change that meets the need. | `SKILL.md` |
+| [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | Compare a design with the implementation and verify changes when authorized. | `SKILL.md` |
+| [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | Check overlapping file, line, or symbol claims in a shared worktree. | `scripts/`, `tests/` |
+| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | Inspect active sessions and hand off work across worktrees. | `scripts/`, `tests/` |
+| [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Assess readiness for public release and review documentation, governance, CI, and maintenance. | `SKILL.md` + [Assessment guide (Chinese)](skills/engineering/open-source-maintainer/references/project-assessment.md) |
+| [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | Audit engineering controls, prioritize gaps, and verify improvements with targeted checks. | `references/`, `assets/` |
+
+### 2. `frontend-qa/` — Frontend quality and performance
+| Skill | Purpose | Resources |
+| --- | --- | --- |
+| [`js-ts-reviewer`](skills/frontend-qa/js-ts-reviewer/SKILL.md) | Review JavaScript and TypeScript types, external inputs, async code, and coupling. | `SKILL.md` |
+| [`web-performance-optimizer`](skills/frontend-qa/web-performance-optimizer/SKILL.md) | Measure web performance, isolate a change, and compare the results. | `scripts/`, `references/`, `assets/`, `tests/` |
+| [`ui-screenshot-comparator`](skills/frontend-qa/ui-screenshot-comparator/SKILL.md) | Locate visual differences in two screenshots of the same UI state. | `scripts/`, `references/`, `assets/`, `tests/` |
+
+### 3. `git-workflow/` — Git workflows
+| Skill | Purpose | Resources |
+| --- | --- | --- |
+| [`single-commit-rebaser`](skills/git-workflow/single-commit-rebaser/SKILL.md) | Rebase a single commit with a local backup ref and safeguards for uncommitted work. **Manual only.** | `SKILL.md` |
+| [`fast-forward-synchronizer`](skills/git-workflow/fast-forward-synchronizer/SKILL.md) | Fast-forward from the configured upstream while preserving local edits. **Manual only.** | `tests/` |
+| [`worktree-change-classifier`](skills/git-workflow/worktree-change-classifier/SKILL.md) | Classify staged, conflicting, and uncertain changes read-only. Optionally export NUL-delimited paths. | `scripts/`, `tests/` |
+
+### 4. `writing/` — Writing
+| Skill | Purpose | Resources |
+| --- | --- | --- |
+| [`technical-proposal-writer`](skills/writing/technical-proposal-writer/SKILL.md) | Write and review technical designs, RFCs, ADRs, and implementation plans. | `references/` |
+| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | Draft concise updates and review comments without sending them. | `SKILL.md` |
+
+### 5. `meta/` — Skill creation and evaluation
+| Skill | Purpose | Resources |
+| --- | --- | --- |
+| [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | Turn repeatable processes into portable skills with focused instructions and supporting files. | `references/`, `assets/`, `scripts/`, `requirements.txt` |
+| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | Compare versions, replay regressions, and confirm results in later work. | `scripts/`, `tests/` |
+
+For a missed trigger, false positive, or action beyond scope, use [skill-evaluator (Chinese)](skills/meta/skill-evaluator/SKILL.md) to define the evaluation criteria before comparing versions. Keep evidence local and redact examples before sharing.
+
+## Other installation options
+
+Choose one example. Run with `--dry-run` first. The full catalog and the Git category include the two manual skills. Multiple scan paths can expose duplicates.
 
 ```bash
-# 查看全部可用分类与 Skill
-./scripts/install.sh --list
-
-# 安装全部 Skill 到 ~/.agents/skills（默认扁平软链，兼容主流客户端）
+# Link all skills into ~/.agents/skills (flat layout)
 ./scripts/install.sh
 
-# 按分类安装到多个客户端
+# Link selected categories for multiple clients
 ./scripts/install.sh --targets agents,claude,codex --category engineering,git-workflow
 
-# 仅安装指定 Skill
+# Link only the named skills
 ./scripts/install.sh --targets agents,codex requirements-clarifier complexity-reviewer js-ts-reviewer
 ```
 
-整库安装后，可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对所有入口和内容版本。只验证目录，实际触发须在目标客户端确认。脚本不修改安装目录。
+## Check an installation
 
-### 按角色核验
+For the read-only Python checks, use Python 3.12 and PyYAML 6.0.3 in a virtual environment. Use `python` in place of `python3` if needed. The first command installs a dependency in the active environment.
 
-共享目录可先选 `personal` 两项。研发目录按需加 `engineering`、`coordination`、`frontend`、`governance` 或 `maintainer`。`manual-git` 仅限明确调用，无法核实宿主支持时保留为按路径读取的本地工具。完整分组见 [分组清单](scripts/skill_profiles.py)。
+```bash
+python3 -m pip install PyYAML==6.0.3
+python3 -B scripts/skill_profiles.py --skill open-source-maintainer --installed "$HOME/.agents/skills"
+```
+
+Expect `count` to be 1 with a `version` fingerprint. A missing skill or a version mismatch returns 2. The fingerprint excludes hidden files, cache directories such as `__pycache__`, logs, and symlinks inside the skill. Check the commit, line endings, and local changes before replacing anything. After an interrupted installation, inspect each target and retry only the missing entries.
+
+The [profile list](scripts/skill_profiles.py) includes `personal` (two skills), `engineering`, `coordination`, `frontend`, `governance`, `maintainer`, and `manual-git` (explicit invocation only). The first command lists the skills in two profiles. Run the second only for a directory intended to contain exactly the two `personal` skills from this catalog.
 
 ```bash
 python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-只检查一个入口时，用 `--skill open-source-maintainer` 代替 `--profile personal`。重复同类选择器会取并集，两种都省略时列出全部。安装核验只读，逐项比较完整技能的版本指纹。`--exact` 还核对该目录的其他一级入口是否意外暴露本仓库技能，包括同名别名和遗留的旧名副本。客户端会合并多个来源时，还要在各自的实际工作目录检查最终可见列表。
+Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 19 versions and prints a routing exercise. These checks leave the installation unchanged.
 
-## 质量准入门禁
+## Repository layout
 
-在仓库根目录按[本地门禁指南](docs/admission-gate.md#三本地运行门禁)准备 Python 3.12、Bash 和 Node.js 22。复验 PR 时先做[可信基线检查](docs/admission-gate.md#pr-基线复验)，核对[实际测试版本](docs/admission-gate.md#核对实际测试版本)，再执行[完整质量检查](docs/admission-gate.md#完整质量检查)。
+```text
+personal-skills/
+├── README.md
+├── README.zh-CN.md
+├── docs/
+│   ├── skill-naming.md           # Naming conventions
+│   ├── install.md                # Pinned installs and recovery
+│   ├── admission-gate.md         # Admission requirements
+│   ├── control-partition.md      # Protected paths and risk levels
+│   └── skill-evals.md            # Behavioral evaluation
+├── scripts/
+│   ├── skill_eval.py             # Blind selection and version checks
+│   ├── skill_profiles.py         # Profiles and installation checks
+│   ├── benchmark.py              # Paired CLI benchmarks
+│   ├── gate.py                   # Skill quality checks
+│   ├── meta_gate.py              # PR governance checks
+│   └── install.sh                # Link all skills, a category, or a selection
+├── tests/                       # Gate and installer regression tests
+├── .github/workflows/
+│   └── skill-gate.yml            # CI workflow
+└── skills/
+    └── <category>/
+        └── <skill-name>/
+            ├── SKILL.md          # Required metadata and instructions
+            ├── references/       # Optional guides and checklists
+            ├── scripts/          # Optional scripts and tests
+            └── assets/           # Optional templates and assets
+```
 
-`python3 -B scripts/gate.py --strict` 覆盖结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内 Python、Node.js 测试。CI 在同一运行器上用 `--jobs 2 --timings` 记录套件耗时。仓库级回归、安装器与 Bash 测试单独运行。行为验收见[行为评测](docs/skill-evals.md)。
+## Quality checks
 
-如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
+Use Bash, Python 3.12, and Node.js 22. In a clean virtual environment with a trusted checkout, run the following from the repository root.
 
-## 验证实际收益
+```bash
+python3 -m pip install PyYAML==6.0.3 -r skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
+python3 -B scripts/gate.py --strict --jobs 2 --timings
+```
 
-[行为评测与基准](docs/skill-evals.md)给出离线盲评、三组对照和完整 CLI 复测方法。可在隔离环境中按任务选择以下入口。
+The strict gate checks structure, sensitive patterns, script syntax, CLI smoke tests, and Python and Node.js tests inside skills. CI records timings with two workers. Repository tests, installer tests, and skill Bash tests run separately. For a PR, check the diff with the **base revision** of the meta-gate before running candidate code, and verify the merge preview. [Local setup (Chinese)](docs/admission-gate.md#三本地运行门禁) · [Base check (Chinese)](docs/admission-gate.md#pr-基线复验) · [Tested revision (Chinese)](docs/admission-gate.md#核对实际测试版本) · [Full checks (Chinese)](docs/admission-gate.md#完整质量检查)
 
-- 只查看会话时，使用 `list_active_sessions.sh --read-only`，保留原自动回收模式。
-- 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
-- 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，磁盘产物保持不变。
-- 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
+For private patterns, add one regular expression per line to the ignored file `.gate-denylist.local.txt` at the repository root. The gate reads it locally.
 
-## 方法来源
+## Evaluate behavior
 
-疑难诊断、测试先行、分开评审需求和工程质量等做法参考了 [Matt Pocock 的 Skills](https://github.com/mattpocock/skills) 和 [AI Hero 的任务导航](https://www.aihero.dev/skills)。本库按自己的授权边界、门禁和验收方式编写。
+[Evaluation and benchmarks (Chinese)](docs/skill-evals.md) cover blind selection, comparisons without a skill and with two versions, and paired CLI runs. Test in isolation. Score selection, observed loading, and actual behavior separately. Mark unobserved results as unknown.
 
-## 平台支持矩阵
+- Use `list_active_sessions.sh --read-only` to inspect sessions without reclaiming expired entries.
+- Use `bucket.py REPO` for read-only classification. Uncertain paths remain pending review.
+- Use `--summary` with the screenshot comparator for a short result and full report fingerprint. The tool still writes the full set of artifacts.
+- For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
 
-| 平台 | 质量门禁 (`scripts/gate.py`) | Skill 软链安装 (`scripts/install.sh`) | `ui-screenshot-comparator` | `web-performance-optimizer` | `worktree-coordinator` / `session-coordinator` |
+## Platform notes
+
+Use Python 3.12 for the [locked screenshot dependencies](skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt). The pinned SciPy version requires at least 3.12. The table describes tool support, not a CI run on every platform.
+
+| Platform | Quality gate (`scripts/gate.py`) | Symlinks (`scripts/install.sh`) | `ui-screenshot-comparator` | `web-performance-optimizer` | `worktree-coordinator` / `session-coordinator` |
 | --- | --- | --- | --- | --- | --- |
-| **macOS** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
-| **Linux** | 完整支持 | 完整支持 | 完整支持 (Python 3.11+) | 完整支持 (Node 18+ & Playwright) | 完整支持 |
-| **Windows (WSL)** | 完整支持 | 完整支持 | 完整支持 | 完整支持 | 完整支持 |
-| **Windows 原生** | 支持 Python 门禁（优先用 Git Bash 校验 `.sh`） | 需要原生软链权限，可[独立复制](#windows-无软链权限时) | 完整支持 | 完整支持 | 占用表使用原生 Python `msvcrt` 文件锁，会话脚本需要 Git Bash |
+| **macOS** | Supported | Supported | Supported (Python 3.11+) | Supported (Node 18+ & Playwright) | Supported |
+| **Linux** | Supported | Supported | Supported (Python 3.11+) | Supported (Node 18+ & Playwright) | Supported |
+| **Windows (WSL)** | Supported | Supported | Supported | Supported | Supported |
+| **Native Windows** | Python gate and Git Bash for shell checks | Requires permission or [use a copy](#copy-without-symlinks) | Supported | Supported | Python `msvcrt` locks for claims, Git Bash for sessions |
 
-## 第三方名称与商标声明
+## Contributing and security
 
-本仓库文档中提及的第三方产品、工具与服务名称（包括但不限于 Claude Code、Codex、OpenCode、Trae、GitHub、Playwright、Figma、React、Webpack、Rspack 等）均归其各自所有者所有，仅用于兼容性与技术场景说明，不代表任何官方背书或关联关系。
+- Start with the [issues](https://github.com/5102a/personal-skills/issues) and [pull requests](https://github.com/5102a/personal-skills/pulls). For a bug, include a sanitized example, the commit, and expected and actual results. See the [contribution guide (Chinese)](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+- Scripts run locally with your permissions. Review the code and inputs first. Keep credentials, private paths, internal domains, and raw logs out of public reports.
+- Report vulnerabilities and exposed secrets [privately](SECURITY.md). Security support covers the latest `main` only.
 
-## 贡献与安全
+## Credits and license
 
-- 反馈问题、提出需求、跟进复验与 PR 约定见 [`CONTRIBUTING.md`](CONTRIBUTING.md)
-- 行为准则见 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)
-- 安全漏洞私密上报方式见 [`SECURITY.md`](SECURITY.md)
+The debugging, test-first, and review workflows draw on [Matt Pocock’s Skills](https://github.com/mattpocock/skills) and [AI Hero’s task guide](https://www.aihero.dev/skills). This project defines its own permissions, quality gates, and acceptance criteria.
 
-## License
+Third-party names and trademarks belong to their owners. References describe compatibility or use and imply no endorsement or affiliation.
 
-本项目基于 [MIT License](LICENSE) 开源。
+[MIT License](LICENSE)
