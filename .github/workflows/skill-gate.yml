@@ -39,7 +39,7 @@ jobs:
           python3 -I -B "$base_gate" --repo "$GITHUB_WORKSPACE" --base "$PR_BASE_SHA" --head "$PR_HEAD_SHA"
 
       - name: Test PR reviewer offline
-        run: python3 -I -B -m unittest discover -s .github/scripts -p test_pr_agent_review.py
+        run: python3 -I -B -m unittest discover -s .github/scripts -p "test_pr_agent_*.py"
 
       - name: Set up Node
         uses: actions/setup-node@v4
