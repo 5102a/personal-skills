@@ -31,6 +31,9 @@ from pathlib import Path
 
 # The portable creator and this gate enforce the same Skill contract.
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from skill_contracts import check_local
+sys.path.pop(0)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/meta/custom-skill-creator/scripts"))
 from validate_skill import guidance_issues, invalid_resource_links, is_draft, parse_frontmatter, validate_name
 sys.path.pop(0)
@@ -484,6 +487,8 @@ def main() -> int:
             check_python(script_file, rel_posix, errors)
 
     check_indexes(repo, discovered, errors)
+    for issue in check_local(repo):
+        errors.append(f"L1 [.harness/skills.json]: {issue}")
 
     # L3: Import & CLI --help smoke checks for key Python scripts under skills/
     for rel_cli, posix_only in KEY_PYTHON_CLIS:

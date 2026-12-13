@@ -34,6 +34,8 @@
 5. **内部链接完整**：检查 `SKILL.md` 与 `references/` 内各级 Markdown 文件中的相对链接。链接相对于所在文件的目录解析，目标必须存在于当前 Skill 目录内。入口文件也检查反引号中明确指向 `references/`、`scripts/`、`assets/` 的文件引用。围栏代码块不参与检查。未填写的已知脚手架占位内容会被拒绝。
 6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 和 `README.zh-CN.md` 的对应分类表首列各登记一次，保留两版各自的清单标题、分类标题及三列表头和分隔行，规范名与相对路径大小写都要匹配。语言切换放在一级标题下首个非空正文行且在前八行内，英文页用 `[简体中文](README.zh-CN.md)`，中文页用 `[English](README.md)`，可并列当前语言。注释和代码示例不算入口。
 
+7. **项目接入契约**：[四项固定版本](../.harness/skills.json)须匹配仓内实际目录，指引和检查入口须指向项目内的有效文件。用 `python -I -B scripts/skill_contracts.py impact .` 离线定位变更。客户端加载和实际行为另行复验。
+
 ### Layer 2：脱耦与安全脱敏门禁（Hard Fail）
 
 检查范围为 Skill 目录中的可扫描文本。规则检出后报告位置与规则名称。发布前仍需审查其他文件、二进制资源与未命中内容。
@@ -115,9 +117,10 @@ git rev-parse HEAD 'HEAD^{tree}'
 
 ### 完整质量检查
 
-在隔离的 Python 3.12 环境中使用 Bash。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
+在隔离的 Python 3.12 环境中使用 Bash。下面额外模拟主线清单导出，结果留在本次临时目录。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
 
 ```bash
+RUNNER_TEMP="$(mktemp -d)" || exit 1
 (
 set -euo pipefail
 lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
@@ -136,8 +139,11 @@ shopt -s nullglob
 for test_script in skills/*/*/tests/test_*.sh; do
   bash "$test_script"
 done
+python3 -I -B scripts/skill_contracts.py manifest > "$RUNNER_TEMP/skill-versions.json"
 )
 ```
+
+仅主线推送检查成功后，现有 `gate` 作业上传 `skill-versions`，内含 `skill-versions.json`。对照实际运行的提交核验 `source_commit`。清单只列规范名和目录指纹，不能作为安装、实际加载或评审结论。PR 和手动运行不上传。
 
 CI 在同一台运行器上用 `--jobs 2` 并行执行独立的 Python 测试目录。每个目录仍在自己的进程中完整发现和运行。脚本测试、Node.js 测试与其余步骤保持原顺序。新增测试请隔离临时目录、端口和用户状态。省略该参数或用 `--jobs 1` 可串行复查。
 
