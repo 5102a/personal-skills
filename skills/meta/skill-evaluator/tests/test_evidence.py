@@ -383,3 +383,90 @@ class EvidenceTest(unittest.TestCase):
                                  {"count": 2, "sum": 5 if row["arm"] == "baseline" else 3})
         for row in (old, new):
             self.assertEqual(row["matched_versions"]["tokens"], {"count": 0, "sum": None})
+
+    def test_efficiency_is_matched_per_measure_and_task(self):
+        for task in ("a", "b", "c"):
+            self.task("none", task, "pass", task + " control")
+            self.version("old")
+            costs = ("--cost-nanousd", "44058") if task == "a" else ()
+            self.task("baseline", task, "pass", task + " old", "--corrections", "1",
+                      "--interventions", "1", "--rework-rounds", "2", *costs)
+            self.version("new")
+            costs = ("--cost-nanousd", "0") if task == "b" else ()
+            self.task("candidate", task, "unknown" if task == "b" else "pass", task + " new",
+                      "--interventions", "0", "--rework-rounds", "0", *costs)
+        groups = {g["arm"]: g for g in self.invoke("stats", "--paired-only")["groups"]}
+        old, new = groups["baseline"], groups["candidate"]
+        missing = {"count": 0, "sum": None}
+        self.assertEqual(old["cost_nanousd"], {"count": 1, "sum": 44058})
+        self.assertEqual(new["cost_nanousd"], {"count": 1, "sum": 0})
+        for group in (old, new):
+            self.assertEqual(group["matched_versions"]["cost_nanousd"], missing)
+            self.assertEqual(group["matched"]["rework_rounds"], missing)
+        for group, rework, successes in ((old, 6, 0), (new, 0, 2)):
+            self.assertEqual(group["matched_versions"]["rework_rounds"], {"count": 3, "sum": rework})
+            self.assertEqual(group["matched_versions"]["unattended_pass"], {"count": 2, "sum": successes})
+        self.assertEqual(groups["none"]["unattended_pass"], missing)
+
+    def test_efficiency_legacy_read_retry_and_privacy(self):
+        old = ("baseline", "first", "pass", "old receipt", "--corrections", "0")
+        row = self.task(*old)
+        path = self.context / "skill-evolution" / "evidence.sqlite3"
+        before = path.read_bytes()
+        legacy, = self.invoke("stats")["groups"]
+        self.assertEqual(legacy["cost_nanousd"], {"count": 0, "sum": None})
+        self.assertEqual(legacy["unattended_pass"], {"count": 0, "sum": None})
+        self.assertEqual(path.read_bytes(), before)
+        args = ("candidate", "second", "pass", "private scope change", "--scope-changes", "1",
+                "--interventions", "1", "--cost-nanousd", "70")
+        added = self.task(*args)
+        self.assertEqual(self.task(*args), added)
+        self.task(*args[:-1], "71", ok=False)
+        self.assertEqual(self.task(*old), row)
+        groups = {g["arm"]: g for g in self.invoke("stats")["groups"]}
+        self.assertEqual(groups["baseline"], legacy)
+        new = groups["candidate"]
+        self.assertEqual(new["scope_changes"], {"count": 1, "sum": 1})
+        self.assertEqual(new["unattended_pass"], {"count": 1, "sum": 0})
+        self.assertEqual(new["cost_nanousd"], {"count": 1, "sum": 70})
+        self.assertEqual((new["fail"], new["corrections"]["sum"], new["rework_rounds"]["sum"]),
+                         (0, None, None))
+        self.assertFalse(self.status())
+        self.assertNotIn(b"private scope change", path.read_bytes())
+
+    def test_efficiency_rejects_inconsistent_counts_and_version_drift(self):
+        for flag in ("--corrections", "--scope-changes"):
+            self.task("none", "trial", "pass", "control", "--interventions", "0", flag, "1", ok=False)
+        for bad in ("-1", "0.1", str(2**63)):
+            self.task("none", "trial", "pass", "control", "--cost-nanousd", bad, ok=False)
+        self.task("none", "trial", "pass", "control", "--expected-version", "0" * 64, ok=False)
+        self.assertFalse(self.context.exists())
+        version = self.task("baseline", "a", "pass", "old")["version"]
+        self.task("baseline", "b", "pass", "still old", "--expected-version", version)
+        (self.skill / "references").mkdir()
+        (self.skill / "references" / "rule.md").write_bytes(b"new rule")
+        self.task("baseline", "c", "pass", "unexpected", "--expected-version", version, ok=False)
+        group, = self.invoke("stats")["groups"]
+        self.assertEqual(group["total"], 2)
+
+    def test_field_recurrence_requires_verified_version_and_new_field_evidence(self):
+        self.record("observe", "fail", "issue")
+        self.record("replay", "fail", "old red")
+        self.version("B")
+        version = self.record("replay", "pass", "green")["version"]
+        self.version("C")
+        self.record("followup", "pass", "another version")
+        self.version("B")
+        self.record("followup", "pass", "green", ok=False)
+        self.assertEqual(self.status()[0]["field"], {})
+        self.record("followup", "unknown", "blocked")
+        self.record("followup", "pass", "fixed")
+        self.record("replay", "pass", "another replay")
+        self.record("followup", "pass", "still fixed")
+        self.record("observe", "fail", "recurred")
+        self.record("observe", "fail", "another failure before next fix")
+        case, = self.invoke("status", "--summary")["cases"]
+        self.assertEqual(case["state"], "needs_change")
+        self.assertEqual(case["field"], {version: {
+            "pass": 2, "fail": 1, "unknown": 1, "rechecks": 2, "recurrences": 1,
+        }})

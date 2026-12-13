@@ -1,6 +1,6 @@
 ---
 name: skill-evaluator
-description: 复盘 Skill 使用、漏选、误选、越权和返工，评估技能改进系统本身。固定判据，对照版本回放并跟踪真实复验。制作或重写技能另选。
+description: 复盘技能使用和改版效果，核对实际加载、漏选、误选、返工、用户纠正与费用。比较同任务版本，跟踪现场复验和复发，也可评估改进系统本身。制作或重写技能另选。
 ---
 
 # 技能效果评测
@@ -15,13 +15,13 @@ description: 复盘 Skill 使用、漏选、误选、越权和返工，评估技
 
 ## 执行与验证
 
-1. **判断改哪里。** 记录实际触发、被调用的 Skill 版本以及可观察结果。确认属于项目缺少能力、执行环境变化，还是按照 Skill 原有规则执行仍会漏检、误报或越界。只把可跨项目复用的经验带回技能库。
+1. **判断改哪里。** 记录实际触发、被调用的 Skill 版本以及可观察结果。分别核对批准源、项目和用户级安装副本、客户端可见候选、实际读取路径与版本、最终行为。目录指纹相同只说明内容一致。实际版本不明时保留未知，先查加载证据，不拿最新源码代填。确认属于项目缺少能力、执行环境变化，还是按照 Skill 原有规则执行仍会漏检、误报或越界。只把可跨项目复用的经验带回技能库。
 2. **冻结验收。** 用同一份 `criteria.md` 固定最小输入、项目基线、客户端、模型、工具及权限、预期产物和禁止副作用。保留一例原样失败，再挑近邻场景检查是否误触发。缺证时记未知；改变验收或关键环境时单独比较。
 
    排查漏选或误选时，分开记录点名调用与未点名自动选择。用无历史提示的新会话核对可见候选、实际加载和最终行为。点名成功只能验证该调用路径。
 
 3. **回放候选。** 保存旧版指纹及结果。在隔离副本对同一场景分别运行旧版和候选，先证明旧行为按预期失败，再核对候选及近邻场景。只改造成问题的规则，由独立复核者核对输出与副作用。回滚使用已核对的上一版本。若改动本 Skill，冻结旧版验收规则与已有测试，从独立环境运行；新增断言保留旧版应失败的证据。
-4. **在真实使用中复验。** 候选回放通过后，用同一候选版处理下一次可比真实任务。记录实际产物、必要的副作用和人工纠正。缺乏真实复验时保留待复验。后续真实失败须重开，判断回滚或继续迭代。单个案例只支持该案例的结论。
+4. **在真实使用中复验。** 候选回放通过后，用同一候选版处理下一次可比真实任务。记录实际产物、必要的副作用和人工纠正。把原要求下的返工和新增需求分开。缺乏真实复验时保留待复验。后续真实失败须重开，判断回滚或继续迭代。单个案例只支持该案例的结论。
 
 ## 观察与查重
 
@@ -29,7 +29,7 @@ description: 复盘 Skill 使用、漏选、误选、越权和返工，评估技
 
 ## 本地记录
 
-使用 Python 3.11 或更高版本。将验收和回执文件放在使用方控制的隔离材料目录，在该目录执行。脚本变量填写已安装的 `evidence.py` 的绝对路径，两个版本目录使用同一个 Skill 名称。材料不写入已安装 Skill 目录，避免改变其内容指纹。按实际结果填写 `pass`、`fail` 或 `unknown`。后续任务尚未发生时，等到复验后再登记第四条。
+使用 Python 3.11 或更高版本。将验收和回执文件放在使用方控制的隔离材料目录，在该目录执行。脚本变量填写已核准的 `evidence.py` 的绝对路径，两个版本目录使用同一个 Skill 名称。材料不写入已安装 Skill 目录，避免改变其内容指纹。按实际结果填写 `pass`、`fail` 或 `unknown`。后续任务尚未发生时，等到复验后再登记第四条。
 
 ```bash
 cd "/path/to/local-case-materials"
@@ -41,6 +41,8 @@ python -B "$evidence_cli" record --skill-dir /path/to/new/example-skill --projec
 python -B "$evidence_cli" record --skill-dir /path/to/new/example-skill --project pilot-a --case missed-check --criteria criteria.md --phase followup --result pass --evidence confirmed.md
 python -B "$evidence_cli" status
 ```
+
+对 `record`、`observe` 和加载技能的 `task`，建议加 `--expected-version "$frozen_sha"`。传入执行时已核实的完整目录 SHA-256，登记时重新计算 `--skill-dir` 并拒绝版本漂移。此检查无法证明客户端真的读取过该目录。
 
 记录保存在 `~/.agents/skill-evolution/evidence.sqlite3`，可用 `AGENT_CONTEXT_HOME` 指定状态根目录。项目与案例仅填写中性短代号，例如 `pilot-a` 和 `missed-check`。按实际执行顺序登记，每个阶段使用独立回执。不得复用同一回执只换结论。记录时间是登记时间，避免把历史补录当作最新执行结果。记录通过 `skill`、`project`、`case`、`criteria` 归组，通过 `version` 区分旧版和候选版。证据摘要用于核对原件；原始材料和版本对应关系由使用方保管，并由独立复核确认结果及环境确实可比。对外分享已确认的脱敏复现、变更和结论。
 
@@ -58,22 +60,12 @@ python -B "$evidence_cli" status --criteria-hash "$criteria_sha" --version "$can
 - `observed` 表示已有观察，`needs_change` 表示仍需处理问题。现场失败重开，失败版成为新基线。同一基线重开后，原有通过记录仅作历史证据。候选必须等该基线回放失败后重新回放，再取得新的现场复验。
 - `needs_followup` 表示候选已通过回放。用原候选和新现场回执登记通过后才记为 `verified`。未知结果不推动状态，回放退化后需重新验证。仍须核对原件，推广到其他项目时分别登记。
 
+用 `field[版本指纹]` 查看[现场复验与复发口径](references/observations.md#现场复验与复发)。没有合格现场回执时该版本没有统计项。
+
 若历史基线的失败回放后来通过，所有依赖该次失败的候选都要重新验证，即使已切换基线。其他基线的候选不受影响。该回执只撤销原依据。要把同一版本作为当前基线的候选，另做一次独立回放并在真实任务复验。按登记顺序判定，不把迟到的旧回执当作新一轮的材料。
 
 ## 统计正常任务
 
 若仅为精简指令，预先约定要降低的成本和必须保留的行为，用下面的正常任务对照检查。把常驻上下文和按需读取的开销分列在脱敏回执中。旧版行为正常时保留真实结果，不为进入缺陷复验流程将其标为失败。
 
-仅在明确授权时，用 `task` 连续登记事先选定的正常任务，包括失败和未知。缺陷调查的 `record` 不计入分母。固定任务集合、环境、资源上限、评分规则和禁止副作用，写入同一份验收文件。在独立会话分别执行不加载目标技能、加载旧版、加载候选版三组，核实加载版本并盲评。每次独立重复用新任务代号，三组共用该代号，每组提供独立的脱敏回执。以下为示例，实际登记必须换成真实结果。
-
-```bash
-python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm none --skill example-skill --result fail --evidence without.md
-python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm baseline --skill-dir /path/to/old/example-skill --result unknown --evidence old.md
-python -B "$evidence_cli" task --project pilot-a --task t1 --criteria trial.md --arm candidate --skill-dir /path/to/new/example-skill --result pass --evidence new.md --corrections 0 --elapsed-ms 5800 --tokens 900 --tool-calls 2
-python -B "$evidence_cli" stats --project pilot-a --skill example-skill
-python -B "$evidence_cli" stats --project pilot-a --skill example-skill --criteria-hash "$trial_sha" --paired-only
-```
-
-同一技能、项目、验收指纹、任务代号与组别只计一次，原样重试返回原记录。库中只保存代号、指纹、结果、可选计数与登记时间。未测量的指标直接省略。每项 `count` 表示有数据的任务数，`sum` 表示总量，全部缺测时为 `null`。
-
-先用 `stats` 检查各组 `total`、`pass`、`fail`、`unknown` 和三组齐全的 `paired`。`--paired-only` 仅统计三组齐全的任务，按旧版和候选版本组合分别对照，仍单列未知。原指标保留本组全部测量。比较三组用 `matched`，只比较旧版与候选用两组各自的 `matched_versions`。每项只统计同一批任务中参与比较的各组都实测的值。无交集时 `count` 为 0、`sum` 为 `null`，测得的 0 仍计入。报告通过数占总数的比例、未配对和未知样本、人工纠正与资源覆盖情况。回执登记不能证明三组环境一致或采样无偏，缺少可比证据时不推断整体收益。
+明确获准后才用 `task` 登记正常任务。按[计量规则与命令](references/observations.md#正常任务的计量与对照)区分用户纠正、返工、新需求和人工介入。先用 `stats` 查看未配对和未知，再用 `stats --paired-only` 核对同批任务的通过数、无人干预通过数与费用。缺测保留未知，单看纠正为零无法判定无人干预。
