@@ -117,9 +117,10 @@ git rev-parse HEAD 'HEAD^{tree}'
 
 ### 完整质量检查
 
-在隔离的 Python 3.12 环境中使用 Bash。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
+在隔离的 Python 3.12 环境中使用 Bash。下面额外模拟主线清单导出，结果留在本次临时目录。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
 
 ```bash
+RUNNER_TEMP="$(mktemp -d)" || exit 1
 (
 set -euo pipefail
 lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
@@ -138,8 +139,11 @@ shopt -s nullglob
 for test_script in skills/*/*/tests/test_*.sh; do
   bash "$test_script"
 done
+python3 -I -B scripts/skill_contracts.py manifest > "$RUNNER_TEMP/skill-versions.json"
 )
 ```
+
+仅主线推送检查成功后，现有 `gate` 作业上传 `skill-versions`，内含 `skill-versions.json`。对照实际运行的提交核验 `source_commit`。清单只列规范名和目录指纹，不能作为安装、实际加载或评审结论。PR 和手动运行不上传。
 
 CI 在同一台运行器上用 `--jobs 2` 并行执行独立的 Python 测试目录。每个目录仍在自己的进程中完整发现和运行。脚本测试、Node.js 测试与其余步骤保持原顺序。新增测试请隔离临时目录、端口和用户状态。省略该参数或用 `--jobs 1` 可串行复查。
 

@@ -6,6 +6,8 @@ import sys
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import skill_contracts as contracts
@@ -125,3 +127,17 @@ class ContractTest(unittest.TestCase):
         self.assertTrue((link / "guide.md").is_file())
         self.write({**self.good, "guide": "linked/guide.md"})
         self.assert_invalid()
+
+    def test_only_successful_main_pushes_export_the_checked_manifest(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/skill-gate.yml").read_bytes())
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        steps = workflow["jobs"]["gate"]["steps"]
+        export, upload = steps[-2:]
+        for step in (export, upload):
+            self.assertEqual(step["if"], "github.event_name == 'push' && github.ref == 'refs/heads/main'")
+            self.assertFalse(step.get("continue-on-error"))
+        self.assertEqual(export["run"], 'python3 -I -B scripts/skill_contracts.py manifest > "$RUNNER_TEMP/skill-versions.json"')
+        self.assertRegex(upload["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+        self.assertEqual(upload["with"]["name"], "skill-versions")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/skill-versions.json")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
