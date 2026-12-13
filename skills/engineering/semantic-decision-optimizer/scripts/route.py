@@ -180,6 +180,35 @@ def step(spec, replies=(), *, first_only=False):
         return decision("review", str(exc))
 
 
+# The host confirms that this relative order fits the requested deliverables.
+MAINTENANCE = {
+    "bug-diagnostician": "Investigate the root cause of an intermittent or unclear failure",
+    "design-reviewer": "Review or critique a proposed technical design",
+    "test-first-developer": "Begin implementation with failing tests (test-driven development)",
+    "technical-proposal-writer": "Draft a technical proposal or RFC",
+}
+
+
+def maintenance(data, replies=()):
+    """One advisory batch for an approved, ordered maintenance bundle."""
+    if (not isinstance(data, dict) or set(data) != {"task", "available", "approved", "ordered_bundle"}
+            or not text(data["task"]) or data["approved"] is not True
+            or data["ordered_bundle"] is not True):
+        return decision("review", "scope")
+    names = data["available"]
+    if (not isinstance(names, list) or not 2 <= len(names) <= len(MAINTENANCE)
+            or not all(text(name) and name in MAINTENANCE for name in names)
+            or len(set(names)) != len(names) or len(replies) > 1):
+        return decision("review", "check_candidates_or_receipts")
+    priority = [name for name in MAINTENANCE if name in names]
+    candidates = [dict(id=name, description=MAINTENANCE[name], after=priority[:priority.index(name)])
+                  for name in names]
+    result = step(dict(task=data["task"], candidates=candidates), replies, first_only=True)
+    if result["status"] in ("stop", "preview") and len(result["selected"]) < 2:
+        return decision("review", "incomplete_bundle")
+    return result
+
+
 def unique_object(pairs):
     obj = dict(pairs)
     if len(obj) != len(pairs):
@@ -189,7 +218,10 @@ def unique_object(pairs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--first-only", action="store_true",
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--maintenance", action="store_true",
+                       help="preview one approved multi-skill maintenance request")
+    modes.add_argument("--first-only", action="store_true",
                         help="preview the ordered first round without proposing a follow-up")
     parser.add_argument("spec", type=Path)
     parser.add_argument("replies", type=Path, nargs="*")
@@ -197,7 +229,8 @@ def main():
     try:
         spec, *replies = [json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_object)
                           for path in [args.spec, *args.replies]]
-        print(json.dumps(step(spec, replies, first_only=args.first_only), allow_nan=False))
+        result = maintenance(spec, replies) if args.maintenance else step(spec, replies, first_only=args.first_only)
+        print(json.dumps(result, allow_nan=False))
     except (OSError, ValueError, OverflowError) as exc:
         parser.error(str(exc))
 

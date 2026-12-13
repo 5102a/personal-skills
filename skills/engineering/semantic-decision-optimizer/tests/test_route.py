@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from route import step
+from route import maintenance, step
 
 
 def receipt(plan, *answers):
@@ -19,6 +19,38 @@ def receipt(plan, *answers):
             "items": [{"id": item["id"], "status": "ok", "advice": "assist", "needs_review": False,
                        "receipts": [{"wave": 1, "status": "ok", "cost_usd": 0, "elapsed_ms": 9}],
                        "results": results}]}
+
+
+class MaintenanceTest(unittest.TestCase):
+    def setUp(self):
+        self.data = dict(task="查清偶发重复后先补失败测试再修复。", approved=True,
+                         ordered_bundle=True, available=["test-first-developer", "bug-diagnostician"])
+
+    def test_scoped_single_batch(self):
+        plan = maintenance(self.data)
+        self.assertEqual(plan["status"], "ask")
+        item, = plan["arguments"]["items"]
+        self.assertEqual(len(item["questions"]), 2)
+        self.assertEqual(item["state"], self.data["task"])
+        first = receipt(plan, True, True)
+        result = maintenance(self.data, [first])
+        self.assertEqual(result, dict(status="preview", reason="first_only",
+                                      selected=["bug-diagnostician", "test-first-developer"]))
+        self.assertEqual(maintenance(self.data, [first, first])["status"], "review")
+        self.assertEqual(maintenance(dict(self.data, task="新需求"), [first])["status"], "review")
+        first["needs_review"] = True
+        self.assertEqual(maintenance(self.data, [first])["status"], "review")
+
+    def test_skip_ineligible_or_ambiguous_scope(self):
+        for change in [dict(approved=1), dict(ordered_bundle=False), dict(available=[]),
+                       dict(available=["design-reviewer"]), dict(available=["x", "y"]),
+                       dict(available=["design-reviewer"] * 2), dict(task=""), dict(extra=True)]:
+            result = maintenance(dict(self.data, **change))
+            self.assertEqual(result["status"], "review")
+            self.assertNotIn("arguments", result)
+        plan = maintenance(self.data)
+        for votes in [(False, False), (True, False)]:
+            self.assertEqual(maintenance(self.data, [receipt(plan, *votes)])["status"], "review")
 
 
 class RouteTest(unittest.TestCase):
