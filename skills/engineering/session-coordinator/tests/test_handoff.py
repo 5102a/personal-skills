@@ -52,6 +52,25 @@ class HandoffTest(unittest.TestCase):
                 self.assertEqual(report["status"], "reconcile")
                 self.assertTrue(report["items"][0]["reasons"])
 
+    def test_reserved_status_is_not_an_identity_or_verification(self):
+        for placeholder in ("TBD", "未验证", "-", "None", "pending", "NA"):
+            for state in ("new", "accepted", "completed"):
+                with self.subTest(placeholder=placeholder, state=state):
+                    record = row(state=state)
+                    if state == "new":
+                        record["target"]["version"] = record["matches"][0]["version"] = placeholder
+                    else:
+                        record["receipt"]["result" if state == "completed" else "ref"] = placeholder
+                    self.run_cli(json.dumps([record]), 2)
+
+    def test_utf8_pipe_ignores_console_encoding(self):
+        record = row()
+        record["target"]["version"] = record["matches"][0]["version"] = "未知"
+        data = json.dumps([record], ensure_ascii=False).encode("utf-8")
+        with io.TextIOWrapper(io.BytesIO(data), encoding="cp1252") as stream:
+            with patch("sys.stdin", stream), patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
+                self.assertEqual(checker["main"](["-"]), 2)
+
     def test_each_identity_field_must_still_match(self):
         for key in row()["target"]:
             for source in ("current", "receipt"):

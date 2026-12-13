@@ -1,7 +1,9 @@
+import io
 import json
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/check_pr_runs.py"
@@ -152,6 +154,17 @@ class PrRunsTest(unittest.TestCase):
         self.assertEqual(unbound["cost_nanousd"]["known"], 1)
         other["business"]["version"] = None
         self.assertEqual(self.analyze([other])["business_to_merge_seconds"]["known"], 0)
+
+    def test_utf8_pipe_ignores_console_encoding(self):
+        self.row["version"] = self.row["review"]["version"] = "未知"
+        self.row["review"]["result"] = "clear"
+        raw = json.dumps([self.row], ensure_ascii=False).encode("utf-8")
+        with io.TextIOWrapper(io.BytesIO(raw), encoding="cp1252") as stream:
+            with patch("sys.stdin", stream), patch("sys.argv", ["check_pr_runs", "-"]), \
+                    patch("sys.stderr", io.StringIO()), patch("sys.stdout", io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    runpy.run_path(str(SCRIPT))["main"]()
+                self.assertEqual(stopped.exception.code, 2)
 
     def test_bad_time_offsets_and_missing_mode(self):
         for offset in ("+00:60", "-15:00", "+14:01", "+24:00", "-00:00"):

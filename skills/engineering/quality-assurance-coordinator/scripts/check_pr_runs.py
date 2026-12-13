@@ -142,12 +142,19 @@ def analyze(rows):
     return report
 
 
+def read_stdin():
+    # Piped JSON is UTF-8 even if the host uses a different console code page.
+    if hasattr(sys.stdin, "buffer"):
+        return sys.stdin.buffer.read().decode("utf-8")
+    return sys.stdin.read()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("file", help="脱敏 JSON 数组，- 从标准输入读取")
     args = parser.parse_args()
     try:
-        raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        raw = read_stdin() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
         print(json.dumps(analyze(json.loads(raw, object_pairs_hook=unique_keys))))
     except (OSError, ValueError, RecursionError) as error:
         parser.error(str(error))

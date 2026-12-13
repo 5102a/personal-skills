@@ -20,8 +20,9 @@ def unique_object(pairs):
 
 
 def valid_id(value):
+    placeholders = ("unknown", "null", "none", "n/a", "na", "tbd", "pending", "未知", "未验证", "?", "-")
     return value is None or (isinstance(value, str) and value and value == value.strip()
-                             and value.isprintable() and value.casefold() not in {"unknown", "null", "n/a", "?", "未知"})
+                             and value.isprintable() and value.casefold() not in placeholders)
 
 
 def validate(row):
@@ -89,12 +90,19 @@ def check_handoff(rows):
     return {"status": status, "items": items}
 
 
+def read_stdin():
+    # Piped JSON is UTF-8 even if the host uses a different console code page.
+    if hasattr(sys.stdin, "buffer"):
+        return sys.stdin.buffer.read().decode("utf-8")
+    return sys.stdin.read()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("snapshot", help="UTF-8 JSON array or - for stdin")
     args = parser.parse_args(argv)
     try:
-        raw = sys.stdin.read() if args.snapshot == "-" else Path(args.snapshot).read_text(encoding="utf-8")
+        raw = read_stdin() if args.snapshot == "-" else Path(args.snapshot).read_text(encoding="utf-8")
         report = check_handoff(json.loads(raw, object_pairs_hook=unique_object))
     except (OSError, ValueError, KeyError, RecursionError):
         print("Invalid handoff snapshot. Check input, fields and unique JSON keys.", file=sys.stderr)
