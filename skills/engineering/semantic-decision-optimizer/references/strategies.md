@@ -4,6 +4,8 @@
 
 ## 离线入口
 
+新接入先填写[下游用途与容差](tolerance.md)中的 downstream。trials 和 allowed_failures 只描述离线验收，不能放宽原限制或新增请求。
+
 从本技能目录运行 [选择器](../scripts/strategy.py)，或将 scripts 加入 Python 导入路径后调用 `strategy.plan(request)`。只读本地 JSON，不接触原材料，不调用服务、不收集证据、不执行建议。[合成样例](../assets/strategy.json)应返回 S04，最多一次上游请求。
 
 ```bash
