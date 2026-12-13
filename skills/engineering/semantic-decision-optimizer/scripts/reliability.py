@@ -1,4 +1,4 @@
-"""Score independent trials from one fixed strategy offline, sampling without replacement."""
+"""Calculate subset fractions from supplied outcomes. Trial IDs do not verify distinct views."""
 
 import argparse
 import json
@@ -66,6 +66,7 @@ def evaluate(data):
 
     total = len(rows)
     report = dict(k=k, minimum=minimum, total=total, scored=scored,
+                  basis="outcomes_only",
                   forbidden_trials=forbidden_trials, cases=rows)
     for name in thresholds:
         report[name] = fsum(row[name] for row in rows) / total if scored == total else None

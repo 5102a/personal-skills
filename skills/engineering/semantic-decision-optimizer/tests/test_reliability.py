@@ -25,6 +25,7 @@ class ReliabilityTest(unittest.TestCase):
         data = dict(k=3, minimum=2, cases=[case("x", [True, False, True]),
                                           case("y", [False] * 6)])
         report = evaluate(data)
+        self.assertEqual(report["basis"], "outcomes_only")
         self.assertEqual(scores(report["cases"][0]), [1, 1, 0])
         self.assertEqual(scores(report), [.5, .5, 0])
 

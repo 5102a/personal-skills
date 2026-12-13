@@ -26,6 +26,8 @@ class SelectionTest(unittest.TestCase):
             result = plan(dict(request, downstream=key))
             self.assertEqual(result["evaluation"]["minimum"], minimum)
             self.assertEqual(result["evaluation"]["k"], 3)
+            self.assertEqual(result["evaluation"]["unit"],
+                             "local_check" if key == "gate" else "distinct_variant")
             self.assertEqual(result["max_calls"], 0 if key == "gate" else 1)
         self.assertEqual(plan(dict(request, trials=5, allowed_failures=1))["evaluation"]["minimum"], 4)
         for extra in [dict(trials=True), dict(allowed_failures=3), dict(downstream="guess"),

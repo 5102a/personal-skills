@@ -70,6 +70,7 @@ def evaluation(request):
         use = "gate"
     required = {"verified_search": 1, "advisory": k - allowed, "gate": k}[use]
     return dict(downstream=use, k=k, minimum=required,
+                unit="local_check" if use == "gate" else "distinct_variant",
                 metric={"verified_search": "pass@k", "advisory": "at_least_m", "gate": "pass^k"}[use])
 
 
