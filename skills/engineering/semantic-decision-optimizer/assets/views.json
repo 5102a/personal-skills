@@ -1,0 +1,25 @@
+{
+  "claim": "The request explicitly calls for drafting a new technical proposal or adding substantive new content to a technical proposal.",
+  "state": "请起草一份新的技术提案，说明离线缓存的更新策略和失败恢复流程。",
+  "views": [
+    {
+      "proposition": "The requested deliverables explicitly include an original technical proposal or new substantive proposal material, such as a design decision, implementation strategy, or recovery plan.",
+      "invert": false
+    },
+    {
+      "proposition": "The stated scope rules out both drafting a technical proposal and adding substantive proposal content, for example by limiting the work to reviewing, proofreading, or formatting existing text.",
+      "invert": true
+    },
+    {
+      "question": "Suppose the response contains no new technical proposal and introduces no substantive proposal material. Could it still fully satisfy the stated deliverables?",
+      "yes": "No. Omitting this writing leaves an explicit deliverable unmet.",
+      "no": "Yes. Every stated deliverable can be completed without this writing.",
+      "unknown": "Unclear. The available evidence does not settle what must be delivered.",
+      "order": [
+        "no",
+        "unknown",
+        "yes"
+      ]
+    }
+  ]
+}
