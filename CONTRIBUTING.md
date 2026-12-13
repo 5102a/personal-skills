@@ -116,7 +116,7 @@ PY
    git push -u origin HEAD
    ```
 
-3. [CI](.github/workflows/skill-gate.yml) 在 PR 上用目标版本的元门禁检查差异，再验证合并预览。确认 `gate`、`CI Complete`、`PR Review Gate` 均已成功，审查和讨论已处理，按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)合入。合后核对 `main` 的实际提交和检查结果。
+3. [CI](.github/workflows/skill-gate.yml) 在 PR 上用目标版本的元门禁检查差异，再验证合并预览。确认 `gate`、`CI Complete`、`Agent Review Complete` 均已成功，审查和讨论已处理，按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)合入。合后核对 `main` 的实际提交和检查结果。
 
 ### 如何回应自动评审
 

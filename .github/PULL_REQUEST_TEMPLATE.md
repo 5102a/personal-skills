@@ -20,11 +20,12 @@ Report security issues only through [private channels](https://github.com/5102a/
 
 ## 验证回执 / Evidence
 
+- {base SHA} → {head SHA}
 - {未测或不适用的检查及原因，无则填“无” / List untested or inapplicable checks and reasons, or write “none”}
 
 - {若涉及治理，附独立治理 PR、独立提交和独立评审链接，标明待补证据 / For governance, link the separate PR, commit and independent review. Mark any pending evidence.}
 - {验收条件、保留行为、改前证据 / acceptance criteria, preserved behavior and baseline}
-- [基线 / Base](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#pr-基线复验) → [合并预览 / Merge preview](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#核对实际测试版本) → [完整检查 / Full checks](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#完整质量检查) — {base/head SHA、实测版本、命令、退出码、脱敏结果及未测原因 / revisions, commands, exits, sanitized results and gaps}
+- [基线 / Base](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#pr-基线复验) → [合并预览 / Merge preview](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#核对实际测试版本) → [完整检查 / Full checks](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#完整质量检查) — {实测合并预览 SHA、命令、退出码、脱敏结果及未测原因 / tested merge SHA, commands, exit codes, sanitized results and gaps}
 - [新增或重大修改 Skill / New or major Skill changes](https://github.com/5102a/personal-skills/blob/main/docs/skill-evals.md) — {提案链接，正例、近邻反例、边界例及客户端实测 / proposal and client results for positive, near-miss and boundary cases}
 
 ## 使用后复验 / Follow-up
