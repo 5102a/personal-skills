@@ -163,6 +163,18 @@ python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/sk
 
 Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 21 versions and prints a routing exercise. These checks leave the installation unchanged.
 
+### Check project skill versions
+
+[Project guidance](AGENTS.md) links to the four pinned skills. Compare local contracts offline with Python 3.12 and PyYAML. No client installation is needed. From a clean Git checkout, export the full catalog to a new file or use `skill-versions.json` from the `skill-versions` artifact of a successful main push. Match its `source_commit` to the trusted run before use.
+
+```bash
+python -I -B scripts/skill_contracts.py manifest > skill-versions.json
+python -I -B scripts/skill_contracts.py impact .
+python -I -B scripts/skill_contracts.py impact --manifest skill-versions.json . .harness/skills.json
+```
+
+Pass one or more project roots or contract files. The last example checks this project twice by different routes. Results use 1-based input positions. `aligned` means matching pins, not client loading. For `changed`, review `add`, `update` or `missing_source` before repinning. Restore a `missing_contract` or fix an `invalid` one. Exit 0 means all aligned, 1 means follow-up and 2 means a source or usage error. No downstream code runs or files change.
+
 ## Repository layout
 
 ```text

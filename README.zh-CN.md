@@ -163,6 +163,18 @@ python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/sk
 
 重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 21 项版本并输出选路题包。上述检查不修改安装目录。
 
+### 核对项目技能版本
+
+[项目指引](AGENTS.md) 链接到四项固定版本。用 Python 3.12 和 PyYAML 离线比较，无需客户端安装。可在干净 Git 检出中导出完整清单到新文件，也可从主线推送成功的 `skill-versions` 产物取得 `skill-versions.json`。使用前对照可信运行核验 `source_commit`。
+
+```bash
+python -I -B scripts/skill_contracts.py manifest > skill-versions.json
+python -I -B scripts/skill_contracts.py impact .
+python -I -B scripts/skill_contracts.py impact --manifest skill-versions.json . .harness/skills.json
+```
+
+可传一个或多个项目根目录或契约文件。最后一条用两种入口核对同一项目。结果按输入顺序从 1 编号。`aligned` 仅表示指纹一致，客户端加载另验。`changed` 时按 `add`、`update`、`missing_source` 核对缺项、变更或上游缺失，再决定是否更新固定版本。`missing_contract` 需恢复契约，`invalid` 需修正内容或引用。全部一致退出 0，有待办退出 1，来源或用法错误退出 2。比较过程不执行下游代码、不写入项目。
+
 ## 目录结构
 
 ```text

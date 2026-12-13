@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import gate
+import skill_contracts
 
 
 class AdmissionGateTest(unittest.TestCase):
@@ -22,6 +23,27 @@ class AdmissionGateTest(unittest.TestCase):
         self.skill.mkdir(parents=True)
         self.write_indexes("sample")
         self.write_skill()
+
+        # A miniature catalog has no distribution profiles. Keep contract parsing real.
+        contract = (Path(__file__).resolve().parents[1] / ".harness/skills.json").read_bytes()
+        (self.repo / ".harness").mkdir()
+        (self.repo / ".harness/skills.json").write_bytes(contract)
+        (self.repo / "AGENTS.md").write_text("guide", encoding="utf-8")
+        (self.repo / "scripts").mkdir()
+        (self.repo / "scripts/gate.py").write_text("# check", encoding="utf-8")
+        self.versions = json.loads(contract)["skills"]
+        source = patch.object(skill_contracts, "versions", return_value=self.versions)
+        source.start()
+        self.addCleanup(source.stop)
+
+    def test_gate_requires_local_contract_and_matching_versions(self):
+        self.assertEqual(self.run_gate()[0], 0)
+        original = self.versions["skill-evaluator"]
+        self.versions["skill-evaluator"] = "0" * 64
+        self.assertEqual(self.run_gate()[0], 1)
+        self.versions["skill-evaluator"] = original
+        (self.repo / ".harness/skills.json").unlink()
+        self.assertEqual(self.run_gate()[0], 1)
 
     def write_indexes(self, *names):
         for filename, switch in (("README.md", "**English** · [简体中文](README.zh-CN.md)"),
@@ -119,7 +141,6 @@ class AdmissionGateTest(unittest.TestCase):
 
     def test_python_function_names_and_syntax(self):
         scripts = self.repo / "scripts"
-        scripts.mkdir()
         for folder in (self.skill, scripts):
             with self.subTest(folder=folder):
                 source = folder / "example.py"
