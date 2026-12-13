@@ -1,0 +1,23 @@
+{
+  "task": "先定位应用启动闪退的原因，再设计回归测试。不要发布。",
+  "candidates": [
+    {
+      "id": "tests",
+      "description": "为已知故障设计回归测试",
+      "requires": [
+        "diagnosis"
+      ],
+      "counterexample": "只需重现故障、没有要求设计测试时排除。"
+    },
+    {
+      "id": "diagnosis",
+      "description": "定位运行时故障根因",
+      "counterexample": "原因已明确、只需补测试时排除。"
+    },
+    {
+      "id": "release",
+      "description": "准备发布说明",
+      "allowed": false
+    }
+  ]
+}

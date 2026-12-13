@@ -1,0 +1,41 @@
+{
+  "request": {
+    "scene": "review-advice-v1",
+    "shape": "exclusive",
+    "count": 5,
+    "explicit": false,
+    "auto_allowed": true,
+    "deterministic": false,
+    "high_risk": false,
+    "evidence": "ready",
+    "external_allowed": true,
+    "review": "none",
+    "downstream": "advisory",
+    "trials": 3,
+    "allowed_failures": 1
+  },
+  "options": [
+    "逻辑",
+    "状态",
+    "测试",
+    "制品",
+    "其他"
+  ],
+  "other": "其他",
+  "limit": 2,
+  "reply": {
+    "choice": "逻辑",
+    "probabilities": {
+      "逻辑": 0.45,
+      "状态": 0.42,
+      "测试": 0.06,
+      "制品": 0.04,
+      "其他": 0.03
+    },
+    "model": "example",
+    "elapsed_ms": 8,
+    "needs_review": true,
+    "confidence": 0.53,
+    "cost_usd": 0
+  }
+}

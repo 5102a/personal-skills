@@ -1,0 +1,1441 @@
+model,effort,id,label,review,ms
+System One,base,progress_09,R,True,857.17
+System One,base,ci_09,A,False,421.7
+System One,base,progress_30,B,False,449.8
+System One,base,skills_25,0000,False,465.21
+System One,base,evidence_18,A,False,434.34
+System One,base,browser_01,A,False,421.6
+System One,base,duplicate_07,N,False,425.41
+System One,base,evidence_25,A,False,417.77
+System One,base,skills_18,0000,False,413.8
+System One,base,progress_08,C,False,416.86
+System One,base,duplicate_26,Y,False,406.28
+System One,base,tests_09,0100,False,417.28
+System One,base,progress_06,B,False,414.54
+System One,base,skills_27,0010,False,423.76
+System One,base,relevance_19,0,False,413.75
+System One,base,evidence_06,B,False,421.66
+System One,base,evidence_20,R,True,411.69
+System One,base,ci_03,D,False,401.71
+System One,base,duplicate_04,Y,False,425.08
+System One,base,progress_18,R,True,424.62
+System One,base,skills_14,0110,False,431.43
+System One,base,progress_16,B,False,421.59
+System One,base,progress_22,R,True,423.32
+System One,base,tests_20,0000,False,416.8
+System One,base,relevance_21,2,False,410.72
+System One,base,ci_20,D,False,425.05
+System One,base,browser_26,B,False,415.38
+System One,base,progress_17,C,False,447.84
+System One,base,ci_11,B,False,406.09
+System One,base,ci_25,B,False,461.0
+System One,base,ci_05,B,False,409.7
+System One,base,tests_23,0010,False,421.56
+System One,base,skills_21,1101,False,412.44
+System One,base,relevance_23,1,False,411.63
+System One,base,relevance_10,2,False,408.39
+System One,base,browser_10,B,False,403.32
+System One,base,skills_03,0010,False,416.1
+System One,base,evidence_09,R,True,409.55
+System One,base,relevance_29,0,False,405.06
+System One,base,relevance_18,2,False,412.72
+System One,base,ci_30,C,False,406.98
+System One,base,ci_13,R,True,435.88
+System One,base,tests_19,0010,False,439.51
+System One,base,tests_18,1101,True,420.92
+System One,base,relevance_08,1,True,410.79
+System One,base,evidence_22,A,False,460.21
+System One,base,browser_13,A,False,474.69
+System One,base,ci_29,A,False,451.25
+System One,base,tests_11,1100,False,448.94
+System One,base,evidence_24,B,True,410.14
+System One,base,relevance_16,0,False,396.63
+System One,base,skills_06,1000,False,421.23
+System One,base,duplicate_22,N,False,406.62
+System One,base,tests_29,0001,False,421.02
+System One,base,tests_22,1001,False,411.29
+System One,base,tests_14,0101,True,429.52
+System One,base,skills_19,1110,False,429.16
+System One,base,tests_25,1100,False,454.06
+System One,base,ci_14,A,False,406.67
+System One,base,duplicate_18,Y,False,405.37
+System One,base,browser_25,R,True,433.69
+System One,base,progress_10,B,False,416.26
+System One,base,relevance_30,2,False,407.39
+System One,base,progress_04,R,True,414.18
+System One,base,tests_05,1000,True,426.47
+System One,base,progress_19,A,False,414.63
+System One,base,skills_22,1011,False,430.03
+System One,base,progress_26,A,False,411.29
+System One,base,tests_27,0000,True,427.56
+System One,base,relevance_03,1,True,403.55
+System One,base,skills_09,0010,False,419.4
+System One,base,duplicate_01,Y,False,415.09
+System One,base,progress_20,B,True,413.15
+System One,base,duplicate_09,Y,False,407.28
+System One,base,evidence_02,R,True,405.15
+System One,base,browser_24,A,False,413.44
+System One,base,duplicate_06,N,False,422.48
+System One,base,progress_21,B,False,440.37
+System One,base,tests_10,0000,False,496.06
+System One,base,tests_01,0000,True,433.0
+System One,base,relevance_05,1,True,419.62
+System One,base,tests_04,0001,True,419.96
+System One,base,skills_11,1100,False,412.62
+System One,base,ci_22,C,False,434.52
+System One,base,skills_10,0000,True,420.72
+System One,base,evidence_03,B,False,409.44
+System One,base,relevance_14,1,True,449.01
+System One,base,relevance_17,1,False,430.19
+System One,base,relevance_22,0,False,415.59
+System One,base,tests_02,0100,False,439.58
+System One,base,browser_07,A,False,439.69
+System One,base,progress_28,C,False,411.28
+System One,base,relevance_06,0,False,413.26
+System One,base,ci_10,R,True,428.76
+System One,base,tests_21,0110,True,433.82
+System One,base,browser_23,C,False,434.02
+System One,base,relevance_04,2,True,434.53
+System One,base,tests_07,0010,True,440.96
+System One,base,ci_19,B,False,399.09
+System One,base,tests_15,1101,True,417.4
+System One,base,evidence_21,R,True,439.47
+System One,base,evidence_08,B,False,423.78
+System One,base,progress_14,R,True,416.39
+System One,base,evidence_28,A,False,407.39
+System One,base,duplicate_03,N,False,421.13
+System One,base,relevance_25,1,True,423.86
+System One,base,skills_07,0100,False,437.66
+System One,base,skills_30,0101,False,423.73
+System One,base,tests_08,0001,True,450.81
+System One,base,skills_28,1000,False,445.94
+System One,base,duplicate_10,N,False,451.8
+System One,base,evidence_29,B,False,413.95
+System One,base,progress_23,A,False,412.93
+System One,base,relevance_01,2,True,421.24
+System One,base,skills_12,1010,False,426.2
+System One,base,progress_01,A,False,425.43
+System One,base,tests_30,0000,False,431.35
+System One,base,skills_29,0001,False,420.82
+System One,base,evidence_12,R,True,405.38
+System One,base,ci_02,A,False,453.41
+System One,base,evidence_26,B,False,430.62
+System One,base,relevance_27,2,False,402.75
+System One,base,progress_15,A,False,400.75
+System One,base,ci_12,D,False,415.33
+System One,base,evidence_23,B,False,426.76
+System One,base,progress_29,A,False,412.6
+System One,base,progress_03,C,False,410.08
+System One,base,relevance_15,2,False,406.08
+System One,base,evidence_04,R,True,408.27
+System One,base,browser_17,R,True,416.52
+System One,base,evidence_30,R,True,419.55
+System One,base,ci_04,R,True,404.28
+System One,base,browser_04,R,True,417.35
+System One,base,browser_03,C,False,392.45
+System One,base,skills_02,0100,False,420.53
+System One,base,evidence_27,R,True,425.35
+System One,base,browser_28,A,False,407.54
+System One,base,ci_01,C,False,415.44
+System One,base,relevance_13,2,False,410.0
+System One,base,evidence_01,A,False,416.16
+System One,base,ci_26,D,False,583.8
+System One,base,duplicate_15,N,False,423.06
+System One,base,evidence_14,A,False,440.52
+System One,base,browser_30,R,True,422.95
+System One,base,ci_07,D,True,436.8
+System One,base,ci_27,B,True,423.73
+System One,base,skills_17,0000,False,416.39
+System One,base,duplicate_30,N,False,426.65
+System One,base,browser_18,B,False,409.18
+System One,base,skills_23,1111,False,454.21
+System One,base,skills_05,0000,False,435.05
+System One,base,relevance_09,0,False,429.71
+System One,base,duplicate_14,N,False,421.48
+System One,base,tests_28,1010,False,432.66
+System One,base,relevance_02,0,False,412.44
+System One,base,progress_25,B,True,425.5
+System One,base,duplicate_05,Y,False,429.8
+System One,base,tests_03,1010,True,422.58
+System One,base,browser_11,R,True,402.99
+System One,base,browser_09,C,False,410.73
+System One,base,ci_28,R,True,425.0
+System One,base,browser_20,A,False,420.45
+System One,base,ci_16,A,False,447.96
+System One,base,progress_07,A,False,435.62
+System One,base,ci_18,C,False,422.75
+System One,base,browser_29,C,False,411.21
+System One,base,skills_20,0111,False,432.57
+System One,base,ci_17,R,True,432.4
+System One,base,duplicate_23,N,False,426.46
+System One,base,tests_16,0011,True,445.83
+System One,base,evidence_10,A,False,434.51
+System One,base,evidence_11,A,False,410.87
+System One,base,tests_24,1111,True,459.05
+System One,base,browser_08,R,True,421.44
+System One,base,duplicate_25,N,False,412.07
+System One,base,duplicate_21,Y,False,439.49
+System One,base,duplicate_12,Y,False,401.68
+System One,base,browser_06,B,True,410.06
+System One,base,ci_21,R,True,403.26
+System One,base,ci_08,C,False,408.29
+System One,base,duplicate_28,Y,False,459.99
+System One,base,progress_11,B,True,419.9
+System One,base,progress_12,C,True,397.43
+System One,base,duplicate_02,N,False,414.11
+System One,base,duplicate_20,Y,False,428.04
+System One,base,browser_15,R,True,462.83
+System One,base,relevance_26,1,False,413.29
+System One,base,duplicate_17,N,False,490.04
+System One,base,skills_04,0001,True,500.8
+System One,base,browser_19,C,True,406.71
+System One,base,skills_24,1101,True,413.38
+System One,base,browser_27,A,True,404.44
+System One,base,duplicate_13,Y,False,423.76
+System One,base,ci_15,C,False,409.58
+System One,base,duplicate_08,Y,False,415.75
+System One,base,evidence_15,R,True,402.54
+System One,base,relevance_24,2,False,418.39
+System One,base,progress_13,A,False,405.68
+System One,base,relevance_11,1,True,396.33
+System One,base,relevance_12,1,True,409.69
+System One,base,skills_01,1000,False,438.0
+System One,base,tests_13,0010,True,453.16
+System One,base,progress_02,B,False,430.07
+System One,base,browser_16,A,False,420.84
+System One,base,skills_26,0100,False,412.2
+System One,base,progress_05,A,False,407.17
+System One,base,evidence_05,A,False,451.48
+System One,base,evidence_17,R,True,422.32
+System One,base,browser_21,B,False,420.03
+System One,base,duplicate_29,Y,False,415.11
+System One,base,browser_12,C,False,495.81
+System One,base,skills_08,0000,False,1050.42
+System One,base,evidence_16,B,False,407.93
+System One,base,evidence_07,R,True,417.4
+System One,base,skills_16,0011,False,471.44
+System One,base,evidence_13,B,False,459.09
+System One,base,ci_24,A,False,417.83
+System One,base,duplicate_16,Y,False,399.37
+System One,base,relevance_20,1,False,398.22
+System One,base,tests_17,0110,True,412.18
+System One,base,browser_22,R,True,417.66
+System One,base,tests_06,0100,False,445.68
+System One,base,duplicate_24,Y,False,407.7
+System One,base,skills_15,0101,False,426.73
+System One,base,tests_12,0110,True,473.55
+System One,base,browser_05,B,False,429.44
+System One,base,evidence_19,B,False,427.99
+System One,base,tests_26,1111,True,429.25
+System One,base,skills_13,1001,False,440.77
+System One,base,duplicate_27,N,False,410.9
+System One,base,duplicate_19,N,False,429.54
+System One,base,browser_14,B,True,404.65
+System One,base,ci_06,D,False,419.5
+System One,base,relevance_28,1,False,418.65
+System One,base,relevance_07,2,False,409.98
+System One,base,duplicate_11,N,False,410.26
+System One,base,ci_23,D,False,439.1
+System One,base,browser_02,B,False,427.71
+System One,base,progress_24,C,False,428.32
+System One,base,progress_27,R,True,432.19
+System One,base,v1_skills_03,0010,True,433.03
+System One,base,v1_skills_20,0011,True,419.83
+System One,base,v1_skills_23,1111,True,433.43
+System One,base,v1_browser_01,A,False,416.64
+System One,base,v1_browser_17,R,True,454.96
+System One,base,v1_browser_22,B,True,417.28
+System One,base,v1_ci_01,C,False,418.4
+System One,base,v1_ci_15,C,False,431.76
+System One,base,v1_ci_26,D,False,412.2
+System One,base,v1_progress_08,C,False,403.58
+System One,base,v1_progress_19,A,False,416.67
+System One,base,v1_progress_30,B,False,400.8
+System One,base,v1_evidence_02,R,True,430.04
+System One,base,v1_evidence_14,A,False,436.8
+System One,base,v1_evidence_24,B,True,432.38
+System One,base,v1_duplicate_05,Y,False,423.79
+System One,base,v1_duplicate_17,N,False,508.37
+System One,base,v1_duplicate_24,Y,False,415.41
+System One,base,v1_relevance_07,2,False,411.15
+System One,base,v1_relevance_20,1,False,423.48
+System One,base,v1_relevance_22,0,False,411.91
+System One,base,v1_tests_02,0100,True,457.89
+System One,base,v1_tests_15,1001,True,448.93
+System One,base,v1_tests_22,1001,True,427.35
+System One,base,v2_skills_03,0010,False,449.57
+System One,base,v2_skills_20,0111,False,466.02
+System One,base,v2_skills_23,1111,False,451.06
+System One,base,v2_browser_01,A,False,450.49
+System One,base,v2_browser_17,C,True,428.53
+System One,base,v2_browser_22,R,True,411.99
+System One,base,v2_ci_01,C,False,440.45
+System One,base,v2_ci_15,C,False,435.19
+System One,base,v2_ci_26,D,False,425.13
+System One,base,v2_progress_08,C,False,433.33
+System One,base,v2_progress_19,A,False,444.39
+System One,base,v2_progress_30,B,False,451.17
+System One,base,v2_evidence_02,R,True,426.9
+System One,base,v2_evidence_14,A,False,434.62
+System One,base,v2_evidence_24,B,True,457.6
+System One,base,v2_duplicate_05,Y,False,437.38
+System One,base,v2_duplicate_17,N,True,430.9
+System One,base,v2_duplicate_24,Y,False,451.57
+System One,base,v2_relevance_07,2,False,440.96
+System One,base,v2_relevance_20,1,False,442.65
+System One,base,v2_relevance_22,0,False,447.09
+System One,base,v2_tests_02,0100,False,440.46
+System One,base,v2_tests_15,1101,True,431.46
+System One,base,v2_tests_22,1001,True,464.7
+deepseek-v4.1-flash,high,browser_01,A,False,1393.45
+deepseek-v4.1-flash,high,browser_02,B,False,1510.25
+deepseek-v4.1-flash,high,browser_03,C,False,1874.97
+deepseek-v4.1-flash,high,browser_04,R,True,1935.76
+deepseek-v4.1-flash,high,browser_05,B,False,2670.55
+deepseek-v4.1-flash,high,browser_06,B,False,3373.94
+deepseek-v4.1-flash,high,browser_07,A,False,1851.09
+deepseek-v4.1-flash,high,browser_08,B,False,2275.61
+deepseek-v4.1-flash,high,browser_09,C,False,1345.76
+deepseek-v4.1-flash,high,browser_10,B,False,1657.8
+deepseek-v4.1-flash,high,browser_11,B,False,2772.38
+deepseek-v4.1-flash,high,browser_12,C,False,1798.37
+deepseek-v4.1-flash,high,browser_13,A,False,1833.94
+deepseek-v4.1-flash,high,browser_14,B,False,1498.92
+deepseek-v4.1-flash,high,browser_15,R,True,3175.65
+deepseek-v4.1-flash,high,browser_16,A,False,2200.22
+deepseek-v4.1-flash,high,browser_17,R,True,3738.77
+deepseek-v4.1-flash,high,browser_18,B,False,1505.3
+deepseek-v4.1-flash,high,browser_19,C,False,2039.24
+deepseek-v4.1-flash,high,browser_20,R,True,4240.66
+deepseek-v4.1-flash,high,browser_21,B,False,2621.83
+deepseek-v4.1-flash,high,browser_22,R,True,7348.72
+deepseek-v4.1-flash,high,browser_23,C,False,2230.02
+deepseek-v4.1-flash,high,browser_24,A,False,2017.8
+deepseek-v4.1-flash,high,browser_25,R,True,1744.75
+deepseek-v4.1-flash,high,browser_26,B,False,1905.93
+deepseek-v4.1-flash,high,browser_27,R,True,2794.42
+deepseek-v4.1-flash,high,browser_28,A,False,2663.08
+deepseek-v4.1-flash,high,browser_29,C,False,2302.43
+deepseek-v4.1-flash,high,browser_30,R,True,1587.16
+deepseek-v4.1-flash,high,ci_01,C,False,2302.17
+deepseek-v4.1-flash,high,ci_02,A,False,1432.59
+deepseek-v4.1-flash,high,ci_03,D,False,1408.09
+deepseek-v4.1-flash,high,ci_04,R,True,1506.32
+deepseek-v4.1-flash,high,ci_05,B,False,1703.81
+deepseek-v4.1-flash,high,ci_06,D,False,1967.36
+deepseek-v4.1-flash,high,ci_07,B,False,2697.48
+deepseek-v4.1-flash,high,ci_08,C,False,1566.81
+deepseek-v4.1-flash,high,ci_09,A,False,1645.95
+deepseek-v4.1-flash,high,ci_10,R,True,2183.7
+deepseek-v4.1-flash,high,ci_11,B,False,1910.46
+deepseek-v4.1-flash,high,ci_12,D,False,1575.39
+deepseek-v4.1-flash,high,ci_13,R,True,4118.74
+deepseek-v4.1-flash,high,ci_14,A,False,2055.86
+deepseek-v4.1-flash,high,ci_15,C,False,1840.96
+deepseek-v4.1-flash,high,ci_16,A,False,2234.33
+deepseek-v4.1-flash,high,ci_17,R,True,1632.72
+deepseek-v4.1-flash,high,ci_18,C,False,1533.38
+deepseek-v4.1-flash,high,ci_19,B,False,1600.5
+deepseek-v4.1-flash,high,ci_20,D,False,2531.3
+deepseek-v4.1-flash,high,ci_21,R,True,3029.42
+deepseek-v4.1-flash,high,ci_22,C,False,2102.28
+deepseek-v4.1-flash,high,ci_23,D,False,2371.9
+deepseek-v4.1-flash,high,ci_24,A,False,2978.98
+deepseek-v4.1-flash,high,ci_25,B,False,2592.91
+deepseek-v4.1-flash,high,ci_26,D,False,2464.13
+deepseek-v4.1-flash,high,ci_27,B,False,7375.97
+deepseek-v4.1-flash,high,ci_28,R,True,4760.29
+deepseek-v4.1-flash,high,ci_29,A,False,2465.39
+deepseek-v4.1-flash,high,ci_30,C,False,2465.74
+deepseek-v4.1-flash,high,duplicate_01,Y,False,1568.39
+deepseek-v4.1-flash,high,duplicate_02,N,False,2780.09
+deepseek-v4.1-flash,high,duplicate_03,N,False,2623.0
+deepseek-v4.1-flash,high,duplicate_04,Y,False,1575.67
+deepseek-v4.1-flash,high,duplicate_05,Y,False,1499.97
+deepseek-v4.1-flash,high,duplicate_06,N,False,1834.74
+deepseek-v4.1-flash,high,duplicate_07,N,False,1454.79
+deepseek-v4.1-flash,high,duplicate_08,Y,False,1492.69
+deepseek-v4.1-flash,high,duplicate_09,Y,False,1503.39
+deepseek-v4.1-flash,high,duplicate_10,N,False,1473.19
+deepseek-v4.1-flash,high,duplicate_11,N,False,2126.76
+deepseek-v4.1-flash,high,duplicate_12,Y,False,2442.21
+deepseek-v4.1-flash,high,duplicate_13,Y,False,1821.1
+deepseek-v4.1-flash,high,duplicate_14,N,False,2169.45
+deepseek-v4.1-flash,high,duplicate_15,N,False,1573.51
+deepseek-v4.1-flash,high,duplicate_16,Y,False,1831.87
+deepseek-v4.1-flash,high,duplicate_17,N,False,2059.85
+deepseek-v4.1-flash,high,duplicate_18,Y,False,1634.86
+deepseek-v4.1-flash,high,duplicate_19,N,False,2066.62
+deepseek-v4.1-flash,high,duplicate_20,Y,False,1689.63
+deepseek-v4.1-flash,high,duplicate_21,Y,False,3401.99
+deepseek-v4.1-flash,high,duplicate_22,N,False,2484.68
+deepseek-v4.1-flash,high,duplicate_23,N,False,2303.89
+deepseek-v4.1-flash,high,duplicate_24,Y,False,2296.33
+deepseek-v4.1-flash,high,duplicate_25,N,False,1942.13
+deepseek-v4.1-flash,high,duplicate_26,Y,False,2371.3
+deepseek-v4.1-flash,high,duplicate_27,N,False,2076.31
+deepseek-v4.1-flash,high,duplicate_28,Y,False,2315.78
+deepseek-v4.1-flash,high,duplicate_29,Y,False,1939.01
+deepseek-v4.1-flash,high,duplicate_30,N,False,2248.29
+deepseek-v4.1-flash,high,evidence_01,R,True,5457.66
+deepseek-v4.1-flash,high,evidence_02,R,True,2463.61
+deepseek-v4.1-flash,high,evidence_03,B,False,1577.23
+deepseek-v4.1-flash,high,evidence_04,R,True,2591.99
+deepseek-v4.1-flash,high,evidence_05,R,True,3733.37
+deepseek-v4.1-flash,high,evidence_06,B,False,1964.62
+deepseek-v4.1-flash,high,evidence_07,R,True,1793.12
+deepseek-v4.1-flash,high,evidence_08,B,False,2261.17
+deepseek-v4.1-flash,high,evidence_09,R,True,2532.95
+deepseek-v4.1-flash,high,evidence_10,A,False,2396.01
+deepseek-v4.1-flash,high,evidence_11,A,False,3915.89
+deepseek-v4.1-flash,high,evidence_12,R,True,1985.84
+deepseek-v4.1-flash,high,evidence_13,B,False,2442.21
+deepseek-v4.1-flash,high,evidence_14,A,False,2581.21
+deepseek-v4.1-flash,high,evidence_15,R,True,2623.88
+deepseek-v4.1-flash,high,evidence_16,B,False,2487.38
+deepseek-v4.1-flash,high,evidence_17,R,True,3215.51
+deepseek-v4.1-flash,high,evidence_18,A,False,2537.81
+deepseek-v4.1-flash,high,evidence_19,B,False,2744.81
+deepseek-v4.1-flash,high,evidence_20,R,True,2842.91
+deepseek-v4.1-flash,high,evidence_21,R,True,2902.24
+deepseek-v4.1-flash,high,evidence_22,A,False,2633.32
+deepseek-v4.1-flash,high,evidence_23,B,False,2129.23
+deepseek-v4.1-flash,high,evidence_24,R,True,5737.65
+deepseek-v4.1-flash,high,evidence_25,A,False,3614.92
+deepseek-v4.1-flash,high,evidence_26,B,False,2346.77
+deepseek-v4.1-flash,high,evidence_27,R,True,2380.4
+deepseek-v4.1-flash,high,evidence_28,A,False,2848.59
+deepseek-v4.1-flash,high,evidence_29,B,False,3053.12
+deepseek-v4.1-flash,high,evidence_30,R,True,1873.26
+deepseek-v4.1-flash,high,progress_01,A,False,1739.37
+deepseek-v4.1-flash,high,progress_02,B,False,2496.75
+deepseek-v4.1-flash,high,progress_03,C,False,1587.73
+deepseek-v4.1-flash,high,progress_04,R,True,1696.12
+deepseek-v4.1-flash,high,progress_05,A,False,1990.36
+deepseek-v4.1-flash,high,progress_06,B,False,1731.01
+deepseek-v4.1-flash,high,progress_07,A,False,2238.95
+deepseek-v4.1-flash,high,progress_08,C,False,2259.06
+deepseek-v4.1-flash,high,progress_09,R,True,1824.72
+deepseek-v4.1-flash,high,progress_10,B,False,2184.08
+deepseek-v4.1-flash,high,progress_11,B,False,2674.76
+deepseek-v4.1-flash,high,progress_12,C,False,2267.4
+deepseek-v4.1-flash,high,progress_13,A,False,2516.18
+deepseek-v4.1-flash,high,progress_14,R,True,2092.74
+deepseek-v4.1-flash,high,progress_15,A,False,2285.53
+deepseek-v4.1-flash,high,progress_16,B,False,1768.69
+deepseek-v4.1-flash,high,progress_17,C,False,1828.53
+deepseek-v4.1-flash,high,progress_18,R,True,1768.98
+deepseek-v4.1-flash,high,progress_19,A,False,1703.33
+deepseek-v4.1-flash,high,progress_20,B,False,2210.29
+deepseek-v4.1-flash,high,progress_21,B,False,2390.55
+deepseek-v4.1-flash,high,progress_22,R,True,1855.61
+deepseek-v4.1-flash,high,progress_23,A,False,3869.94
+deepseek-v4.1-flash,high,progress_24,C,False,2708.87
+deepseek-v4.1-flash,high,progress_25,B,False,2826.4
+deepseek-v4.1-flash,high,progress_26,A,False,3182.67
+deepseek-v4.1-flash,high,progress_27,R,True,1932.64
+deepseek-v4.1-flash,high,progress_28,C,False,2478.23
+deepseek-v4.1-flash,high,progress_29,A,False,2732.27
+deepseek-v4.1-flash,high,progress_30,B,False,2886.46
+deepseek-v4.1-flash,high,relevance_01,2,False,1422.98
+deepseek-v4.1-flash,high,relevance_02,0,False,1456.57
+deepseek-v4.1-flash,high,relevance_03,1,False,1774.37
+deepseek-v4.1-flash,high,relevance_04,2,False,1912.15
+deepseek-v4.1-flash,high,relevance_05,1,False,2264.32
+deepseek-v4.1-flash,high,relevance_06,0,False,1713.92
+deepseek-v4.1-flash,high,relevance_07,2,False,1369.87
+deepseek-v4.1-flash,high,relevance_08,1,False,2797.48
+deepseek-v4.1-flash,high,relevance_09,0,False,1844.55
+deepseek-v4.1-flash,high,relevance_10,2,False,1986.96
+deepseek-v4.1-flash,high,relevance_11,1,False,1931.54
+deepseek-v4.1-flash,high,relevance_12,1,False,2305.96
+deepseek-v4.1-flash,high,relevance_13,2,False,1548.01
+deepseek-v4.1-flash,high,relevance_14,1,False,2142.87
+deepseek-v4.1-flash,high,relevance_15,2,False,3280.55
+deepseek-v4.1-flash,high,relevance_16,0,False,2213.8
+deepseek-v4.1-flash,high,relevance_17,1,False,1784.95
+deepseek-v4.1-flash,high,relevance_18,2,False,1562.17
+deepseek-v4.1-flash,high,relevance_19,0,False,1658.7
+deepseek-v4.1-flash,high,relevance_20,1,False,2714.76
+deepseek-v4.1-flash,high,relevance_21,2,False,2135.06
+deepseek-v4.1-flash,high,relevance_22,0,False,2166.49
+deepseek-v4.1-flash,high,relevance_23,1,False,1709.03
+deepseek-v4.1-flash,high,relevance_24,2,False,1833.95
+deepseek-v4.1-flash,high,relevance_25,0,False,2385.06
+deepseek-v4.1-flash,high,relevance_26,1,False,2143.06
+deepseek-v4.1-flash,high,relevance_27,2,False,1718.99
+deepseek-v4.1-flash,high,relevance_28,1,False,2451.19
+deepseek-v4.1-flash,high,relevance_29,0,False,2239.98
+deepseek-v4.1-flash,high,relevance_30,2,False,2471.05
+deepseek-v4.1-flash,high,skills_01,1000,False,1980.78
+deepseek-v4.1-flash,high,skills_02,0100,False,1987.12
+deepseek-v4.1-flash,high,skills_03,0010,False,1835.96
+deepseek-v4.1-flash,high,skills_04,0001,False,1576.77
+deepseek-v4.1-flash,high,skills_05,0000,False,2141.24
+deepseek-v4.1-flash,high,skills_06,1000,False,3383.18
+deepseek-v4.1-flash,high,skills_07,0100,False,1931.37
+deepseek-v4.1-flash,high,skills_08,0000,False,1721.46
+deepseek-v4.1-flash,high,skills_09,0010,False,2225.21
+deepseek-v4.1-flash,high,skills_10,0001,False,2092.92
+deepseek-v4.1-flash,high,skills_11,1100,False,1756.97
+deepseek-v4.1-flash,high,skills_12,1010,False,1960.86
+deepseek-v4.1-flash,high,skills_13,1001,False,1830.12
+deepseek-v4.1-flash,high,skills_14,0110,False,2201.92
+deepseek-v4.1-flash,high,skills_15,0101,False,2346.07
+deepseek-v4.1-flash,high,skills_16,0011,False,2206.7
+deepseek-v4.1-flash,high,skills_17,0000,False,2154.83
+deepseek-v4.1-flash,high,skills_18,0000,False,2648.66
+deepseek-v4.1-flash,high,skills_19,1110,False,1680.11
+deepseek-v4.1-flash,high,skills_20,0111,False,2274.86
+deepseek-v4.1-flash,high,skills_21,1101,False,1954.05
+deepseek-v4.1-flash,high,skills_22,1011,False,13461.57
+deepseek-v4.1-flash,high,skills_23,1111,False,2072.48
+deepseek-v4.1-flash,high,skills_24,0000,False,3094.49
+deepseek-v4.1-flash,high,skills_25,0000,False,1968.74
+deepseek-v4.1-flash,high,skills_26,0100,False,2588.37
+deepseek-v4.1-flash,high,skills_27,0010,False,2155.24
+deepseek-v4.1-flash,high,skills_28,1000,False,2330.38
+deepseek-v4.1-flash,high,skills_29,0001,False,2061.76
+deepseek-v4.1-flash,high,skills_30,0101,False,2216.38
+deepseek-v4.1-flash,high,tests_01,1000,False,2397.06
+deepseek-v4.1-flash,high,tests_02,0100,False,1817.9
+deepseek-v4.1-flash,high,tests_03,0010,False,2215.23
+deepseek-v4.1-flash,high,tests_04,0101,False,2936.93
+deepseek-v4.1-flash,high,tests_05,1000,False,2113.65
+deepseek-v4.1-flash,high,tests_06,0100,False,1815.51
+deepseek-v4.1-flash,high,tests_07,0010,False,2209.02
+deepseek-v4.1-flash,high,tests_08,0001,False,2390.31
+deepseek-v4.1-flash,high,tests_09,0100,False,2033.23
+deepseek-v4.1-flash,high,tests_10,0000,False,1898.41
+deepseek-v4.1-flash,high,tests_11,1100,False,3277.1
+deepseek-v4.1-flash,high,tests_12,0110,False,2368.07
+deepseek-v4.1-flash,high,tests_13,1010,False,2551.71
+deepseek-v4.1-flash,high,tests_14,0101,False,7727.22
+deepseek-v4.1-flash,high,tests_15,1001,False,3102.48
+deepseek-v4.1-flash,high,tests_16,0011,False,3682.07
+deepseek-v4.1-flash,high,tests_17,1110,False,11133.53
+deepseek-v4.1-flash,high,tests_18,1101,False,2801.16
+deepseek-v4.1-flash,high,tests_19,0010,False,2291.71
+deepseek-v4.1-flash,high,tests_20,0000,False,2155.7
+deepseek-v4.1-flash,high,tests_21,0110,False,7006.45
+deepseek-v4.1-flash,high,tests_22,1101,False,4352.89
+deepseek-v4.1-flash,high,tests_23,0010,False,3054.04
+deepseek-v4.1-flash,high,tests_24,1111,False,9908.06
+deepseek-v4.1-flash,high,tests_25,1100,False,3331.64
+deepseek-v4.1-flash,high,tests_26,1111,False,4213.32
+deepseek-v4.1-flash,high,tests_27,1000,False,2664.04
+deepseek-v4.1-flash,high,tests_28,1010,False,2601.53
+deepseek-v4.1-flash,high,tests_29,0001,False,2936.46
+deepseek-v4.1-flash,high,tests_30,0000,False,2884.67
+deepseek-v4.1-flash,high,v1_browser_01,A,False,1740.58
+deepseek-v4.1-flash,high,v1_browser_17,R,True,3334.11
+deepseek-v4.1-flash,high,v1_browser_22,,True,14205.5
+deepseek-v4.1-flash,high,v1_ci_01,C,False,1884.74
+deepseek-v4.1-flash,high,v1_ci_15,C,False,1579.29
+deepseek-v4.1-flash,high,v1_ci_26,D,False,2350.28
+deepseek-v4.1-flash,high,v1_duplicate_05,Y,False,2145.18
+deepseek-v4.1-flash,high,v1_duplicate_17,N,False,1717.59
+deepseek-v4.1-flash,high,v1_duplicate_24,Y,False,3313.4
+deepseek-v4.1-flash,high,v1_evidence_02,R,True,2243.4
+deepseek-v4.1-flash,high,v1_evidence_14,A,False,2026.25
+deepseek-v4.1-flash,high,v1_evidence_24,B,False,2221.31
+deepseek-v4.1-flash,high,v1_progress_08,C,False,2374.93
+deepseek-v4.1-flash,high,v1_progress_19,A,False,2093.69
+deepseek-v4.1-flash,high,v1_progress_30,B,False,2683.63
+deepseek-v4.1-flash,high,v1_relevance_07,2,False,1583.64
+deepseek-v4.1-flash,high,v1_relevance_20,1,False,1943.82
+deepseek-v4.1-flash,high,v1_relevance_22,0,False,2592.95
+deepseek-v4.1-flash,high,v1_skills_03,0010,False,1524.83
+deepseek-v4.1-flash,high,v1_skills_20,0111,False,3442.26
+deepseek-v4.1-flash,high,v1_skills_23,1111,False,3614.01
+deepseek-v4.1-flash,high,v1_tests_02,0100,False,2370.54
+deepseek-v4.1-flash,high,v1_tests_15,1001,False,12604.34
+deepseek-v4.1-flash,high,v1_tests_22,1101,False,14177.51
+deepseek-v4.1-flash,high,v2_browser_01,A,False,1672.0
+deepseek-v4.1-flash,high,v2_browser_17,C,False,4274.47
+deepseek-v4.1-flash,high,v2_browser_22,B,False,13249.46
+deepseek-v4.1-flash,high,v2_ci_01,C,False,1822.98
+deepseek-v4.1-flash,high,v2_ci_15,C,False,2105.57
+deepseek-v4.1-flash,high,v2_ci_26,D,False,2355.87
+deepseek-v4.1-flash,high,v2_duplicate_05,Y,False,2183.06
+deepseek-v4.1-flash,high,v2_duplicate_17,N,False,2284.08
+deepseek-v4.1-flash,high,v2_duplicate_24,Y,False,2069.51
+deepseek-v4.1-flash,high,v2_evidence_02,R,True,2468.04
+deepseek-v4.1-flash,high,v2_evidence_14,A,False,2553.57
+deepseek-v4.1-flash,high,v2_evidence_24,R,True,4108.75
+deepseek-v4.1-flash,high,v2_progress_08,C,False,1750.77
+deepseek-v4.1-flash,high,v2_progress_19,A,False,3237.68
+deepseek-v4.1-flash,high,v2_progress_30,B,False,2473.69
+deepseek-v4.1-flash,high,v2_relevance_07,2,False,1422.79
+deepseek-v4.1-flash,high,v2_relevance_20,1,False,2211.95
+deepseek-v4.1-flash,high,v2_relevance_22,0,False,1906.43
+deepseek-v4.1-flash,high,v2_skills_03,0010,False,2965.53
+deepseek-v4.1-flash,high,v2_skills_20,0111,False,2455.26
+deepseek-v4.1-flash,high,v2_skills_23,1111,False,1763.77
+deepseek-v4.1-flash,high,v2_tests_02,0100,False,2222.81
+deepseek-v4.1-flash,high,v2_tests_15,1101,False,8845.41
+deepseek-v4.1-flash,high,v2_tests_22,1001,False,4171.95
+minimax-m4,minimal,browser_01,A,False,4580.03
+minimax-m4,minimal,browser_02,B,False,1812.08
+minimax-m4,minimal,browser_03,C,False,2240.15
+minimax-m4,minimal,browser_04,R,True,4448.86
+minimax-m4,minimal,browser_05,B,False,1677.88
+minimax-m4,minimal,browser_06,B,False,4609.26
+minimax-m4,minimal,browser_07,A,False,4185.45
+minimax-m4,minimal,browser_08,B,False,3136.34
+minimax-m4,minimal,browser_09,C,False,3854.22
+minimax-m4,minimal,browser_10,B,False,3936.77
+minimax-m4,minimal,browser_11,R,True,4730.64
+minimax-m4,minimal,browser_12,C,False,2612.61
+minimax-m4,minimal,browser_13,A,False,3091.07
+minimax-m4,minimal,browser_14,B,False,4634.99
+minimax-m4,minimal,browser_15,R,True,3163.07
+minimax-m4,minimal,browser_16,A,False,1893.18
+minimax-m4,minimal,browser_17,R,True,5001.37
+minimax-m4,minimal,browser_18,B,False,3175.9
+minimax-m4,minimal,browser_19,C,False,2860.02
+minimax-m4,minimal,browser_20,R,True,3865.78
+minimax-m4,minimal,browser_21,B,False,3210.49
+minimax-m4,minimal,browser_22,R,True,4936.71
+minimax-m4,minimal,browser_23,C,False,2486.16
+minimax-m4,minimal,browser_24,A,False,4709.64
+minimax-m4,minimal,browser_25,R,True,5000.98
+minimax-m4,minimal,browser_26,B,False,4577.23
+minimax-m4,minimal,browser_27,R,True,4679.33
+minimax-m4,minimal,browser_28,A,False,2016.78
+minimax-m4,minimal,browser_29,C,False,8842.2
+minimax-m4,minimal,browser_30,R,True,4387.81
+minimax-m4,minimal,ci_01,C,False,2665.99
+minimax-m4,minimal,ci_02,A,False,4506.48
+minimax-m4,minimal,ci_03,D,False,5350.96
+minimax-m4,minimal,ci_04,R,True,4175.66
+minimax-m4,minimal,ci_05,B,False,1839.71
+minimax-m4,minimal,ci_06,D,False,4276.13
+minimax-m4,minimal,ci_07,B,False,3719.68
+minimax-m4,minimal,ci_08,C,False,4104.47
+minimax-m4,minimal,ci_09,A,False,2387.87
+minimax-m4,minimal,ci_10,R,True,2882.3
+minimax-m4,minimal,ci_11,B,False,4621.78
+minimax-m4,minimal,ci_12,D,False,4049.02
+minimax-m4,minimal,ci_13,R,True,5351.68
+minimax-m4,minimal,ci_14,A,False,2398.1
+minimax-m4,minimal,ci_15,C,False,5404.22
+minimax-m4,minimal,ci_16,A,False,5718.07
+minimax-m4,minimal,ci_17,R,True,2326.09
+minimax-m4,minimal,ci_18,C,False,3608.48
+minimax-m4,minimal,ci_19,B,False,3733.15
+minimax-m4,minimal,ci_20,D,False,4574.72
+minimax-m4,minimal,ci_21,R,True,5851.14
+minimax-m4,minimal,ci_22,C,False,2744.88
+minimax-m4,minimal,ci_23,D,False,4016.14
+minimax-m4,minimal,ci_24,A,False,5198.31
+minimax-m4,minimal,ci_25,B,False,2134.24
+minimax-m4,minimal,ci_26,D,False,2587.2
+minimax-m4,minimal,ci_27,D,False,7610.86
+minimax-m4,minimal,ci_28,R,True,1937.19
+minimax-m4,minimal,ci_29,A,False,2832.47
+minimax-m4,minimal,ci_30,C,False,4172.93
+minimax-m4,minimal,duplicate_01,Y,False,4336.14
+minimax-m4,minimal,duplicate_02,N,False,4757.0
+minimax-m4,minimal,duplicate_03,N,False,2138.85
+minimax-m4,minimal,duplicate_04,Y,False,2433.28
+minimax-m4,minimal,duplicate_05,Y,False,4272.34
+minimax-m4,minimal,duplicate_06,N,False,4416.87
+minimax-m4,minimal,duplicate_07,N,False,3912.21
+minimax-m4,minimal,duplicate_08,Y,False,2214.76
+minimax-m4,minimal,duplicate_09,Y,False,5441.44
+minimax-m4,minimal,duplicate_10,N,False,2727.01
+minimax-m4,minimal,duplicate_11,N,False,3961.03
+minimax-m4,minimal,duplicate_12,Y,False,3854.83
+minimax-m4,minimal,duplicate_13,Y,False,2017.54
+minimax-m4,minimal,duplicate_14,N,False,5311.13
+minimax-m4,minimal,duplicate_15,N,False,4006.84
+minimax-m4,minimal,duplicate_16,Y,False,3681.39
+minimax-m4,minimal,duplicate_17,N,False,2941.43
+minimax-m4,minimal,duplicate_18,Y,False,1685.62
+minimax-m4,minimal,duplicate_19,N,False,5674.09
+minimax-m4,minimal,duplicate_20,Y,False,6228.59
+minimax-m4,minimal,duplicate_21,Y,False,5213.42
+minimax-m4,minimal,duplicate_22,N,False,4109.62
+minimax-m4,minimal,duplicate_23,N,False,2194.45
+minimax-m4,minimal,duplicate_24,Y,False,4040.28
+minimax-m4,minimal,duplicate_25,N,False,5239.81
+minimax-m4,minimal,duplicate_26,Y,False,4588.92
+minimax-m4,minimal,duplicate_27,N,False,2675.57
+minimax-m4,minimal,duplicate_28,Y,False,2367.85
+minimax-m4,minimal,duplicate_29,Y,False,4281.13
+minimax-m4,minimal,duplicate_30,N,False,3810.86
+minimax-m4,minimal,evidence_01,R,True,6293.85
+minimax-m4,minimal,evidence_02,R,True,6333.36
+minimax-m4,minimal,evidence_03,B,False,5087.56
+minimax-m4,minimal,evidence_04,R,True,2664.25
+minimax-m4,minimal,evidence_05,R,True,3460.56
+minimax-m4,minimal,evidence_06,B,False,3747.19
+minimax-m4,minimal,evidence_07,R,True,2380.28
+minimax-m4,minimal,evidence_08,B,False,2042.04
+minimax-m4,minimal,evidence_09,R,True,2077.45
+minimax-m4,minimal,evidence_10,A,False,2653.43
+minimax-m4,minimal,evidence_11,A,False,4184.05
+minimax-m4,minimal,evidence_12,R,True,4464.13
+minimax-m4,minimal,evidence_13,B,False,4121.7
+minimax-m4,minimal,evidence_14,A,False,4408.03
+minimax-m4,minimal,evidence_15,R,True,4348.28
+minimax-m4,minimal,evidence_16,B,False,5399.03
+minimax-m4,minimal,evidence_17,R,True,3844.79
+minimax-m4,minimal,evidence_18,A,False,5126.82
+minimax-m4,minimal,evidence_19,B,False,8903.46
+minimax-m4,minimal,evidence_20,R,True,5257.59
+minimax-m4,minimal,evidence_21,R,True,2761.75
+minimax-m4,minimal,evidence_22,A,False,4410.03
+minimax-m4,minimal,evidence_23,B,False,5505.67
+minimax-m4,minimal,evidence_24,B,False,6238.02
+minimax-m4,minimal,evidence_25,A,False,5058.36
+minimax-m4,minimal,evidence_26,B,False,4700.01
+minimax-m4,minimal,evidence_27,R,True,2350.56
+minimax-m4,minimal,evidence_28,A,False,4282.12
+minimax-m4,minimal,evidence_29,B,False,2840.94
+minimax-m4,minimal,evidence_30,R,True,5473.04
+minimax-m4,minimal,progress_01,A,False,2344.14
+minimax-m4,minimal,progress_02,B,False,4080.07
+minimax-m4,minimal,progress_03,C,False,2626.57
+minimax-m4,minimal,progress_04,R,True,3854.8
+minimax-m4,minimal,progress_05,A,False,5063.63
+minimax-m4,minimal,progress_06,B,False,2073.34
+minimax-m4,minimal,progress_07,A,False,2952.43
+minimax-m4,minimal,progress_08,C,False,2088.57
+minimax-m4,minimal,progress_09,R,True,4345.94
+minimax-m4,minimal,progress_10,B,False,4432.63
+minimax-m4,minimal,progress_11,B,False,3962.28
+minimax-m4,minimal,progress_12,C,False,4875.79
+minimax-m4,minimal,progress_13,A,False,5532.27
+minimax-m4,minimal,progress_14,R,True,4524.53
+minimax-m4,minimal,progress_15,A,False,3383.96
+minimax-m4,minimal,progress_16,B,False,4422.75
+minimax-m4,minimal,progress_17,C,False,1865.14
+minimax-m4,minimal,progress_18,R,True,1860.75
+minimax-m4,minimal,progress_19,A,False,4119.05
+minimax-m4,minimal,progress_20,B,False,3036.54
+minimax-m4,minimal,progress_21,C,False,6565.25
+minimax-m4,minimal,progress_22,R,True,3804.49
+minimax-m4,minimal,progress_23,C,False,14935.97
+minimax-m4,minimal,progress_24,C,False,2582.46
+minimax-m4,minimal,progress_25,B,False,3899.21
+minimax-m4,minimal,progress_26,A,False,5005.61
+minimax-m4,minimal,progress_27,R,True,4670.8
+minimax-m4,minimal,progress_28,C,False,2662.4
+minimax-m4,minimal,progress_29,A,False,4581.71
+minimax-m4,minimal,progress_30,B,False,3441.08
+minimax-m4,minimal,relevance_01,2,False,18481.57
+minimax-m4,minimal,relevance_02,0,False,4068.92
+minimax-m4,minimal,relevance_03,1,False,4278.65
+minimax-m4,minimal,relevance_04,2,False,1392.04
+minimax-m4,minimal,relevance_05,1,False,4750.78
+minimax-m4,minimal,relevance_06,0,False,2038.17
+minimax-m4,minimal,relevance_07,2,False,3832.87
+minimax-m4,minimal,relevance_08,1,False,3957.61
+minimax-m4,minimal,relevance_09,0,False,2793.7
+minimax-m4,minimal,relevance_10,2,False,2140.3
+minimax-m4,minimal,relevance_11,1,False,2986.56
+minimax-m4,minimal,relevance_12,1,False,6019.05
+minimax-m4,minimal,relevance_13,2,False,4099.6
+minimax-m4,minimal,relevance_14,1,False,4550.26
+minimax-m4,minimal,relevance_15,2,False,4372.2
+minimax-m4,minimal,relevance_16,0,False,4771.35
+minimax-m4,minimal,relevance_17,1,False,5149.13
+minimax-m4,minimal,relevance_18,2,False,2133.59
+minimax-m4,minimal,relevance_19,0,False,2189.57
+minimax-m4,minimal,relevance_20,1,False,2016.96
+minimax-m4,minimal,relevance_21,2,False,2627.19
+minimax-m4,minimal,relevance_22,0,False,4860.3
+minimax-m4,minimal,relevance_23,1,False,2453.42
+minimax-m4,minimal,relevance_24,2,False,3442.71
+minimax-m4,minimal,relevance_25,0,False,6329.32
+minimax-m4,minimal,relevance_26,1,False,6144.91
+minimax-m4,minimal,relevance_27,2,False,2635.15
+minimax-m4,minimal,relevance_28,1,False,4169.91
+minimax-m4,minimal,relevance_29,0,False,4488.08
+minimax-m4,minimal,relevance_30,2,False,5261.23
+minimax-m4,minimal,skills_01,1000,False,2749.15
+minimax-m4,minimal,skills_02,0100,False,4835.97
+minimax-m4,minimal,skills_03,0010,False,2332.45
+minimax-m4,minimal,skills_04,0001,False,3473.86
+minimax-m4,minimal,skills_05,0000,False,4428.76
+minimax-m4,minimal,skills_06,1000,False,3901.28
+minimax-m4,minimal,skills_07,0100,False,2934.29
+minimax-m4,minimal,skills_08,0000,False,2433.4
+minimax-m4,minimal,skills_09,0010,False,5930.94
+minimax-m4,minimal,skills_10,0001,False,4537.75
+minimax-m4,minimal,skills_11,1100,False,5154.53
+minimax-m4,minimal,skills_12,1010,False,5864.34
+minimax-m4,minimal,skills_13,1001,False,4526.3
+minimax-m4,minimal,skills_14,0110,False,1975.85
+minimax-m4,minimal,skills_15,0101,False,1854.52
+minimax-m4,minimal,skills_16,0011,False,4327.04
+minimax-m4,minimal,skills_17,0000,False,5328.69
+minimax-m4,minimal,skills_18,0000,False,4763.13
+minimax-m4,minimal,skills_19,1110,False,4760.36
+minimax-m4,minimal,skills_20,0111,False,2813.66
+minimax-m4,minimal,skills_21,1101,False,3014.06
+minimax-m4,minimal,skills_22,1011,False,4297.14
+minimax-m4,minimal,skills_23,1111,False,4590.56
+minimax-m4,minimal,skills_24,0000,False,5837.09
+minimax-m4,minimal,skills_25,0000,False,4930.72
+minimax-m4,minimal,skills_26,0100,False,4678.41
+minimax-m4,minimal,skills_27,0010,False,2544.3
+minimax-m4,minimal,skills_28,1000,False,4926.7
+minimax-m4,minimal,skills_29,0001,False,6006.75
+minimax-m4,minimal,skills_30,0101,False,4378.08
+minimax-m4,minimal,tests_01,1000,False,3408.87
+minimax-m4,minimal,tests_02,0100,False,2058.73
+minimax-m4,minimal,tests_03,0010,False,5467.27
+minimax-m4,minimal,tests_04,0001,False,5408.63
+minimax-m4,minimal,tests_05,1000,False,4442.3
+minimax-m4,minimal,tests_06,0100,False,4891.13
+minimax-m4,minimal,tests_07,0010,False,2181.02
+minimax-m4,minimal,tests_08,0001,False,4816.3
+minimax-m4,minimal,tests_09,0100,False,2053.66
+minimax-m4,minimal,tests_10,0000,False,2449.08
+minimax-m4,minimal,tests_11,1100,False,4563.22
+minimax-m4,minimal,tests_12,1110,False,4991.23
+minimax-m4,minimal,tests_13,1010,False,4933.14
+minimax-m4,minimal,tests_14,0101,False,4427.19
+minimax-m4,minimal,tests_15,1001,False,2953.49
+minimax-m4,minimal,tests_16,0011,False,7827.65
+minimax-m4,minimal,tests_17,0110,False,2574.1
+minimax-m4,minimal,tests_18,1101,False,4665.91
+minimax-m4,minimal,tests_19,0010,False,8002.85
+minimax-m4,minimal,tests_20,0000,False,2075.32
+minimax-m4,minimal,tests_21,0110,False,5969.02
+minimax-m4,minimal,tests_22,1001,False,2869.68
+minimax-m4,minimal,tests_23,0010,False,5187.96
+minimax-m4,minimal,tests_24,1111,False,3687.83
+minimax-m4,minimal,tests_25,1100,False,4747.32
+minimax-m4,minimal,tests_26,1111,False,5312.22
+minimax-m4,minimal,tests_27,1000,False,4961.59
+minimax-m4,minimal,tests_28,1010,False,2690.34
+minimax-m4,minimal,tests_29,0001,False,4243.0
+minimax-m4,minimal,tests_30,0000,False,2994.03
+minimax-m4,minimal,v1_browser_01,A,False,16444.86
+minimax-m4,minimal,v1_browser_17,R,True,2091.67
+minimax-m4,minimal,v1_browser_22,R,True,3626.22
+minimax-m4,minimal,v1_ci_01,C,False,4959.94
+minimax-m4,minimal,v1_ci_15,C,False,4648.71
+minimax-m4,minimal,v1_ci_26,D,False,4698.07
+minimax-m4,minimal,v1_duplicate_05,Y,False,6542.72
+minimax-m4,minimal,v1_duplicate_17,N,False,20287.48
+minimax-m4,minimal,v1_duplicate_24,Y,False,3190.2
+minimax-m4,minimal,v1_evidence_02,R,True,4740.96
+minimax-m4,minimal,v1_evidence_14,A,False,4783.24
+minimax-m4,minimal,v1_evidence_24,B,False,3144.25
+minimax-m4,minimal,v1_progress_08,C,False,2984.64
+minimax-m4,minimal,v1_progress_19,A,False,4261.25
+minimax-m4,minimal,v1_progress_30,B,False,4204.78
+minimax-m4,minimal,v1_relevance_07,2,False,4856.02
+minimax-m4,minimal,v1_relevance_20,1,False,4793.34
+minimax-m4,minimal,v1_relevance_22,0,False,5457.38
+minimax-m4,minimal,v1_skills_03,0010,False,4784.41
+minimax-m4,minimal,v1_skills_20,0111,False,5732.27
+minimax-m4,minimal,v1_skills_23,1111,False,4412.24
+minimax-m4,minimal,v1_tests_02,0100,False,4276.48
+minimax-m4,minimal,v1_tests_15,1001,False,4585.97
+minimax-m4,minimal,v1_tests_22,1001,False,5555.91
+minimax-m4,minimal,v2_browser_01,A,False,4061.25
+minimax-m4,minimal,v2_browser_17,C,False,5991.16
+minimax-m4,minimal,v2_browser_22,B,False,4847.28
+minimax-m4,minimal,v2_ci_01,C,False,5832.41
+minimax-m4,minimal,v2_ci_15,C,False,3925.71
+minimax-m4,minimal,v2_ci_26,D,False,7019.31
+minimax-m4,minimal,v2_duplicate_05,Y,False,3923.93
+minimax-m4,minimal,v2_duplicate_17,N,False,5352.02
+minimax-m4,minimal,v2_duplicate_24,Y,False,2745.63
+minimax-m4,minimal,v2_evidence_02,R,True,6693.76
+minimax-m4,minimal,v2_evidence_14,A,False,22521.08
+minimax-m4,minimal,v2_evidence_24,R,True,3791.0
+minimax-m4,minimal,v2_progress_08,C,False,5347.35
+minimax-m4,minimal,v2_progress_19,A,False,7029.83
+minimax-m4,minimal,v2_progress_30,B,False,4577.64
+minimax-m4,minimal,v2_relevance_07,2,False,4622.81
+minimax-m4,minimal,v2_relevance_20,1,False,9071.94
+minimax-m4,minimal,v2_relevance_22,0,False,3517.04
+minimax-m4,minimal,v2_skills_03,0010,False,4905.39
+minimax-m4,minimal,v2_skills_20,0111,False,18272.75
+minimax-m4,minimal,v2_skills_23,1111,False,2594.83
+minimax-m4,minimal,v2_tests_02,0100,False,3348.32
+minimax-m4,minimal,v2_tests_15,1001,False,9026.56
+minimax-m4,minimal,v2_tests_22,1001,False,7102.82
+claude-haiku-5.5,medium,browser_01,A,False,4423.53
+claude-haiku-5.5,medium,browser_02,B,False,5664.3
+claude-haiku-5.5,medium,browser_03,C,False,4502.03
+claude-haiku-5.5,medium,browser_04,R,True,4916.88
+claude-haiku-5.5,medium,browser_05,B,False,5662.19
+claude-haiku-5.5,medium,browser_06,B,False,13323.71
+claude-haiku-5.5,medium,browser_07,A,False,5336.2
+claude-haiku-5.5,medium,browser_08,B,False,13073.47
+claude-haiku-5.5,medium,browser_09,C,False,5752.23
+claude-haiku-5.5,medium,browser_10,B,False,3909.4
+claude-haiku-5.5,medium,browser_11,R,True,5819.53
+claude-haiku-5.5,medium,browser_12,C,False,5890.39
+claude-haiku-5.5,medium,browser_13,A,False,4702.0
+claude-haiku-5.5,medium,browser_14,B,False,6038.91
+claude-haiku-5.5,medium,browser_15,R,True,6559.96
+claude-haiku-5.5,medium,browser_16,A,False,5065.34
+claude-haiku-5.5,medium,browser_17,R,True,5063.68
+claude-haiku-5.5,medium,browser_18,B,False,5359.45
+claude-haiku-5.5,medium,browser_19,C,False,6484.64
+claude-haiku-5.5,medium,browser_20,R,True,5459.97
+claude-haiku-5.5,medium,browser_21,B,False,6072.7
+claude-haiku-5.5,medium,browser_22,R,True,7561.24
+claude-haiku-5.5,medium,browser_23,C,False,4932.83
+claude-haiku-5.5,medium,browser_24,A,False,5033.34
+claude-haiku-5.5,medium,browser_25,R,True,5287.54
+claude-haiku-5.5,medium,browser_26,B,False,5944.4
+claude-haiku-5.5,medium,browser_27,R,True,6423.67
+claude-haiku-5.5,medium,browser_28,A,False,5358.22
+claude-haiku-5.5,medium,browser_29,C,False,5105.72
+claude-haiku-5.5,medium,browser_30,R,True,5046.59
+claude-haiku-5.5,medium,ci_01,C,False,4529.4
+claude-haiku-5.5,medium,ci_02,A,False,4494.21
+claude-haiku-5.5,medium,ci_03,D,False,4067.75
+claude-haiku-5.5,medium,ci_04,R,True,5218.65
+claude-haiku-5.5,medium,ci_05,B,False,4758.37
+claude-haiku-5.5,medium,ci_06,D,False,5242.64
+claude-haiku-5.5,medium,ci_07,B,False,5628.75
+claude-haiku-5.5,medium,ci_08,C,False,16319.49
+claude-haiku-5.5,medium,ci_09,A,False,4537.68
+claude-haiku-5.5,medium,ci_10,R,True,5055.0
+claude-haiku-5.5,medium,ci_11,B,False,4125.5
+claude-haiku-5.5,medium,ci_12,D,False,5275.88
+claude-haiku-5.5,medium,ci_13,R,True,4622.04
+claude-haiku-5.5,medium,ci_14,A,False,5009.52
+claude-haiku-5.5,medium,ci_15,C,False,4992.23
+claude-haiku-5.5,medium,ci_16,A,False,5306.35
+claude-haiku-5.5,medium,ci_17,R,True,4781.28
+claude-haiku-5.5,medium,ci_18,C,False,5544.56
+claude-haiku-5.5,medium,ci_19,B,False,3942.02
+claude-haiku-5.5,medium,ci_20,D,False,4401.8
+claude-haiku-5.5,medium,ci_21,R,True,17088.6
+claude-haiku-5.5,medium,ci_22,C,False,4880.41
+claude-haiku-5.5,medium,ci_23,D,False,4927.19
+claude-haiku-5.5,medium,ci_24,A,False,6021.83
+claude-haiku-5.5,medium,ci_25,B,False,4322.61
+claude-haiku-5.5,medium,ci_26,D,False,4327.31
+claude-haiku-5.5,medium,ci_27,D,False,11605.91
+claude-haiku-5.5,medium,ci_28,R,True,5211.82
+claude-haiku-5.5,medium,ci_29,A,False,4640.55
+claude-haiku-5.5,medium,ci_30,C,False,4364.73
+claude-haiku-5.5,medium,duplicate_01,Y,False,3901.75
+claude-haiku-5.5,medium,duplicate_02,N,False,6942.97
+claude-haiku-5.5,medium,duplicate_03,N,False,5184.12
+claude-haiku-5.5,medium,duplicate_04,Y,False,4969.29
+claude-haiku-5.5,medium,duplicate_05,Y,False,5012.97
+claude-haiku-5.5,medium,duplicate_06,N,False,4457.4
+claude-haiku-5.5,medium,duplicate_07,N,False,3359.54
+claude-haiku-5.5,medium,duplicate_08,Y,False,5093.28
+claude-haiku-5.5,medium,duplicate_09,Y,False,5240.44
+claude-haiku-5.5,medium,duplicate_10,N,False,4472.81
+claude-haiku-5.5,medium,duplicate_11,N,False,5408.84
+claude-haiku-5.5,medium,duplicate_12,Y,False,6991.97
+claude-haiku-5.5,medium,duplicate_13,Y,False,6946.66
+claude-haiku-5.5,medium,duplicate_14,N,False,5014.61
+claude-haiku-5.5,medium,duplicate_15,N,False,4854.26
+claude-haiku-5.5,medium,duplicate_16,Y,False,4879.64
+claude-haiku-5.5,medium,duplicate_17,N,False,5746.74
+claude-haiku-5.5,medium,duplicate_18,Y,False,4713.88
+claude-haiku-5.5,medium,duplicate_19,N,False,5489.1
+claude-haiku-5.5,medium,duplicate_20,Y,False,6151.59
+claude-haiku-5.5,medium,duplicate_21,Y,False,8434.85
+claude-haiku-5.5,medium,duplicate_22,N,False,4983.3
+claude-haiku-5.5,medium,duplicate_23,N,False,5515.13
+claude-haiku-5.5,medium,duplicate_24,Y,False,6506.66
+claude-haiku-5.5,medium,duplicate_25,N,False,6847.15
+claude-haiku-5.5,medium,duplicate_26,Y,False,5027.09
+claude-haiku-5.5,medium,duplicate_27,N,False,5351.73
+claude-haiku-5.5,medium,duplicate_28,Y,False,7010.84
+claude-haiku-5.5,medium,duplicate_29,Y,False,6268.1
+claude-haiku-5.5,medium,duplicate_30,N,False,6676.49
+claude-haiku-5.5,medium,evidence_01,A,False,5787.64
+claude-haiku-5.5,medium,evidence_02,R,True,2862.07
+claude-haiku-5.5,medium,evidence_03,B,False,4045.15
+claude-haiku-5.5,medium,evidence_04,R,True,4830.86
+claude-haiku-5.5,medium,evidence_05,A,False,6104.98
+claude-haiku-5.5,medium,evidence_06,B,False,5217.31
+claude-haiku-5.5,medium,evidence_07,R,True,5683.39
+claude-haiku-5.5,medium,evidence_08,B,False,5008.2
+claude-haiku-5.5,medium,evidence_09,R,True,5122.87
+claude-haiku-5.5,medium,evidence_10,A,False,5129.69
+claude-haiku-5.5,medium,evidence_11,A,False,8859.19
+claude-haiku-5.5,medium,evidence_12,R,True,5108.64
+claude-haiku-5.5,medium,evidence_13,B,False,5196.16
+claude-haiku-5.5,medium,evidence_14,A,False,5024.35
+claude-haiku-5.5,medium,evidence_15,R,True,6373.65
+claude-haiku-5.5,medium,evidence_16,B,False,5963.45
+claude-haiku-5.5,medium,evidence_17,R,True,6024.11
+claude-haiku-5.5,medium,evidence_18,A,False,4937.08
+claude-haiku-5.5,medium,evidence_19,B,False,5397.86
+claude-haiku-5.5,medium,evidence_20,R,True,4941.43
+claude-haiku-5.5,medium,evidence_21,R,True,4761.88
+claude-haiku-5.5,medium,evidence_22,A,False,5491.53
+claude-haiku-5.5,medium,evidence_23,B,False,5414.58
+claude-haiku-5.5,medium,evidence_24,B,False,5114.03
+claude-haiku-5.5,medium,evidence_25,R,True,5352.7
+claude-haiku-5.5,medium,evidence_26,B,False,4974.63
+claude-haiku-5.5,medium,evidence_27,R,True,4957.97
+claude-haiku-5.5,medium,evidence_28,A,False,5210.96
+claude-haiku-5.5,medium,evidence_29,B,False,5593.98
+claude-haiku-5.5,medium,evidence_30,R,True,5740.71
+claude-haiku-5.5,medium,progress_01,A,False,5971.51
+claude-haiku-5.5,medium,progress_02,B,False,5493.77
+claude-haiku-5.5,medium,progress_03,C,False,5112.0
+claude-haiku-5.5,medium,progress_04,R,True,4626.08
+claude-haiku-5.5,medium,progress_05,A,False,5833.75
+claude-haiku-5.5,medium,progress_06,B,False,4634.03
+claude-haiku-5.5,medium,progress_07,A,False,4339.85
+claude-haiku-5.5,medium,progress_08,C,False,4626.57
+claude-haiku-5.5,medium,progress_09,R,True,4862.78
+claude-haiku-5.5,medium,progress_10,B,False,4547.48
+claude-haiku-5.5,medium,progress_11,B,False,9298.74
+claude-haiku-5.5,medium,progress_12,C,False,14608.62
+claude-haiku-5.5,medium,progress_13,A,False,6777.84
+claude-haiku-5.5,medium,progress_14,R,True,5020.63
+claude-haiku-5.5,medium,progress_15,A,False,4944.13
+claude-haiku-5.5,medium,progress_16,B,False,5311.59
+claude-haiku-5.5,medium,progress_17,C,False,4920.57
+claude-haiku-5.5,medium,progress_18,R,True,4180.94
+claude-haiku-5.5,medium,progress_19,A,False,5084.66
+claude-haiku-5.5,medium,progress_20,B,False,5602.15
+claude-haiku-5.5,medium,progress_21,B,False,4899.19
+claude-haiku-5.5,medium,progress_22,R,True,4439.37
+claude-haiku-5.5,medium,progress_23,A,False,5014.24
+claude-haiku-5.5,medium,progress_24,,True,5803.94
+claude-haiku-5.5,medium,progress_25,B,False,5693.39
+claude-haiku-5.5,medium,progress_26,A,False,6657.63
+claude-haiku-5.5,medium,progress_27,R,True,5439.45
+claude-haiku-5.5,medium,progress_28,C,False,5124.64
+claude-haiku-5.5,medium,progress_29,A,False,5760.45
+claude-haiku-5.5,medium,progress_30,B,False,5963.6
+claude-haiku-5.5,medium,relevance_01,2,False,17721.9
+claude-haiku-5.5,medium,relevance_02,0,False,4078.09
+claude-haiku-5.5,medium,relevance_03,1,False,5059.61
+claude-haiku-5.5,medium,relevance_04,2,False,4881.81
+claude-haiku-5.5,medium,relevance_05,0,False,4404.51
+claude-haiku-5.5,medium,relevance_06,0,False,4406.86
+claude-haiku-5.5,medium,relevance_07,2,False,5854.95
+claude-haiku-5.5,medium,relevance_08,1,False,4162.14
+claude-haiku-5.5,medium,relevance_09,0,False,4243.44
+claude-haiku-5.5,medium,relevance_10,2,False,3941.32
+claude-haiku-5.5,medium,relevance_11,1,False,6359.82
+claude-haiku-5.5,medium,relevance_12,1,False,5907.46
+claude-haiku-5.5,medium,relevance_13,2,False,5362.21
+claude-haiku-5.5,medium,relevance_14,1,False,5596.33
+claude-haiku-5.5,medium,relevance_15,2,False,4714.33
+claude-haiku-5.5,medium,relevance_16,0,False,5184.03
+claude-haiku-5.5,medium,relevance_17,1,False,5243.28
+claude-haiku-5.5,medium,relevance_18,2,False,5676.39
+claude-haiku-5.5,medium,relevance_19,0,False,4416.96
+claude-haiku-5.5,medium,relevance_20,1,False,5163.03
+claude-haiku-5.5,medium,relevance_21,2,False,5351.42
+claude-haiku-5.5,medium,relevance_22,0,False,4901.67
+claude-haiku-5.5,medium,relevance_23,1,False,5739.07
+claude-haiku-5.5,medium,relevance_24,2,False,6745.42
+claude-haiku-5.5,medium,relevance_25,0,False,6907.4
+claude-haiku-5.5,medium,relevance_26,1,False,9347.41
+claude-haiku-5.5,medium,relevance_27,2,False,4263.68
+claude-haiku-5.5,medium,relevance_28,1,False,5549.07
+claude-haiku-5.5,medium,relevance_29,0,False,4904.92
+claude-haiku-5.5,medium,relevance_30,2,False,4662.4
+claude-haiku-5.5,medium,skills_01,1000,False,5648.39
+claude-haiku-5.5,medium,skills_02,0100,False,5301.75
+claude-haiku-5.5,medium,skills_03,0010,False,4769.28
+claude-haiku-5.5,medium,skills_04,0001,False,6428.5
+claude-haiku-5.5,medium,skills_05,0000,False,5143.55
+claude-haiku-5.5,medium,skills_06,1000,False,4693.7
+claude-haiku-5.5,medium,skills_07,0100,False,5014.94
+claude-haiku-5.5,medium,skills_08,0000,False,5738.11
+claude-haiku-5.5,medium,skills_09,0010,False,2678.86
+claude-haiku-5.5,medium,skills_10,0001,False,4479.9
+claude-haiku-5.5,medium,skills_11,1100,False,4870.67
+claude-haiku-5.5,medium,skills_12,1010,False,5233.86
+claude-haiku-5.5,medium,skills_13,1001,False,6067.28
+claude-haiku-5.5,medium,skills_14,0110,False,4756.97
+claude-haiku-5.5,medium,skills_15,0101,False,5519.52
+claude-haiku-5.5,medium,skills_16,0011,False,3808.3
+claude-haiku-5.5,medium,skills_17,0000,False,4627.11
+claude-haiku-5.5,medium,skills_18,0000,False,4862.17
+claude-haiku-5.5,medium,skills_19,1110,False,4086.69
+claude-haiku-5.5,medium,skills_20,0111,False,4676.77
+claude-haiku-5.5,medium,skills_21,1101,False,4662.3
+claude-haiku-5.5,medium,skills_22,1011,False,5628.3
+claude-haiku-5.5,medium,skills_23,1111,False,4861.64
+claude-haiku-5.5,medium,skills_24,0000,False,5373.59
+claude-haiku-5.5,medium,skills_25,0000,False,5513.69
+claude-haiku-5.5,medium,skills_26,0100,False,6137.38
+claude-haiku-5.5,medium,skills_27,0010,False,4621.94
+claude-haiku-5.5,medium,skills_28,1000,False,4380.21
+claude-haiku-5.5,medium,skills_29,0001,False,4911.89
+claude-haiku-5.5,medium,skills_30,0101,False,4604.95
+claude-haiku-5.5,medium,tests_01,1000,False,4988.8
+claude-haiku-5.5,medium,tests_02,0100,False,4541.54
+claude-haiku-5.5,medium,tests_03,0010,False,4523.27
+claude-haiku-5.5,medium,tests_04,0001,False,5935.95
+claude-haiku-5.5,medium,tests_05,1000,False,4779.71
+claude-haiku-5.5,medium,tests_06,0100,False,5724.27
+claude-haiku-5.5,medium,tests_07,0010,False,4715.2
+claude-haiku-5.5,medium,tests_08,0001,False,4927.13
+claude-haiku-5.5,medium,tests_09,0100,False,4201.68
+claude-haiku-5.5,medium,tests_10,0000,False,5345.32
+claude-haiku-5.5,medium,tests_11,1100,False,5206.72
+claude-haiku-5.5,medium,tests_12,0110,False,5478.56
+claude-haiku-5.5,medium,tests_13,1010,False,6816.25
+claude-haiku-5.5,medium,tests_14,0100,False,9240.63
+claude-haiku-5.5,medium,tests_15,1000,False,7345.71
+claude-haiku-5.5,medium,tests_16,0011,False,5814.49
+claude-haiku-5.5,medium,tests_17,0110,False,7123.9
+claude-haiku-5.5,medium,tests_18,1101,False,5533.87
+claude-haiku-5.5,medium,tests_19,0010,False,5381.85
+claude-haiku-5.5,medium,tests_20,0000,False,4471.75
+claude-haiku-5.5,medium,tests_21,0110,False,5818.96
+claude-haiku-5.5,medium,tests_22,1001,False,5849.86
+claude-haiku-5.5,medium,tests_23,0010,False,4589.92
+claude-haiku-5.5,medium,tests_24,0011,False,18590.98
+claude-haiku-5.5,medium,tests_25,1100,False,5010.33
+claude-haiku-5.5,medium,tests_26,1111,False,7597.62
+claude-haiku-5.5,medium,tests_27,1000,False,5275.54
+claude-haiku-5.5,medium,tests_28,1010,False,5146.8
+claude-haiku-5.5,medium,tests_29,0001,False,4700.72
+claude-haiku-5.5,medium,tests_30,0000,False,5172.04
+claude-haiku-5.5,medium,v1_browser_01,A,False,5098.16
+claude-haiku-5.5,medium,v1_browser_17,R,True,5349.26
+claude-haiku-5.5,medium,v1_browser_22,R,True,14995.07
+claude-haiku-5.5,medium,v1_ci_01,C,False,5673.3
+claude-haiku-5.5,medium,v1_ci_15,C,False,4662.77
+claude-haiku-5.5,medium,v1_ci_26,D,False,4940.16
+claude-haiku-5.5,medium,v1_duplicate_05,Y,False,5363.61
+claude-haiku-5.5,medium,v1_duplicate_17,N,False,5051.72
+claude-haiku-5.5,medium,v1_duplicate_24,Y,False,4995.39
+claude-haiku-5.5,medium,v1_evidence_02,R,True,5036.82
+claude-haiku-5.5,medium,v1_evidence_14,A,False,5739.35
+claude-haiku-5.5,medium,v1_evidence_24,B,False,12980.28
+claude-haiku-5.5,medium,v1_progress_08,C,False,3173.28
+claude-haiku-5.5,medium,v1_progress_19,A,False,6008.21
+claude-haiku-5.5,medium,v1_progress_30,B,False,5162.88
+claude-haiku-5.5,medium,v1_relevance_07,2,False,4674.08
+claude-haiku-5.5,medium,v1_relevance_20,1,False,5125.42
+claude-haiku-5.5,medium,v1_relevance_22,0,False,5400.24
+claude-haiku-5.5,medium,v1_skills_03,0010,False,6075.58
+claude-haiku-5.5,medium,v1_skills_20,0111,False,5719.91
+claude-haiku-5.5,medium,v1_skills_23,1111,False,5478.24
+claude-haiku-5.5,medium,v1_tests_02,0100,False,21950.86
+claude-haiku-5.5,medium,v1_tests_15,1001,False,5413.29
+claude-haiku-5.5,medium,v1_tests_22,1001,False,6306.15
+claude-haiku-5.5,medium,v2_browser_01,A,False,4572.02
+claude-haiku-5.5,medium,v2_browser_17,C,False,8360.44
+claude-haiku-5.5,medium,v2_browser_22,B,False,7901.98
+claude-haiku-5.5,medium,v2_ci_01,C,False,4760.15
+claude-haiku-5.5,medium,v2_ci_15,C,False,5265.19
+claude-haiku-5.5,medium,v2_ci_26,D,False,4940.43
+claude-haiku-5.5,medium,v2_duplicate_05,Y,False,5240.41
+claude-haiku-5.5,medium,v2_duplicate_17,N,False,7639.63
+claude-haiku-5.5,medium,v2_duplicate_24,Y,False,3989.1
+claude-haiku-5.5,medium,v2_evidence_02,R,True,5013.36
+claude-haiku-5.5,medium,v2_evidence_14,A,False,4899.14
+claude-haiku-5.5,medium,v2_evidence_24,R,True,23902.09
+claude-haiku-5.5,medium,v2_progress_08,C,False,5511.01
+claude-haiku-5.5,medium,v2_progress_19,A,False,5898.89
+claude-haiku-5.5,medium,v2_progress_30,B,False,5039.16
+claude-haiku-5.5,medium,v2_relevance_07,2,False,14865.92
+claude-haiku-5.5,medium,v2_relevance_20,1,False,5166.12
+claude-haiku-5.5,medium,v2_relevance_22,0,False,6604.31
+claude-haiku-5.5,medium,v2_skills_03,0010,False,5089.57
+claude-haiku-5.5,medium,v2_skills_20,0111,False,4390.55
+claude-haiku-5.5,medium,v2_skills_23,1111,False,4524.97
+claude-haiku-5.5,medium,v2_tests_02,0100,False,4674.52
+claude-haiku-5.5,medium,v2_tests_15,1000,False,5490.21
+claude-haiku-5.5,medium,v2_tests_22,1001,False,5588.55
+gpt-6-luna,medium,browser_01,A,False,1434.38
+gpt-6-luna,medium,browser_02,B,False,1459.25
+gpt-6-luna,medium,browser_03,C,False,1520.78
+gpt-6-luna,medium,browser_04,R,True,1077.54
+gpt-6-luna,medium,browser_05,B,False,1777.01
+gpt-6-luna,medium,browser_06,B,False,1382.94
+gpt-6-luna,medium,browser_07,A,False,1230.21
+gpt-6-luna,medium,browser_08,B,False,1704.63
+gpt-6-luna,medium,browser_09,C,False,2051.32
+gpt-6-luna,medium,browser_10,B,False,1203.47
+gpt-6-luna,medium,browser_11,R,True,1470.16
+gpt-6-luna,medium,browser_12,C,False,1094.29
+gpt-6-luna,medium,browser_13,A,False,1827.61
+gpt-6-luna,medium,browser_14,R,True,1644.38
+gpt-6-luna,medium,browser_15,R,True,1761.13
+gpt-6-luna,medium,browser_16,A,False,1175.71
+gpt-6-luna,medium,browser_17,R,True,1262.15
+gpt-6-luna,medium,browser_18,B,False,1287.64
+gpt-6-luna,medium,browser_19,C,False,1480.09
+gpt-6-luna,medium,browser_20,R,True,1195.45
+gpt-6-luna,medium,browser_21,B,False,1173.36
+gpt-6-luna,medium,browser_22,R,True,1880.84
+gpt-6-luna,medium,browser_23,C,False,1270.38
+gpt-6-luna,medium,browser_24,A,False,3244.25
+gpt-6-luna,medium,browser_25,R,True,1365.6
+gpt-6-luna,medium,browser_26,B,False,1376.41
+gpt-6-luna,medium,browser_27,R,True,3159.86
+gpt-6-luna,medium,browser_28,A,False,1438.72
+gpt-6-luna,medium,browser_29,C,False,1426.88
+gpt-6-luna,medium,browser_30,R,True,1601.53
+gpt-6-luna,medium,ci_01,C,False,1205.7
+gpt-6-luna,medium,ci_02,A,False,1279.53
+gpt-6-luna,medium,ci_03,D,False,1164.76
+gpt-6-luna,medium,ci_04,R,True,1191.67
+gpt-6-luna,medium,ci_05,B,False,1053.92
+gpt-6-luna,medium,ci_06,D,False,1141.07
+gpt-6-luna,medium,ci_07,B,False,1500.12
+gpt-6-luna,medium,ci_08,C,False,1197.86
+gpt-6-luna,medium,ci_09,A,False,1403.15
+gpt-6-luna,medium,ci_10,R,True,1338.06
+gpt-6-luna,medium,ci_11,B,False,1124.2
+gpt-6-luna,medium,ci_12,D,False,1227.35
+gpt-6-luna,medium,ci_13,R,True,1264.85
+gpt-6-luna,medium,ci_14,A,False,1294.21
+gpt-6-luna,medium,ci_15,C,False,1160.04
+gpt-6-luna,medium,ci_16,A,False,1492.12
+gpt-6-luna,medium,ci_17,R,True,1147.73
+gpt-6-luna,medium,ci_18,C,False,1281.03
+gpt-6-luna,medium,ci_19,B,False,2097.41
+gpt-6-luna,medium,ci_20,D,False,1381.26
+gpt-6-luna,medium,ci_21,R,True,1466.34
+gpt-6-luna,medium,ci_22,C,False,1360.16
+gpt-6-luna,medium,ci_23,D,False,1187.51
+gpt-6-luna,medium,ci_24,A,False,1142.5
+gpt-6-luna,medium,ci_25,B,False,1379.09
+gpt-6-luna,medium,ci_26,D,False,1041.9
+gpt-6-luna,medium,ci_27,B,False,1765.54
+gpt-6-luna,medium,ci_28,R,True,1465.84
+gpt-6-luna,medium,ci_29,A,False,1149.78
+gpt-6-luna,medium,ci_30,C,False,1321.3
+gpt-6-luna,medium,duplicate_01,Y,False,1058.0
+gpt-6-luna,medium,duplicate_02,N,False,1300.66
+gpt-6-luna,medium,duplicate_03,N,False,1140.92
+gpt-6-luna,medium,duplicate_04,Y,False,1343.76
+gpt-6-luna,medium,duplicate_05,Y,False,1213.15
+gpt-6-luna,medium,duplicate_06,N,False,1188.3
+gpt-6-luna,medium,duplicate_07,N,False,1151.92
+gpt-6-luna,medium,duplicate_08,Y,False,1075.94
+gpt-6-luna,medium,duplicate_09,Y,False,1359.61
+gpt-6-luna,medium,duplicate_10,N,False,1220.62
+gpt-6-luna,medium,duplicate_11,N,False,1190.42
+gpt-6-luna,medium,duplicate_12,Y,False,1142.27
+gpt-6-luna,medium,duplicate_13,Y,False,1061.52
+gpt-6-luna,medium,duplicate_14,N,False,1307.73
+gpt-6-luna,medium,duplicate_15,N,False,1151.71
+gpt-6-luna,medium,duplicate_16,Y,False,1150.94
+gpt-6-luna,medium,duplicate_17,N,False,1228.88
+gpt-6-luna,medium,duplicate_18,Y,False,1655.89
+gpt-6-luna,medium,duplicate_19,N,False,1278.48
+gpt-6-luna,medium,duplicate_20,Y,False,1230.21
+gpt-6-luna,medium,duplicate_21,Y,False,1600.3
+gpt-6-luna,medium,duplicate_22,N,False,1340.68
+gpt-6-luna,medium,duplicate_23,N,False,1211.44
+gpt-6-luna,medium,duplicate_24,Y,False,1611.25
+gpt-6-luna,medium,duplicate_25,N,False,1098.34
+gpt-6-luna,medium,duplicate_26,Y,False,1465.36
+gpt-6-luna,medium,duplicate_27,N,False,1185.89
+gpt-6-luna,medium,duplicate_28,Y,False,1200.68
+gpt-6-luna,medium,duplicate_29,Y,False,1615.69
+gpt-6-luna,medium,duplicate_30,N,False,1654.26
+gpt-6-luna,medium,evidence_01,R,True,1203.45
+gpt-6-luna,medium,evidence_02,R,True,1282.53
+gpt-6-luna,medium,evidence_03,B,False,1534.4
+gpt-6-luna,medium,evidence_04,R,True,1369.32
+gpt-6-luna,medium,evidence_05,R,True,1260.41
+gpt-6-luna,medium,evidence_06,B,False,2029.34
+gpt-6-luna,medium,evidence_07,R,True,1641.28
+gpt-6-luna,medium,evidence_08,B,False,1302.55
+gpt-6-luna,medium,evidence_09,R,True,1477.8
+gpt-6-luna,medium,evidence_10,R,True,1902.23
+gpt-6-luna,medium,evidence_11,A,False,2242.1
+gpt-6-luna,medium,evidence_12,R,True,1895.57
+gpt-6-luna,medium,evidence_13,B,False,1720.37
+gpt-6-luna,medium,evidence_14,A,False,1501.98
+gpt-6-luna,medium,evidence_15,R,True,1540.99
+gpt-6-luna,medium,evidence_16,B,False,1338.53
+gpt-6-luna,medium,evidence_17,R,True,1451.79
+gpt-6-luna,medium,evidence_18,A,False,1285.85
+gpt-6-luna,medium,evidence_19,B,False,1249.73
+gpt-6-luna,medium,evidence_20,R,True,1745.85
+gpt-6-luna,medium,evidence_21,R,True,1314.32
+gpt-6-luna,medium,evidence_22,A,False,2133.32
+gpt-6-luna,medium,evidence_23,B,False,1931.78
+gpt-6-luna,medium,evidence_24,R,True,2547.63
+gpt-6-luna,medium,evidence_25,A,False,1539.99
+gpt-6-luna,medium,evidence_26,B,False,1301.26
+gpt-6-luna,medium,evidence_27,R,True,1185.47
+gpt-6-luna,medium,evidence_28,A,False,1511.35
+gpt-6-luna,medium,evidence_29,B,False,1387.03
+gpt-6-luna,medium,evidence_30,R,True,1296.07
+gpt-6-luna,medium,progress_01,A,False,1449.59
+gpt-6-luna,medium,progress_02,B,False,1093.03
+gpt-6-luna,medium,progress_03,C,False,1118.64
+gpt-6-luna,medium,progress_04,R,True,1015.23
+gpt-6-luna,medium,progress_05,A,False,1076.97
+gpt-6-luna,medium,progress_06,B,False,1227.81
+gpt-6-luna,medium,progress_07,A,False,1115.31
+gpt-6-luna,medium,progress_08,C,False,1241.55
+gpt-6-luna,medium,progress_09,R,True,1849.46
+gpt-6-luna,medium,progress_10,B,False,1194.37
+gpt-6-luna,medium,progress_11,B,False,2450.72
+gpt-6-luna,medium,progress_12,C,False,1623.34
+gpt-6-luna,medium,progress_13,A,False,1066.53
+gpt-6-luna,medium,progress_14,R,True,1260.23
+gpt-6-luna,medium,progress_15,A,False,1256.89
+gpt-6-luna,medium,progress_16,B,False,1202.89
+gpt-6-luna,medium,progress_17,C,False,1459.07
+gpt-6-luna,medium,progress_18,R,True,994.89
+gpt-6-luna,medium,progress_19,A,False,1217.18
+gpt-6-luna,medium,progress_20,B,False,1239.38
+gpt-6-luna,medium,progress_21,B,False,1885.55
+gpt-6-luna,medium,progress_22,R,True,1154.71
+gpt-6-luna,medium,progress_23,A,False,2327.0
+gpt-6-luna,medium,progress_24,C,False,1555.8
+gpt-6-luna,medium,progress_25,B,False,2406.17
+gpt-6-luna,medium,progress_26,A,False,1791.06
+gpt-6-luna,medium,progress_27,R,True,1349.41
+gpt-6-luna,medium,progress_28,C,False,1438.19
+gpt-6-luna,medium,progress_29,A,False,1837.8
+gpt-6-luna,medium,progress_30,B,False,1802.32
+gpt-6-luna,medium,relevance_01,2,False,1548.56
+gpt-6-luna,medium,relevance_02,0,False,1312.49
+gpt-6-luna,medium,relevance_03,1,False,1926.0
+gpt-6-luna,medium,relevance_04,2,False,1340.3
+gpt-6-luna,medium,relevance_05,1,False,1773.61
+gpt-6-luna,medium,relevance_06,0,False,1228.5
+gpt-6-luna,medium,relevance_07,2,False,1194.75
+gpt-6-luna,medium,relevance_08,1,False,3150.0
+gpt-6-luna,medium,relevance_09,0,False,1592.16
+gpt-6-luna,medium,relevance_10,2,False,1865.82
+gpt-6-luna,medium,relevance_11,1,False,2492.43
+gpt-6-luna,medium,relevance_12,1,False,1707.2
+gpt-6-luna,medium,relevance_13,2,False,1445.36
+gpt-6-luna,medium,relevance_14,1,False,1843.76
+gpt-6-luna,medium,relevance_15,2,False,1580.52
+gpt-6-luna,medium,relevance_16,0,False,1787.87
+gpt-6-luna,medium,relevance_17,1,False,1334.52
+gpt-6-luna,medium,relevance_18,2,False,1320.14
+gpt-6-luna,medium,relevance_19,0,False,1304.1
+gpt-6-luna,medium,relevance_20,1,False,1373.64
+gpt-6-luna,medium,relevance_21,2,False,1392.92
+gpt-6-luna,medium,relevance_22,0,False,1650.65
+gpt-6-luna,medium,relevance_23,1,False,1499.15
+gpt-6-luna,medium,relevance_24,2,False,1404.7
+gpt-6-luna,medium,relevance_25,1,False,1502.7
+gpt-6-luna,medium,relevance_26,1,False,1482.27
+gpt-6-luna,medium,relevance_27,2,False,1319.06
+gpt-6-luna,medium,relevance_28,1,False,1513.5
+gpt-6-luna,medium,relevance_29,0,False,1382.05
+gpt-6-luna,medium,relevance_30,2,False,1303.04
+gpt-6-luna,medium,skills_01,1000,False,1307.41
+gpt-6-luna,medium,skills_02,0100,False,1511.56
+gpt-6-luna,medium,skills_03,0010,False,1558.89
+gpt-6-luna,medium,skills_04,0001,False,1746.66
+gpt-6-luna,medium,skills_05,0000,False,1805.62
+gpt-6-luna,medium,skills_06,1000,False,1734.47
+gpt-6-luna,medium,skills_07,0100,False,1667.79
+gpt-6-luna,medium,skills_08,0000,False,1553.87
+gpt-6-luna,medium,skills_09,0010,False,1516.08
+gpt-6-luna,medium,skills_10,0001,False,1466.39
+gpt-6-luna,medium,skills_11,1100,False,2033.23
+gpt-6-luna,medium,skills_12,1010,False,1554.95
+gpt-6-luna,medium,skills_13,1001,False,1744.32
+gpt-6-luna,medium,skills_14,0110,False,1522.63
+gpt-6-luna,medium,skills_15,0101,False,1732.21
+gpt-6-luna,medium,skills_16,0011,False,1427.13
+gpt-6-luna,medium,skills_17,0000,False,1696.6
+gpt-6-luna,medium,skills_18,0000,False,1472.62
+gpt-6-luna,medium,skills_19,1110,False,1690.17
+gpt-6-luna,medium,skills_20,0111,False,1796.71
+gpt-6-luna,medium,skills_21,1101,False,1793.06
+gpt-6-luna,medium,skills_22,1011,False,1383.44
+gpt-6-luna,medium,skills_23,1111,False,1502.26
+gpt-6-luna,medium,skills_24,0000,False,1421.68
+gpt-6-luna,medium,skills_25,0000,False,2116.49
+gpt-6-luna,medium,skills_26,0100,False,1437.63
+gpt-6-luna,medium,skills_27,0010,False,2125.76
+gpt-6-luna,medium,skills_28,1000,False,2421.2
+gpt-6-luna,medium,skills_29,0001,False,1793.0
+gpt-6-luna,medium,skills_30,0101,False,2517.77
+gpt-6-luna,medium,tests_01,1000,False,1947.97
+gpt-6-luna,medium,tests_02,0100,False,1445.83
+gpt-6-luna,medium,tests_03,0010,False,1751.64
+gpt-6-luna,medium,tests_04,0101,False,3968.21
+gpt-6-luna,medium,tests_05,1000,False,1442.93
+gpt-6-luna,medium,tests_06,0100,False,1477.87
+gpt-6-luna,medium,tests_07,0010,False,2090.81
+gpt-6-luna,medium,tests_08,0001,False,2007.72
+gpt-6-luna,medium,tests_09,0100,False,1545.7
+gpt-6-luna,medium,tests_10,0000,False,1234.62
+gpt-6-luna,medium,tests_11,1100,False,1698.26
+gpt-6-luna,medium,tests_12,0110,False,3733.75
+gpt-6-luna,medium,tests_13,1010,False,1401.96
+gpt-6-luna,medium,tests_14,0100,False,2365.26
+gpt-6-luna,medium,tests_15,1001,False,1975.77
+gpt-6-luna,medium,tests_16,0011,False,1257.33
+gpt-6-luna,medium,tests_17,1110,False,2018.81
+gpt-6-luna,medium,tests_18,1101,False,2268.59
+gpt-6-luna,medium,tests_19,0010,False,1970.45
+gpt-6-luna,medium,tests_20,0000,False,1720.78
+gpt-6-luna,medium,tests_21,0110,False,1648.43
+gpt-6-luna,medium,tests_22,1001,False,1718.05
+gpt-6-luna,medium,tests_23,0010,False,1665.27
+gpt-6-luna,medium,tests_24,1111,False,2297.42
+gpt-6-luna,medium,tests_25,1100,False,1598.06
+gpt-6-luna,medium,tests_26,1111,False,1830.48
+gpt-6-luna,medium,tests_27,1000,False,1684.49
+gpt-6-luna,medium,tests_28,1010,False,1544.88
+gpt-6-luna,medium,tests_29,0001,False,1738.71
+gpt-6-luna,medium,tests_30,0000,False,1668.97
+gpt-6-luna,medium,v1_browser_01,A,False,1319.76
+gpt-6-luna,medium,v1_browser_17,R,True,1646.94
+gpt-6-luna,medium,v1_browser_22,R,True,1624.77
+gpt-6-luna,medium,v1_ci_01,C,False,1527.19
+gpt-6-luna,medium,v1_ci_15,C,False,1282.66
+gpt-6-luna,medium,v1_ci_26,D,False,1467.07
+gpt-6-luna,medium,v1_duplicate_05,Y,False,1764.25
+gpt-6-luna,medium,v1_duplicate_17,N,False,1413.95
+gpt-6-luna,medium,v1_duplicate_24,Y,False,2940.16
+gpt-6-luna,medium,v1_evidence_02,R,True,1419.16
+gpt-6-luna,medium,v1_evidence_14,A,False,1446.38
+gpt-6-luna,medium,v1_evidence_24,B,False,1821.8
+gpt-6-luna,medium,v1_progress_08,C,False,2208.58
+gpt-6-luna,medium,v1_progress_19,A,False,3276.46
+gpt-6-luna,medium,v1_progress_30,B,False,1406.82
+gpt-6-luna,medium,v1_relevance_07,2,False,1909.28
+gpt-6-luna,medium,v1_relevance_20,1,False,1495.46
+gpt-6-luna,medium,v1_relevance_22,0,False,2056.4
+gpt-6-luna,medium,v1_skills_03,0010,False,1788.16
+gpt-6-luna,medium,v1_skills_20,0111,False,1808.13
+gpt-6-luna,medium,v1_skills_23,1111,False,1757.94
+gpt-6-luna,medium,v1_tests_02,0100,False,1494.42
+gpt-6-luna,medium,v1_tests_15,1001,False,2199.37
+gpt-6-luna,medium,v1_tests_22,0001,False,3327.73
+gpt-6-luna,medium,v2_browser_01,A,False,1268.67
+gpt-6-luna,medium,v2_browser_17,R,True,3862.88
+gpt-6-luna,medium,v2_browser_22,C,False,4393.91
+gpt-6-luna,medium,v2_ci_01,C,False,1402.22
+gpt-6-luna,medium,v2_ci_15,C,False,1160.72
+gpt-6-luna,medium,v2_ci_26,D,False,1479.31
+gpt-6-luna,medium,v2_duplicate_05,Y,False,1380.86
+gpt-6-luna,medium,v2_duplicate_17,N,False,1514.95
+gpt-6-luna,medium,v2_duplicate_24,Y,False,1668.55
+gpt-6-luna,medium,v2_evidence_02,R,True,1500.46
+gpt-6-luna,medium,v2_evidence_14,A,False,1479.11
+gpt-6-luna,medium,v2_evidence_24,R,True,1926.67
+gpt-6-luna,medium,v2_progress_08,C,False,1469.56
+gpt-6-luna,medium,v2_progress_19,A,False,2981.42
+gpt-6-luna,medium,v2_progress_30,B,False,1653.77
+gpt-6-luna,medium,v2_relevance_07,2,False,1348.51
+gpt-6-luna,medium,v2_relevance_20,1,False,1700.02
+gpt-6-luna,medium,v2_relevance_22,0,False,1431.12
+gpt-6-luna,medium,v2_skills_03,0010,False,1764.76
+gpt-6-luna,medium,v2_skills_20,0111,False,1668.58
+gpt-6-luna,medium,v2_skills_23,1111,False,1684.26
+gpt-6-luna,medium,v2_tests_02,0100,False,1449.94
+gpt-6-luna,medium,v2_tests_15,1001,False,2331.79
+gpt-6-luna,medium,v2_tests_22,1001,False,2965.65

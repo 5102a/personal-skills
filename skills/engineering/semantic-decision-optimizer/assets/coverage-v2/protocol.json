@@ -1,0 +1,54 @@
+{
+  "models": [
+    "deepseek-v4.1-flash",
+    "minimax-m4",
+    "claude-haiku-5.5",
+    "gpt-6-luna"
+  ],
+  "best": [
+    "high",
+    "minimal",
+    "medium",
+    "medium"
+  ],
+  "primary": 240,
+  "levels": [
+    "none",
+    "minimal",
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max"
+  ],
+  "anchors": [
+    "skills_03",
+    "skills_20",
+    "skills_23",
+    "browser_01",
+    "browser_17",
+    "browser_22",
+    "ci_01",
+    "ci_15",
+    "ci_26",
+    "progress_08",
+    "progress_19",
+    "progress_30",
+    "evidence_02",
+    "evidence_14",
+    "evidence_24",
+    "duplicate_05",
+    "duplicate_17",
+    "duplicate_24",
+    "relevance_07",
+    "relevance_20",
+    "relevance_22",
+    "tests_02",
+    "tests_15",
+    "tests_22"
+  ],
+  "deck": "816ad02186c51a6ae9fa373c3f654975cf1e703f7c64f66395451d948af7d946",
+  "truth": "c26be5c6b179226ac44f3d918fa953fd977bbda8ccc21573a5e68daf74476967",
+  "benchmark": "84d7f5f4a55780abca034ea99fc15f018a8b654f7cd55e667d3ef9aa1aeb04b3",
+  "rules": "场景与难度各格10题，七档交集由每格按固定散列取一题，不作为普适选档依据。题级全对；多选全字段；等级取最近整数，半分向上，另报原分数绝对误差。格式错误和调用故障均计未命中，拒绝猜测。按首次标签与 System One 保留复核两种口径。准入只做离线反例，禁止依据任何判断执行。按题配对，难度为出题预分层。"
+}

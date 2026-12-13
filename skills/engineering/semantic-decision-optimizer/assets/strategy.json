@@ -1,0 +1,11 @@
+{
+  "scene": "status-v1",
+  "shape": "progress",
+  "explicit": false,
+  "auto_allowed": true,
+  "deterministic": false,
+  "high_risk": false,
+  "evidence": "ready",
+  "external_allowed": true,
+  "review": "none"
+}
