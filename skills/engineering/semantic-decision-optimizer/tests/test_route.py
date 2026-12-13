@@ -159,7 +159,7 @@ class RouteTest(unittest.TestCase):
                 {"confidence": 0.79}, {"confidence": None}, {"confidence": True},
                 {"id": "q1"}, {"id": "unknown"}, {"needs_review": True}, {"model": ""},
                 {"wave": True}, {"status": "blocked"}, {"answer": None}, {"answer": 1},
-                {"p_yes": 0.5}, {"p_yes": 0.1}, {"p_yes": float("nan")})]
+                {"p_yes": 0.51}, {"p_yes": 0.5}, {"p_yes": 0.1}, {"p_yes": float("nan")})]
         ]:
             with self.subTest(path=path, changes=changes):
                 first = receipt(self.plan, True, True)

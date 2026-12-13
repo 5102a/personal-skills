@@ -116,7 +116,8 @@ def answers(reply, request, threshold):
         if (not text(key) or key in found or result.get("status") != "ok" or not first_wave(result)
                 or result.get("needs_review") is not False or not text(result.get("model"))
                 or not number(confidence) or not threshold <= confidence <= 1
-                or not number(probability) or probability > 1 or probability == 0.5
+                or not number(probability) or probability > 1
+                or max(probability, 1 - probability) < threshold
                 or result.get("answer") is not (probability > 0.5)):
             raise ValueError("result_review")
         found[key] = result["answer"]

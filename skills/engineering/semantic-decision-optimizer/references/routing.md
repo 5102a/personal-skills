@@ -21,6 +21,17 @@ python -I -B scripts/route.py --maintenance task.json reply.json
 
 preview 的 selected 提供按依赖排序的实际 Skill 名称。上例预期先 bug-diagnostician 再 test-first-developer。对照交付清单逐项复查，遗漏、顺序冲突、模型不可用、其他状态或异常都交回原维护者。超时或缺账先查账，不重发。建议不代表已加载、已执行或获准改动。单轮流程不追加反证。
 
+## 可选的独立对照
+
+只有另行批准同一摘要送往 GPT-6 Luna medium，且需要比较复杂组合时，才用以下入口替代上面的命令。未加 `--luna-shadow` 时仅准备原有 System One 批次。已有同题回执时复用，不能重复发送。
+
+```bash
+python -I -B scripts/maintenance_shadow.py task.json --luna-shadow
+python -I -B scripts/maintenance_shadow.py task.json --luna-shadow --receipts records.json
+```
+
+第一步只生成 requests。由宿主按 tool 调用 MCP 或直连 chat.completions，原样传入 arguments。保存按请求顺序排列的 JSON 数组，每条 request 保留完整请求（包括本地 id），reply 含 isError 和 structuredContent。后者为 MCP 的结构化结果或直连接口的响应对象。仅主请求成功时可只提供第一条。第二步离线校验，输出 primary 和 shadow。shadow 为有序能力列表，缺失或无效时为 null。两者分开评测，主路径复核时不得按对照结果推进。断开对照时回到单轮入口。
+
 ## 先写出边界
 
 在本地从任务原文和可见的 Skill 契约提取以下字段。先核对可见性、自动调用资格、任务授权和优先级。显式点名项按原要求处理。未确认、互斥冲突或高风险的选择交责任人。勿让模型决定权限、生成排除条件或猜测先后关系。
