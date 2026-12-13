@@ -2,11 +2,14 @@
 """Export this checkout's Skill versions or compare local adoption contracts offline."""
 
 import argparse
+import io
 import json
 from pathlib import Path, PureWindowsPath
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 
 import yaml
 
@@ -49,12 +52,19 @@ def manifest():
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT,
                                        stderr=subprocess.DEVNULL, timeout=15,
-                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).strip()
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-    commit = git("rev-parse", "HEAD")
+    commit = git("rev-parse", "HEAD").strip()
     entries = versions(ROOT)
     require(not git("status", "--porcelain", "--untracked-files=all", "--", "skills"))
-    require(commit == git("rev-parse", "HEAD"))
+    # A clean index can still hide ignored editor backups or assume-unchanged files.
+    # Run the same profile algorithm on the pinned Git tree, without copying client state.
+    snapshot = git("archive", "--format=tar", commit.decode("ascii"), "skills")
+    with tempfile.TemporaryDirectory() as directory:
+        with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
+            archive.extractall(directory, members=(m for m in archive if m.isfile()), filter="data")
+        require(versions(Path(directory)) == entries)
+    require(commit == git("rev-parse", "HEAD").strip())
     return dict(schema=1, source_commit=commit.decode("ascii"),
                 skills=[dict(name=k, version=v) for k, v in sorted(entries.items())])
 
@@ -92,8 +102,22 @@ def project_file(root, relative):
     return path
 
 
+def entry_text(path):
+    require(path.is_file() and path.stat().st_size <= 1024 * 1024)
+    text = path.read_text(encoding="utf-8-sig").strip()
+    require(text)
+    return text
+
+
+def references_contract(text):
+    # Allow inline code, plain paths and Markdown destinations, but not link labels.
+    visible = re.sub(r"<!--.*?(?:-->|\Z)", " ", text, flags=re.S)
+    visible = re.sub(r"\[[^\]\n]*\]\(", "(", visible)
+    return re.search(r"(?<![A-Za-z0-9_./\\-])(?:\./)?\.harness/skills\.json(?![A-Za-z0-9_/\\-]|\.[A-Za-z0-9])", visible)
+
+
 def compare(target, source, *, local=False):
-    """Only read a contract and stat its references. Do not echo downstream data."""
+    """Read local contract files and entry points as data only. Do not echo downstream data."""
     try:
         require(not is_link(target))
         if target.is_dir():
@@ -109,8 +133,11 @@ def compare(target, source, *, local=False):
         require(set(data) == {"schema", "skills", "guide", "check"})
         if local:
             require(data["guide"] == "AGENTS.md" and data["check"] == "scripts/gate.py")
-        for key in ("guide", "check"):
-            require(project_file(root, data[key]).is_file())
+        guide = project_file(root, data["guide"])
+        text = entry_text(guide)
+        if guide.name == "AGENTS.md":
+            require(references_contract(text))
+        entry_text(project_file(root, data["check"]))
         pins = data["skills"]
         require(isinstance(pins, dict) and pins.keys() <= REQUIRED and all(map(is_version, pins.values())))
         actions = {
@@ -148,7 +175,7 @@ def main():
         rows = [dict(index=i, **compare(p, source)) for i, p in enumerate(args.projects, 1)]
         print(json.dumps({"projects": rows}))
         return int(any(r["status"] != "aligned" for r in rows))
-    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, yaml.YAMLError):
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, tarfile.TarError, yaml.YAMLError):
         print(json.dumps({"error": "invalid source manifest or unavailable clean catalog"}))
         return 2
 

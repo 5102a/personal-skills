@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -26,7 +27,7 @@ class ContractTest(unittest.TestCase):
         self.project = Path(directory.name) / "private-example"
         self.file = self.project / ".harness/skills.json"
         self.file.parent.mkdir(parents=True)
-        (self.project / "AGENTS.md").write_text("guide", encoding="utf-8")
+        (self.project / "AGENTS.md").write_text("See `.harness/skills.json`", encoding="utf-8")
         self.check = self.project / "scripts/gate.py"
         self.check.parent.mkdir()
         self.check.write_text("raise RuntimeError('must never run')", encoding="utf-8")
@@ -127,6 +128,61 @@ class ContractTest(unittest.TestCase):
         self.assertTrue((link / "guide.md").is_file())
         self.write({**self.good, "guide": "linked/guide.md"})
         self.assert_invalid()
+
+    def test_empty_entrypoints_and_contract_references(self):
+        guide = self.project / "AGENTS.md"
+        for file in (guide, self.check):
+            before = file.read_bytes()
+            for blank in ("", " \t\n", "\ufeff\u3000\r\n"):
+                file.write_text(blank, encoding="utf-8")
+                self.assert_invalid()
+            file.write_bytes(before)
+        for valid in ("[pins](.harness/skills.json)", "[清单](./.harness/skills.json)",
+                      "See `.harness/skills.json`.", "查阅 .harness/skills.json。"):
+            guide.write_text(valid, encoding="utf-8")
+            self.assertEqual(contracts.compare(self.project, self.versions)["status"], "aligned")
+        for bad in ("Guide", "x.harness/skills.json", ".harness/skills.json.old", "[pin](../.harness/skills.json)",
+                    "<!-- .harness/skills.json -->", "[.harness/skills.json](wrong)"):
+            guide.write_text(bad, encoding="utf-8")
+            self.assert_invalid()
+        rows = self.cli(1, "impact", ROOT, self.project)["projects"]
+        self.assertEqual([r["status"] for r in rows], ["aligned", "invalid"])
+
+    def test_manifest_matches_commit_even_when_git_status_is_clean(self):
+        root = self.project / "source"
+        skill = root / "skills/engineering/demo"
+        skill.mkdir(parents=True)
+        (root / ".gitignore").write_text("*~\n*.swp\nThumbs.db\n__pycache__/\n*.log\n", encoding="utf-8")
+        entry = skill / "SKILL.md"
+        entry.write_bytes(b"---\nname: demo\ndescription: sample\n---\n")
+
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "-c", "core.autocrlf=false", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                 "-c", "commit.gpgsign=false", *args], cwd=root, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+        git("init", "-q")
+        git("add", ".")
+        git("commit", "-qm", "test: synthetic catalog")
+        with patch.object(contracts, "ROOT", root), patch.dict(
+                skill_profiles.PROFILES, {"engineering": ("demo",), "manual-git": ()}, clear=True):
+            clean = contracts.manifest()
+            (skill / "__pycache__").mkdir()
+            (skill / "__pycache__/cache.pyc").write_bytes(b"cache")
+            (skill / "trace.log").write_bytes(b"trace")
+            self.assertEqual(contracts.manifest(), clean)
+            for name in ("SKILL.md~", "scratch.swp", "Thumbs.db"):
+                extra = skill / name
+                extra.write_bytes(b"ignored but hashed")
+                self.assertEqual(git("status", "--porcelain"), b"")
+                with self.subTest(name=name), self.assertRaises(ValueError):
+                    contracts.manifest()
+                extra.unlink()
+            git("update-index", "--assume-unchanged", "skills/engineering/demo/SKILL.md")
+            entry.write_bytes(entry.read_bytes() + b"changed")
+            self.assertEqual(git("status", "--porcelain"), b"")
+            with self.assertRaises(ValueError):
+                contracts.manifest()
 
     def test_only_successful_main_pushes_export_the_checked_manifest(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/skill-gate.yml").read_bytes())

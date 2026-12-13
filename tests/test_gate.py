@@ -28,7 +28,7 @@ class AdmissionGateTest(unittest.TestCase):
         contract = (Path(__file__).resolve().parents[1] / ".harness/skills.json").read_bytes()
         (self.repo / ".harness").mkdir()
         (self.repo / ".harness/skills.json").write_bytes(contract)
-        (self.repo / "AGENTS.md").write_text("guide", encoding="utf-8")
+        (self.repo / "AGENTS.md").write_text("[guide](.harness/skills.json)", encoding="utf-8")
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts/gate.py").write_text("# check", encoding="utf-8")
         self.versions = json.loads(contract)["skills"]
