@@ -66,6 +66,8 @@ python -I -B "$dest/scripts/assess.py" .
 
 安装器的 `agents`、`claude`、`codex`、`trae` 分别写入 `~/.agents/skills`、`~/.claude/skills`、`~/.codex/skills`、`~/.trae/skills`。在实际工作目录检查用户和项目来源，核对[客户端扫描目录和调用限制](docs/install.md#客户端差异)。
 
+更新受管副本时先固定已审阅的提交，核对完整目录。在新会话确认启用路径，分别验证点名请求和未点名请求。旧副本留在扫描范围外，验收后再处理。[升级验收步骤](docs/install.md#验收一次升级)
+
 ## 按任务选择
 
 | 当前任务 | 从这里开始 | 何时换入口 |
@@ -93,9 +95,9 @@ python -I -B "$dest/scripts/assess.py" .
 | [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | 在任务、代码或方案中找出可分流的语义判断，用离线回放比较错漏与复核。 | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [离线回放](skills/engineering/semantic-decision-optimizer/references/evaluation.md) |
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
-| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 跨并行 Agent 会话共享上下文、查看活跃会话与交接（handoff） | `scripts/`, `tests/` |
+| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 核对原项目会话、写入负责人和任务版本，区分已接手与已完成。 | [跨客户端交接](skills/engineering/session-coordinator/references/handoff.md) · `scripts/`、`tests/` |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
-| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 质量保障体系建设 SOP，从一个用户行为确定风险，用正反样本验证分层检查，再逐步纳入日常回归与验收 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR 门禁引入](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) |
+| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 从一项风险试点，评估是否值得推广。核对有效结论、额外等待和成本。 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR 门禁引入](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) · [运行复盘](skills/engineering/quality-assurance-coordinator/references/pr-runs.md) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — 前端规范、性能与视觉验收
@@ -122,7 +124,7 @@ python -I -B "$dest/scripts/assess.py" .
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | 将口头 SOP 沉淀为渐进式披露、去耦合、可移植 Skill 的元技能 | `references/`, `assets/`, `scripts/`, `requirements.txt` |
-| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | 将实际使用反馈转为版本对照、回归与真实复验 | `scripts/`, `tests/` |
+| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | 核对版本与实际加载，按同一任务比较纠正、返工和费用，跟踪现场复验与复发。 | [观察与复验](skills/meta/skill-evaluator/references/observations.md) · `scripts/`, `tests/` |
 
 遇到 Skill 漏检、误报或越界时，使用[技能效果评测](skills/meta/skill-evaluator/SKILL.md)固定验收条件并记录脱敏回执。证据留在本地，对外示例先脱敏。
 

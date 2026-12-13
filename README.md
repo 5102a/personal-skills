@@ -66,6 +66,8 @@ Rescan or start a new session. Check the source path and confirm that exactly on
 
 The installer maps `agents`, `claude`, `codex`, and `trae` to `~/.agents/skills`, `~/.claude/skills`, `~/.codex/skills`, and `~/.trae/skills`. Check the client’s scan paths and invocation policy before choosing a target. [Client notes and recovery instructions (Chinese)](docs/install.md#客户端差异)
 
+For a managed update, pin the reviewed commit and verify the whole package. In a fresh session, check the active path, then test an explicit request and an unnamed request separately. Keep the previous copy outside the scan path until the new one works. [Upgrade and verification (Chinese)](docs/install.md#验收一次升级)
+
 ## Choose a workflow
 
 | Task | Start with | When to switch |
@@ -93,9 +95,9 @@ The five categories describe where skills live. [Profiles](#check-an-installatio
 | [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | Identify low-risk semantic decisions, route uncertain cases to review, and replay classification thresholds offline. | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [Replay (Chinese)](skills/engineering/semantic-decision-optimizer/references/evaluation.md) |
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | Compare a design with the implementation and verify changes when authorized. | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | Check overlapping file, line, or symbol claims in a shared worktree. | `scripts/`, `tests/` |
-| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | Inspect active sessions and hand off work across worktrees. | `scripts/`, `tests/` |
+| [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | Find the existing project session and distinguish a handoff from completed work. | [Handoff checks](skills/engineering/session-coordinator/references/handoff.md) (Chinese) · `scripts/`, `tests/` |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Assess readiness for public release and review documentation, governance, CI, and maintenance. | `SKILL.md` + [Assessment guide (Chinese)](skills/engineering/open-source-maintainer/references/project-assessment.md) |
-| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | Start with one risk, test whether checks catch it, and decide where to reuse them. | [Principles](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [Examples](skills/engineering/quality-assurance-coordinator/references/examples.md) · [Coverage](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR quality gates](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) (Chinese) |
+| [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | Pilot a check for one risk. Measure extra wait and usable results before making it mandatory. | [Principles](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [Examples](skills/engineering/quality-assurance-coordinator/references/examples.md) · [Coverage](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR quality gates](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) (Chinese) · [Run analysis](skills/engineering/quality-assurance-coordinator/references/pr-runs.md) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | Audit engineering controls, prioritize gaps, and verify improvements with targeted checks. | `references/`, `assets/` |
 
 ### 2. `frontend-qa/` — Frontend quality and performance
@@ -122,7 +124,7 @@ The five categories describe where skills live. [Profiles](#check-an-installatio
 | Skill | Purpose | Resources |
 | --- | --- | --- |
 | [`custom-skill-creator`](skills/meta/custom-skill-creator/SKILL.md) | Turn repeatable processes into portable skills with focused instructions and supporting files. | `references/`, `assets/`, `scripts/`, `requirements.txt` |
-| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | Compare versions, replay regressions, and confirm results in later work. | `scripts/`, `tests/` |
+| [`skill-evaluator`](skills/meta/skill-evaluator/SKILL.md) | Compare skill versions on matched tasks. Track corrections, rework, cost and recurrence in later use. | [Observations and follow-up](skills/meta/skill-evaluator/references/observations.md) (Chinese) · `scripts/`, `tests/` |
 
 For a missed trigger, false positive, or action beyond scope, use [skill-evaluator (Chinese)](skills/meta/skill-evaluator/SKILL.md) to define the evaluation criteria before comparing versions. Keep evidence local and redact examples before sharing.
 

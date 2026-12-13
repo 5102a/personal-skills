@@ -1,0 +1,22 @@
+[
+  {
+    "pr": "example/1",
+    "head": "h1",
+    "version": "v1",
+    "mode": "required",
+    "business": {
+      "head": "h1",
+      "version": "v1",
+      "result": "success",
+      "finished": "2026-01-02T01:02:03Z"
+    },
+    "review": {
+      "head": "h1",
+      "version": "v1",
+      "result": "pending",
+      "finished": "2026-01-02T01:02:08Z",
+      "retries": 0
+    },
+    "merged": "2026-01-02T01:03:00Z"
+  }
+]

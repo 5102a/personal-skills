@@ -59,6 +59,8 @@ def alias(value):
 
 
 METRICS = ("corrections", "elapsed_ms", "tokens", "tool_calls")
+EFFORT = ("rework_rounds", "scope_changes", "interventions", "cost_nanousd")
+MEASURES = (*METRICS, *EFFORT, "unattended_pass")
 TASK_FIELDS = ("skill", "version", "project", "task", "criteria", "arm", "result", "evidence", *METRICS, "time")
 
 
@@ -70,12 +72,25 @@ def summarize(records, *, summary=False):
         if key not in cases:
             cases[key] = dict(skill=skill, project=project, case=case, criteria=criteria,
                               state="observed", baseline=None, baseline_reproduced=False,
-                              candidate=None, candidates={})
+                              candidate=None, candidates={}, field={})
         group = cases[key]
         if not summary:
             group.setdefault("records", []).append(record)
         candidates = group["candidates"]
         phase, result, version = (record[k] for k in ("phase", "result", "version"))
+        # Only count live evidence while this version has a valid green replay.
+        # The first field failure reopens a case but is not a recurrence of a verified fix.
+        state = candidates.get(version, {}).get("state")
+        if state in ("needs_followup", "verified") and (
+            phase == "followup" or (phase == "observe" and result == "fail")
+        ):
+            field = group["field"].setdefault(version, {
+                "pass": 0, "fail": 0, "unknown": 0, "rechecks": 0, "recurrences": 0,
+            })
+            field[result] += 1
+            if state == "verified" and result != "unknown":
+                field["rechecks"] += 1
+                field["recurrences"] += int(result == "fail")
         if result == "unknown":
             continue
         # A passing replay cancels the red it contradicts even after the
@@ -213,8 +228,30 @@ def review(db, args):
     return {"observations": items}
 
 
+def task_effort(db, key, values, *, retry):
+    # Keep the original positional tasks schema readable and writable by older clients.
+    if retry:
+        saved = None
+        if has_table(db, "task_effort"):
+            saved = db.execute("""SELECT rework_rounds, scope_changes, interventions, cost_nanousd
+                FROM task_effort WHERE skill=? AND project=? AND evidence=?""", key).fetchone()
+        if values != (saved or (None,) * len(EFFORT)):
+            raise ValueError("that receipt already has different measurements")
+    elif any(value is not None for value in values):
+        db.execute("""CREATE TABLE IF NOT EXISTS task_effort (
+            skill TEXT, project TEXT, evidence TEXT, rework_rounds INTEGER, scope_changes INTEGER,
+            interventions INTEGER, cost_nanousd INTEGER, PRIMARY KEY(skill, project, evidence))""")
+        db.execute("INSERT INTO task_effort VALUES (?, ?, ?, ?, ?, ?, ?)", (*key, *values))
+    return {name: value for name, value in zip(EFFORT, values) if value is not None}
+
+
 def record(args, path):
     skill, version = source_version(args)
+    if args.expected_version is not None and version != args.expected_version:
+        raise ValueError("expected version does not match the Skill directory")
+    if args.command == "task" and args.interventions is not None:
+        if args.interventions < max(args.corrections or 0, args.scope_changes or 0):
+            raise ValueError("interventions must include user corrections and scope changes")
     criteria = fingerprint(args.criteria, require_content=True)
     evidence = fingerprint(args.evidence, require_content=True)
     if criteria == evidence:
@@ -261,18 +298,23 @@ def record(args, path):
         if existing:
             if existing[:-1] != data:
                 raise ValueError("that evidence was already used for a different record")
-            return dict(zip(fields, existing))
-        check_receipt(db, skill, evidence, lead=args.command == "record" and args.phase == "observe")
-        row = (*data, datetime.now(timezone.utc).isoformat())
-        try:
-            db.execute(insert, row)
-        except sqlite3.IntegrityError as error:
-            raise ValueError("that task and arm already have a different receipt") from error
-        return dict(zip(fields, row))
+            row = existing
+        else:
+            check_receipt(db, skill, evidence, lead=args.command == "record" and args.phase == "observe")
+            row = (*data, datetime.now(timezone.utc).isoformat())
+            try:
+                db.execute(insert, row)
+            except sqlite3.IntegrityError as error:
+                raise ValueError("that task and arm already have a different receipt") from error
+        result = dict(zip(fields, row))
+        if args.command == "task":
+            values = tuple(getattr(args, key) for key in EFFORT)
+            result.update(task_effort(db, (skill, args.project, evidence), values, retry=existing is not None))
+        return result
 
 
 def metric_totals():
-    return {metric: {"count": 0, "sum": None} for metric in METRICS}
+    return {metric: {"count": 0, "sum": None} for metric in MEASURES}
 
 
 def add_value(total, value):
@@ -290,13 +332,24 @@ def statistics(db, where, values, paired_only):
         coverage = "".join(
             f", COUNT({m}) OVER trial AS all_{m}"
             f", COUNT(CASE WHEN arm!='none' THEN {m} END) OVER trial AS versions_{m}"
-            for m in METRICS
+            for m in MEASURES
         )
-    rows = db.execute(f"""SELECT skill, project, criteria, arm, version, result,
-        corrections, elapsed_ms, tokens, tool_calls, COUNT(*) OVER trial AS arms,
+    if has_table(db, "task_effort"):
+        effort = ", ".join(EFFORT)
+        join = "LEFT JOIN task_effort USING (skill, project, evidence)"
+    else:
+        effort = ", ".join(f"NULL AS {key}" for key in EFFORT)
+        join = ""
+    rows = db.execute(f"""WITH samples AS (
+        SELECT tasks.*, {effort} FROM tasks {join} WHERE {where}
+    ), measured AS (
+        SELECT *, CASE WHEN interventions IS NOT NULL AND result != 'unknown'
+            THEN result = 'pass' AND interventions = 0 END AS unattended_pass FROM samples
+    )
+    SELECT *, COUNT(*) OVER trial AS arms,
         MAX(CASE WHEN arm='baseline' THEN version END) OVER trial AS baseline_version,
         MAX(CASE WHEN arm='candidate' THEN version END) OVER trial AS candidate_version{coverage}
-        FROM tasks WHERE {where}
+        FROM measured
         WINDOW trial AS (PARTITION BY skill, project, criteria, task)
         ORDER BY skill, project, criteria, arm, version, baseline_version, candidate_version""", values)
     columns = ("skill", "project", "criteria", "arm", "version")
@@ -320,7 +373,7 @@ def statistics(db, where, values, paired_only):
         group["total"] += 1
         group["paired"] += int(paired)
         group[row["result"]] += 1
-        for metric in METRICS:
+        for metric in MEASURES:
             if row[metric] is not None:
                 add_value(group[metric], row[metric])
                 if paired_only and row["all_" + metric] == 3:
@@ -408,9 +461,10 @@ def main():
     source.add_argument("--skill", type=skill_name, help="Skill being compared, for the none arm only")
     task.add_argument("--arm", choices=("none", "baseline", "candidate"), required=True)
     task.add_argument("--task", type=alias, required=True)
-    for key in METRICS:
+    for key in (*METRICS, *EFFORT):
         task.add_argument("--" + key.replace("_", "-"), type=count)
     for command in (create, task, observation):
+        command.add_argument("--expected-version", type=sha256, help="verify the frozen Skill directory SHA-256")
         command.add_argument("--project", type=alias, required=True)
         command.add_argument("--criteria", type=Path, required=True)
         if command is not observation:
