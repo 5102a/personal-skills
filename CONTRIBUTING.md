@@ -116,11 +116,13 @@ PY
    git push -u origin HEAD
    ```
 
-3. [CI](.github/workflows/skill-gate.yml) 在 PR 上用目标版本的元门禁检查差异，再验证合并预览。确认 `gate`、`CI Complete`、`Agent Review Complete` 均已成功，审查和讨论已处理，按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)合入。合后核对 `main` 的实际提交和检查结果。
+3. [CI](.github/workflows/skill-gate.yml) 在 PR 上用目标版本的元门禁检查差异，再验证合并预览。确认 `gate` 和 `CI Complete` 均已成功，审查和讨论已处理，按[单人维护规则](docs/control-partition.md#单人维护期间如何合并)合入。合后核对 `main` 的实际提交和检查结果。
 
 ### 如何回应自动评审
 
 各角色的分工、结果解读和调整方法见[评审角色与配置](docs/pr-review.md)。
+
+**自动评审已暂停。** 请解决未关闭的讨论并等待必需业务检查通过。下面的机器人流程仅在启用自动评审时适用。
 
 维护者本人从本仓提交的 PR 准备好评审后，[云端机器人](.github/workflows/pr-agent-review.yml)会检查本次差异中的技能触发条件、引用和分发契约。调整触发范围时，请给出应触发和不应触发的相邻用例。
 
