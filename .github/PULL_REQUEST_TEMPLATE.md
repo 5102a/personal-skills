@@ -1,6 +1,9 @@
+安全问题只走[私密报告](https://github.com/5102a/personal-skills/blob/main/SECURITY.md)。请勿在公开 Issue 或 PR 披露细节。
+Report security issues only through [private channels](https://github.com/5102a/personal-skills/blob/main/SECURITY.md). Keep details out of public issues and PRs.
+
 <!-- 用一种语言替换花括号。只勾选属实项，标注未测或不适用的原因。Fill in one language. Check only verified items and explain omissions. -->
 
-[场景与评审模板 / PR and review templates](https://github.com/5102a/personal-skills/blob/main/docs/pr-review.md#templates) · [贡献指南 / Contributing](https://github.com/5102a/personal-skills/blob/main/CONTRIBUTING.md) · [安全问题私报 / Report privately](https://github.com/5102a/personal-skills/blob/main/SECURITY.md)
+[场景与评审模板 / PR and review templates](https://github.com/5102a/personal-skills/blob/main/docs/pr-review.md#templates) · [贡献指南 / Contributing](https://github.com/5102a/personal-skills/blob/main/CONTRIBUTING.md)
 
 ## 变更目的 / Purpose
 
@@ -9,10 +12,17 @@
 
 ## 变更范围 / Scope
 
-- {Skill、文档或治理的范围和风险 / skills, docs or governance and risk} · [治理改动独立提交与开 PR / Separate governance PR and commits](https://github.com/5102a/personal-skills/blob/main/docs/control-partition.md)
+选择一项，移除另一项。 / Choose one and remove the other.
+
+- [ ] 普通 Skill 或文档 / Routine Skill or documentation change
+- [ ] [受保护治理路径 / Protected controls](https://github.com/5102a/personal-skills/blob/main/docs/control-partition.md)，使用独立治理 PR 和独立提交 / Separate governance PR and commit
+- {涉及的文件、影响范围与风险 / files, impact and risk}
 
 ## 验证回执 / Evidence
 
+- {未测或不适用的检查及原因，无则填“无” / List untested or inapplicable checks and reasons, or write “none”}
+
+- {若涉及治理，附独立治理 PR、独立提交和独立评审链接，标明待补证据 / For governance, link the separate PR, commit and independent review. Mark any pending evidence.}
 - {验收条件、保留行为、改前证据 / acceptance criteria, preserved behavior and baseline}
 - [基线 / Base](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#pr-基线复验) → [合并预览 / Merge preview](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#核对实际测试版本) → [完整检查 / Full checks](https://github.com/5102a/personal-skills/blob/main/docs/admission-gate.md#完整质量检查) — {base/head SHA、实测版本、命令、退出码、脱敏结果及未测原因 / revisions, commands, exits, sanitized results and gaps}
 - [新增或重大修改 Skill / New or major Skill changes](https://github.com/5102a/personal-skills/blob/main/docs/skill-evals.md) — {提案链接，正例、近邻反例、边界例及客户端实测 / proposal and client results for positive, near-miss and boundary cases}
