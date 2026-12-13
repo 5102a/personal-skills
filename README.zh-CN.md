@@ -92,7 +92,7 @@ python -I -B "$dest/scripts/assess.py" .
 | [`bug-diagnostician`](skills/engineering/bug-diagnostician/SKILL.md) | 偶发故障、性能回归与多种可能根因的对照诊断 | `SKILL.md` |
 | [`test-first-developer`](skills/engineering/test-first-developer/SKILL.md) | 测试驱动开发（TDD），按公开行为逐轮验证失败、实现和重构 | `SKILL.md` |
 | [`complexity-reviewer`](skills/engineering/complexity-reviewer/SKILL.md) | 写码/重构前的 7 级极简实现决策阶梯，防止过度设计 | `SKILL.md` |
-| [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | 在任务、代码或方案中找出可分流的语义判断，用离线回放比较错漏与复核。 | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [离线回放](skills/engineering/semantic-decision-optimizer/references/evaluation.md) |
+| [`semantic-decision-optimizer`](skills/engineering/semantic-decision-optimizer/SKILL.md) | 评估低风险语义判断，核对多 Skill 组合与反例，离线回放单选阈值。 | [System One MCP](skills/engineering/semantic-decision-optimizer/references/system-one.md) · [离线回放](skills/engineering/semantic-decision-optimizer/references/evaluation.md) · [组合选路](skills/engineering/semantic-decision-optimizer/references/routing.md) |
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 核对原项目会话、写入负责人和任务版本，区分已接手与已完成。 | [跨客户端交接](skills/engineering/session-coordinator/references/handoff.md) · `scripts/`、`tests/` |
