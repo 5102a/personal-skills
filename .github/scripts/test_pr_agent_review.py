@@ -746,6 +746,17 @@ class CloudReview(unittest.TestCase):
             self.assertEqual(call["max_tokens"], 12288)
             self.assertEqual(json.loads(call["messages"][1]["content"])[0]["patch"], FILE["patch"])
 
+    def test_feedback_preserves_skill_thresholds_and_units(self):
+        issue = dict(self.issue, trigger="示例中技能加载耗时超过一点五零秒",
+                     impact="示例报告漏计百分之二点五的慢请求", fix="按严格大于阈值统计慢请求",
+                     test="等于一点五零秒时不计入，超过时计入")
+        result = self.review(self.response(issue), self.response())
+        self.assertEqual(result["status"], "findings")
+        finding, = result["findings"]
+        self.assertEqual((finding["path"], finding["line"]), (issue["path"], issue["line"]))
+        self.assertEqual(finding["body"], "触发：示例中技能加载耗时超过一点五零秒；影响：示例报告漏计百分之二点五的慢请求"
+                         "；修复：按严格大于阈值统计慢请求；验收：等于一点五零秒时不计入，超过时计入")
+
     def test_expression_text_is_reduced_to_plain_chinese(self):
         issue = dict(self.issue, trigger="当 `n > 1` 且 (n) 等于一时",
                      impact="导致边界结果出错.", fix="改为 n >= 1",
