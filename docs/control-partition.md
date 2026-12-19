@@ -16,6 +16,7 @@
 - `.github/scripts/**` — CI 评审辅助脚本与脱敏检查对象
 - `.github/CODEOWNERS` — 所有权边界
 - `.harness/skills.json` — Skill 合同与版本清单
+- `.harness/shell-test-allowlist.json` — shell 测试默认拒绝政策的维护者显式放行清单（见 [`docs/admission-gate.md#shell-测试准入政策`](admission-gate.md#shell-测试准入政策)）
 - `docs/admission-gate.md`、`docs/control-partition.md` — 门禁与分区规范
 - `docs/skill-evals.md`、`docs/pr-review.md` — 评测题面与独立评审约定
 - `LICENSE`、`SECURITY.md` — 许可与安全报告政策

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "path": "tests/test_install.sh",
+      "state": "approved",
+      "reviewer": "@5102a",
+      "reason": "Requires bash-specific semantics: POSIX symlinks, trap-based INT/TERM rollback, mktemp/pwd -P resolution, and PATH command stubs.",
+      "review": "Maintainer semantic review (not lint-only), isolated temp-dir probe with isolated HOME/TMPDIR, real git worktree run, non-tautological red check, and recorded base/head/command/exit-code.",
+      "review_ref": "shell-test-policy-bootstrap",
+      "added": "2026-12-20",
+      "expires": null
+    },
+    {
+      "path": "skills/engineering/session-coordinator/tests/test_session.sh",
+      "state": "approved",
+      "reviewer": "@5102a",
+      "reason": "Exercises bash session lifecycle scripts including background subshells, lease/race handling, lock directories, and shell read loops.",
+      "review": "Maintainer semantic review (not lint-only), isolated temp-dir probe with isolated HOME/TMPDIR, real git worktree run, non-tautological red check, and recorded base/head/command/exit-code.",
+      "review_ref": "shell-test-policy-bootstrap",
+      "added": "2026-12-20",
+      "expires": null
+    },
+    {
+      "path": "skills/engineering/worktree-coordinator/tests/test_entrypoints.sh",
+      "state": "approved",
+      "reviewer": "@5102a",
+      "reason": "Exercises bash entrypoint wrappers with PATH stubs for WindowsApps-style python3 (exit 49) and missing-Python (exit 127) behavior.",
+      "review": "Maintainer semantic review (not lint-only), isolated temp-dir probe with isolated HOME/TMPDIR, real git worktree run, non-tautological red check, and recorded base/head/command/exit-code.",
+      "review_ref": "shell-test-policy-bootstrap",
+      "added": "2026-12-20",
+      "expires": null
+    }
+  ]
+}

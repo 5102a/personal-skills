@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import json
 import ast
 import os
@@ -31,7 +32,47 @@ class MetaGateTest(unittest.TestCase):
         for path in ("skills/demo/tests/test_example.py", "scripts/install.sh", "LICENSE", "SECURITY.md", "tests/test_gate.py"):
             self.write(path, "assert result == 1\n")
         self.write("scripts/meta_gate.py", "VALUE = 1\n")
+        self.write_allowlist([])
         self.base = self.commit("Initial")
+
+    def make_allowlist_entry(self, path, state="approved", added=None, expires="AUTO", **overrides):
+        today = date.today()
+        entry = {
+            "path": path,
+            "state": state,
+            "reviewer": "@5102a",
+            "reason": "Requires bash-specific behavior for test fixture.",
+            "review": "Maintainer semantic review with isolated temp probe and red check.",
+            "review_ref": "fixture-review",
+            "added": added if added is not None else today.isoformat(),
+            "expires": (
+                ((today + timedelta(days=15)).isoformat() if state == "pending" else None)
+                if expires == "AUTO"
+                else expires
+            ),
+        }
+        entry.update(overrides)
+        return entry
+
+    def write_allowlist(self, entries):
+        self.write(
+            meta_gate.SHELL_TEST_ALLOWLIST_PATH,
+            json.dumps({"schema": 1, "entries": entries}, ensure_ascii=False, indent=2) + "\n",
+        )
+
+    def allow_shell_tests(self, *paths, state="pending"):
+        self.write_allowlist([self.make_allowlist_entry(path, state=state) for path in paths])
+        return self.commit("chore(harness): allow shell test fixture")
+
+    def rules_report(self, base=None, head="HEAD", branch="fix/test-case"):
+        result = subprocess.run(
+            [sys.executable, "-B", str(GATE), "--repo", str(self.repo),
+             "--base", base or self.base, "--head", head, "--json"],
+            env={**self.env, "PR_HEAD_REF": branch}, capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.assertIn(result.returncode, (0, 1), result.stderr)
+        return result.returncode, json.loads(result.stdout)
 
     def git(self, *args):
         return subprocess.check_output(
@@ -225,6 +266,7 @@ class MetaGateTest(unittest.TestCase):
         expected_prefixes = set(meta_gate.GOVERNANCE_PREFIXES) | set(meta_gate.CONTRACT_OR_EVAL_PREFIXES)
         self.assertEqual({path for path, _ in exact_entries}, expected_exact)
         self.assertEqual({path for path, _ in prefix_entries}, expected_prefixes)
+        self.assertIn(".harness/shell-test-allowlist.json", expected_exact)
         self.assertIn("scripts/benchmark.py", expected_exact)
         self.assertTrue(all(owners == ("@5102a",) for _, owners in entries))
 
@@ -308,7 +350,10 @@ class MetaGateTest(unittest.TestCase):
         )
         for path, content, label in cases:
             with self.subTest(path=path):
-                base = self.git("rev-parse", "HEAD")
+                if meta_gate.is_policy_shell_test_script(path):
+                    base = self.allow_shell_tests(path)
+                else:
+                    base = self.git("rev-parse", "HEAD")
                 self.write(path, content)
                 self.commit("test: add skip directive")
                 self.assertEqual(self.rules(base), {f"new_test_skip:{label}"})
@@ -319,7 +364,7 @@ class MetaGateTest(unittest.TestCase):
             ("skills/demo/tests/test_tail_colon.sh", "#!/usr/bin/env bash\necho running\n" + ":\n", "shell_true_colon"),
         ):
             with self.subTest(path=path, label=label):
-                base = self.git("rev-parse", "HEAD")
+                base = self.allow_shell_tests(path)
                 self.write(path, content)
                 self.commit("test: add shell success shortcut")
                 self.assertEqual(self.rules(base), {f"new_test_skip:{label}"})
@@ -338,7 +383,10 @@ class MetaGateTest(unittest.TestCase):
         )
         for path, content in cases:
             with self.subTest(path=path):
-                base = self.git("rev-parse", "HEAD")
+                if meta_gate.is_policy_shell_test_script(path):
+                    base = self.allow_shell_tests(path)
+                else:
+                    base = self.git("rev-parse", "HEAD")
                 self.write(path, content)
                 self.commit("test: add safe shell helper")
                 self.assertEqual(self.rules(base), set())
@@ -550,7 +598,7 @@ class MetaGateTest(unittest.TestCase):
         )
         for path, content, rule in cases:
             with self.subTest(path=path):
-                base = self.git("rev-parse", "HEAD")
+                base = self.allow_shell_tests(path)
                 self.write(path, content)
                 self.commit("test: add shell shortcut probe")
                 self.assertEqual(self.rules(base), {rule})
@@ -656,12 +704,12 @@ class MetaGateTest(unittest.TestCase):
         )
         for path, content, rule in cases:
             with self.subTest(path=path):
-                base = self.git("rev-parse", "HEAD")
+                base = self.allow_shell_tests(path)
                 self.write(path, content)
                 self.commit("test: add shell shortcut probe")
                 self.assertEqual(self.rules(base), {rule})
 
-        base = self.git("rev-parse", "HEAD")
+        base = self.allow_shell_tests("skills/demo/tests/test_safe_control.sh")
         self.write(
             "skills/demo/tests/test_safe_control.sh",
             "#!/usr/bin/env bash\n"
@@ -1054,3 +1102,221 @@ class MetaGateTest(unittest.TestCase):
                     source.unlink()
                 self.commit("chore(harness): remove fixture")
                 self.assertEqual(self.rules(base), {"test_suite_removed"})
+
+    def test_shell_test_policy_matching_avoids_false_positives(self):
+        matched = (
+            "tests/test_install.sh",
+            "tests/sub/test_probe.sh",
+            "skills/demo/tests/test_probe.sh",
+            "skills/engineering/session-coordinator/tests/test_session.sh",
+            "skills/demo/scripts/test_probe.sh",
+            ".github/scripts/test_probe.sh",
+            "test_root.sh",
+            "tests/TEST_UPPER.SH",
+        )
+        unmatched = (
+            "scripts/install.sh",
+            "scripts/helper.sh",
+            "skills/demo/core/tests/helper.sh",
+            "skills/engineering/worktree-coordinator/scripts/agent-collab-test-preflight",
+            "skills/engineering/worktree-coordinator/scripts/agent-collab-claim",
+            "tests/test_gate.py",
+            "skills/demo/tests/test_example.py",
+            "skills/demo/tests/logic.test.mjs",
+            "tests/my_test.sh",
+            "../test_escape.sh",
+            "/tests/test_abs.sh",
+        )
+        for path in matched:
+            with self.subTest(matched=path):
+                self.assertTrue(meta_gate.is_policy_shell_test_script(path))
+        for path in unmatched:
+            with self.subTest(unmatched=path):
+                self.assertFalse(meta_gate.is_policy_shell_test_script(path))
+
+    def test_new_shell_test_is_rejected_by_default_with_actionable_detail(self):
+        cases = (
+            ("tests/test_probe.sh", "chore(harness): add shell test"),
+            ("skills/demo/tests/test_probe.sh", "test: add shell test"),
+            ("skills/demo/scripts/test_probe.sh", "test: add script test"),
+            (".github/scripts/test_probe.sh", "chore(harness): add ci shell test"),
+        )
+        for path, subject in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, "#!/usr/bin/env bash\nrun_check\n")
+                self.commit(subject)
+                rc, report = self.rules_report(base)
+                self.assertEqual(rc, 1)
+                found = [v for v in report["violations"] if v["rule"] == "new_shell_test"]
+                self.assertEqual(len(found), 1)
+                detail = found[0]["detail"]
+                self.assertIn(path, detail)
+                self.assertIn("Python test", detail)
+                self.assertIn("pending", detail)
+                self.assertIn("approved", detail)
+                self.assertIn("merge_base", detail)
+                self.assertIn(meta_gate.SHELL_TEST_POLICY_DOC, detail)
+                self.assertNotIn('"entries"', detail)
+                self.git("reset", "--hard", base)
+
+        self.write("tests/test_install.sh", "#!/usr/bin/env bash\nrun_install_check\n")
+        self.write_allowlist([self.make_allowlist_entry("tests/test_install.sh", state="approved")])
+        base = self.commit("chore(harness): seed approved test")
+        (self.repo / "tests/test_install.sh").rename(self.repo / "tests/test_install_renamed.sh")
+        self.commit("chore(harness): rename approved test")
+        self.assertIn("new_shell_test", self.rules(base))
+
+    def test_allowlisted_approved_and_valid_pending_shell_tests_are_allowed(self):
+        self.write("tests/test_install.sh", "#!/usr/bin/env bash\nrun_check_v1\n")
+        self.write_allowlist([
+            self.make_allowlist_entry("tests/test_install.sh", state="approved"),
+            self.make_allowlist_entry(
+                "skills/demo/tests/test_pending_ok.sh",
+                state="pending",
+                added=date.today().isoformat(),
+                expires=(date.today() + timedelta(days=30)).isoformat(),
+            ),
+        ])
+        base = self.commit("chore(harness): seed allowlist")
+
+        self.write("tests/test_install.sh", "#!/usr/bin/env bash\nrun_check_v2\n")
+        self.commit("chore(harness): update approved test")
+        self.assertEqual(self.rules(base), set())
+
+        pending_base = self.git("rev-parse", "HEAD")
+        self.write("skills/demo/tests/test_pending_ok.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("test: land pre-authorized shell test")
+        self.assertEqual(self.rules(pending_base), set())
+
+        safe_base = self.git("rev-parse", "HEAD")
+        self.write("skills/engineering/worktree-coordinator/scripts/agent-collab-test-preflight", "#!/usr/bin/env bash\nrun_preflight\n")
+        self.write("skills/demo/tests/test_python_ok.py", "assert result == 1\n")
+        self.write("skills/demo/tests/ok.test.mjs", "import { test } from 'node:test';\ntest('ok', () => { assert.equal(1, 2); });\n")
+        self.commit("test: add non-shell tests and production script")
+        self.assertEqual(self.rules(safe_base), set())
+
+    def test_pending_shell_test_expired_or_over_window_is_rejected(self):
+        today = date.today()
+        expired_day = (today - timedelta(days=1)).isoformat()
+        expired_added = (today - timedelta(days=20)).isoformat()
+        self.write_allowlist([
+            self.make_allowlist_entry(
+                "skills/demo/tests/test_expired.sh",
+                state="pending",
+                added=expired_added,
+                expires=expired_day,
+            ),
+        ])
+        base = self.commit("chore(harness): seed expired pending")
+        self.write("skills/demo/tests/test_expired.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("test: try expired pending")
+        rc, report = self.rules_report(base)
+        self.assertEqual(rc, 1)
+        rules = {v["rule"] for v in report["violations"]}
+        self.assertEqual(rules, {"new_shell_test"})
+        self.assertIn("expired", report["violations"][0]["detail"])
+
+        for index, (bad_added, bad_expires) in enumerate((
+            (today.isoformat(), (today + timedelta(days=31)).isoformat()),
+            (today.isoformat(), None),
+            ((today + timedelta(days=5)).isoformat(), (today + timedelta(days=2)).isoformat()),
+        )):
+            with self.subTest(added=bad_added, expires=bad_expires):
+                path = f"skills/demo/tests/test_bad_window_{index}.sh"
+                self.write_allowlist([
+                    self.make_allowlist_entry(
+                        path,
+                        state="pending",
+                        added=bad_added,
+                        expires=bad_expires,
+                    ),
+                ])
+                bad_base = self.commit(f"chore(harness): seed bad pending window {index}")
+                self.write(path, "#!/usr/bin/env bash\nrun_check\n")
+                self.commit(f"test: try invalid pending window {index}")
+                self.assertEqual(
+                    self.rules(bad_base),
+                    {"shell_test_allowlist_unreadable", "new_shell_test"},
+                )
+
+    def test_same_pr_allowlist_edit_and_new_shell_test_is_rejected(self):
+        base = self.git("rev-parse", "HEAD")
+        self.write_allowlist([self.make_allowlist_entry("tests/test_self.sh", state="approved")])
+        self.write("tests/test_self.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("chore(harness): try self-approval")
+        self.assertEqual(
+            self.rules(base),
+            {"shell_test_allowlist_modified_with_new_test", "new_shell_test"},
+        )
+
+        self.git("reset", "--hard", base)
+        self.write_allowlist([self.make_allowlist_entry("tests/test_pre.sh", state="approved")])
+        pre_base = self.commit("chore(harness): pre-approve test")
+        self.write_allowlist([
+            self.make_allowlist_entry("tests/test_pre.sh", state="approved"),
+            self.make_allowlist_entry("tests/test_other.sh", state="pending"),
+        ])
+        self.write("tests/test_pre.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("chore(harness): edit allowlist alongside new test")
+        self.assertEqual(self.rules(pre_base), {"shell_test_allowlist_modified_with_new_test"})
+
+        self.git("reset", "--hard", pre_base)
+        self.write_allowlist([
+            self.make_allowlist_entry("tests/test_pre.sh", state="approved"),
+            self.make_allowlist_entry("tests/test_only_governance.sh", state="pending"),
+        ])
+        self.commit("chore(harness): allowlist governance update only")
+        self.assertEqual(self.rules(pre_base), set())
+
+    def test_invalid_or_missing_base_allowlist_fails_closed(self):
+        base = self.git("rev-parse", "HEAD")
+        (self.repo / meta_gate.SHELL_TEST_ALLOWLIST_PATH).unlink()
+        missing_base = self.commit("chore(harness): remove allowlist")
+        self.write_allowlist([self.make_allowlist_entry("tests/test_from_head.sh", state="approved")])
+        self.write("tests/test_from_head.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("chore(harness): try trusting head allowlist")
+        self.assertEqual(
+            self.rules(missing_base),
+            {
+                "shell_test_allowlist_unreadable",
+                "shell_test_allowlist_modified_with_new_test",
+                "new_shell_test",
+            },
+        )
+
+        self.git("reset", "--hard", base)
+        bad_payloads = (
+            "{not-json",
+            json.dumps([]),
+            json.dumps({"schema": 2, "entries": []}),
+            json.dumps({"schema": True, "entries": []}),
+            json.dumps({"schema": 1, "entries": [], "extra": 1}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("tests/test_a.sh", unknown="x")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("tests/test_a.sh"), self.make_allowlist_entry("tests/test_a.sh")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("../test_a.sh")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("/tests/test_a.sh")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("scripts/install.sh")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("tests/test_a.sh", reviewer="5102a")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("tests/test_a.sh", state="approved", expires="2027-01-01")]}),
+            json.dumps({"schema": 1, "entries": [self.make_allowlist_entry("tests/test_a.sh", added="2026-02-30")]}),
+        )
+        for index, payload in enumerate(bad_payloads):
+            with self.subTest(index=index):
+                self.write(meta_gate.SHELL_TEST_ALLOWLIST_PATH, payload)
+                bad_base = self.commit(f"chore(harness): corrupt allowlist {index}")
+                self.write("skills/demo/notes.md", f"note {index}\n")
+                self.commit("docs: touch note")
+                self.assertEqual(self.rules(bad_base), {"shell_test_allowlist_unreadable"})
+
+    def test_allowlist_is_governance_partition_path(self):
+        base = self.git("rev-parse", "HEAD")
+        self.write_allowlist([self.make_allowlist_entry("tests/test_x.sh", state="pending")])
+        self.commit("fix: edit allowlist without governance prefix")
+        self.assertEqual(self.rules(base), {"protected_path_modified"})
+
+        self.git("reset", "--hard", base)
+        self.write_allowlist([self.make_allowlist_entry("tests/test_x.sh", state="pending")])
+        self.write("skills/demo/SKILL.md", "# Mixed\n")
+        self.commit("chore(harness): mix allowlist and skill")
+        self.assertEqual(self.rules(base), {"mixed_governance_and_skills"})
