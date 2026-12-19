@@ -2,9 +2,9 @@
   "schema": 1,
   "skills": {
     "session-coordinator": "c1ee63581018c9fde00963ec9b3fb716108791f72fec4b14b7117167f2ddeebe",
-    "engineering-controls-auditor": "effb8d80c89661c7c3880de6919f46757192122ad179f706e56ca7e6324c6c43",
+    "engineering-controls-auditor": "aa4e82f182c596f0145216c887047e981e229d0c0fa904cddc2841b74e70e18b",
     "quality-assurance-coordinator": "5c7d68805af506be1152a75fc518634831c4a4983039fd11703c9d39c43c5487",
-    "skill-evaluator": "03d8160b2de43aade03ab4d0f0f01b591618b8da43cfe1cc2e669ef46db8832f"
+    "skill-evaluator": "a63e12c0938f5ccbd8e4d23e318294d5236be19923789bfd83a1adba89c14b7f"
   },
   "guide": "AGENTS.md",
   "check": "scripts/gate.py"
