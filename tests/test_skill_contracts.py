@@ -166,7 +166,11 @@ class ContractTest(unittest.TestCase):
         git("commit", "-qm", "test: synthetic catalog")
         with patch.object(contracts, "ROOT", root), patch.dict(
                 skill_profiles.PROFILES, {"engineering": ("demo",), "manual-git": ()}, clear=True):
+            git("config", "core.autocrlf", "false")
             clean = contracts.manifest()
+            git("config", "core.autocrlf", "true")
+            self.assertEqual(contracts.manifest(), clean)
+            git("config", "core.autocrlf", "false")
             (skill / "__pycache__").mkdir()
             (skill / "__pycache__/cache.pyc").write_bytes(b"cache")
             (skill / "trace.log").write_bytes(b"trace")
@@ -179,7 +183,12 @@ class ContractTest(unittest.TestCase):
                     contracts.manifest()
                 extra.unlink()
             git("update-index", "--assume-unchanged", "skills/engineering/demo/SKILL.md")
-            entry.write_bytes(entry.read_bytes() + b"changed")
+            original = entry.read_bytes()
+            entry.write_bytes(original.replace(b"\n", b"\r\n"))
+            self.assertEqual(git("status", "--porcelain"), b"")
+            with self.assertRaises(ValueError):
+                contracts.manifest()
+            entry.write_bytes(original + b"changed")
             self.assertEqual(git("status", "--porcelain"), b"")
             with self.assertRaises(ValueError):
                 contracts.manifest()
