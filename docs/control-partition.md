@@ -9,14 +9,18 @@
 - `scripts/gate.py` — 质量准入与单测总门禁
 - `scripts/meta_gate.py` — 防改闸 / 防抑制 / 防削弱断言元门禁
 - `scripts/install.sh` — 宿主机软链安装与卸载脚本（触及 `~/.*/skills` 状态）
+- `scripts/skill_eval.py`、`scripts/skill_profiles.py`、`scripts/skill_contracts.py`、`scripts/benchmark.py`、`scripts/skill-names.tsv` — 评测、合同与基准契约
 - `skills/meta/custom-skill-creator/scripts/validate_skill.py` — 创建器和门禁共用的结构校验
 - `tests/**` — 仓库级门禁与安装器回归测试
 - `.github/workflows/**` — CI 流水线与权限配置
+- `.github/scripts/**` — CI 评审辅助脚本与脱敏检查对象
 - `.github/CODEOWNERS` — 所有权边界
+- `.harness/skills.json` — Skill 合同与版本清单
 - `docs/admission-gate.md`、`docs/control-partition.md` — 门禁与分区规范
+- `docs/skill-evals.md`、`docs/pr-review.md` — 评测题面与独立评审约定
 - `LICENSE`、`SECURITY.md` — 许可与安全报告政策
 
-**硬规则**：上述路径的改动必须与业务 Skill 改动分开提交并分别开 PR，使用治理提交前缀（`chore(harness):` / `ci:` / `build(gate):`）并经维护者确认。PR 的元门禁以目标分支版本运行，比较 PR 实际 base 和 head。候选变更仍由质量门禁与回归测试验证。
+**硬规则**：上述路径的改动必须与业务 Skill 改动分开提交并分别开 PR，使用治理提交前缀（`chore(harness):` / `ci:` / `build(gate):`）并经维护者确认。治理路径、评测/合同路径与 `skills/**` 业务改动三者不得混合在同一 PR 中；`meta_gate.py` 会报告 `mixed_governance_and_skills`。PR 的元门禁以目标分支版本运行，比较 PR 实际 base 和 head。候选变更仍由质量门禁与回归测试验证。
 
 ## 2. 可替换黑盒边界
 

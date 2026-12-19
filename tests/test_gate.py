@@ -163,6 +163,46 @@ class AdmissionGateTest(unittest.TestCase):
                 self.assertIn("github_pat", str(report))
                 self.assertNotIn(fake, str(report))
 
+    def test_github_scripts_are_secret_scanned_and_redacted(self):
+        fake = "ghp_" + "Z" * 24
+        helper_dir = self.repo / ".github/scripts"
+        helper_dir.mkdir(parents=True)
+        (helper_dir / "helper.py").write_text(f"TOKEN = {fake!r}\n", encoding="utf-8")
+        for json_output in (True, False):
+            with self.subTest(json_output=json_output):
+                result, report = self.run_gate(json_output=json_output)
+                self.assertEqual(result, 1)
+                self.assertIn("L2 [.github/scripts/helper.py:1]: matched 'github_pat'", str(report))
+                self.assertNotIn(fake, str(report))
+
+    def test_github_scripts_nested_files_are_l2_and_syntax_checked(self):
+        nested = self.repo / ".github/scripts/nested"
+        nested.mkdir(parents=True)
+        fake = "ghp_" + "Z" * 24
+        (nested / "secret.py").write_text(f"TOKEN = {fake!r}\n", encoding="utf-8")
+        result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertIn("L2 [.github/scripts/nested/secret.py:1]: matched 'github_pat'", str(report))
+        self.assertNotIn(fake, str(report))
+        (nested / "secret.py").unlink()
+
+        (nested / "broken.py").write_text("def broken(: pass\n", encoding="utf-8")
+        result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertIn("L3 [.github/scripts/nested/broken.py]: Python syntax error", str(report))
+        (nested / "broken.py").unlink()
+
+        (nested / "broken.sh").write_text("if [ -f x ]; then\n", encoding="utf-8")
+        result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertIn("L3 [.github/scripts/nested/broken.sh]: shell syntax error", str(report))
+        (nested / "broken.sh").unlink()
+
+        (nested / "broken.mjs").write_text("export const = ;\n", encoding="utf-8")
+        result, report = self.run_gate()
+        self.assertEqual(result, 1)
+        self.assertIn("L3 [.github/scripts/nested/broken.mjs]: JS syntax error", str(report))
+
     def test_syntax_diagnostic_omits_sensitive_lines(self):
         fake = "ghp_" + "Z" * 24
         (self.skill / "script.mjs").write_text(fake, encoding="utf-8")
@@ -298,3 +338,35 @@ class AdmissionGateTest(unittest.TestCase):
         (self.skill / "script.mjs").write_text("export {};\n", encoding="utf-8")
         with patch.object(gate.shutil, "which", return_value=None):
             self.assertEqual(self.run_gate()[0], 1)
+
+    def test_key_python_clis_exist_are_unique_and_keep_existing_coverage(self):
+        root = Path(__file__).resolve().parents[1]
+        paths = [rel for rel, _ in gate.KEY_PYTHON_CLIS]
+        self.assertEqual(len(paths), len(set(paths)))
+        for rel in paths:
+            self.assertTrue((root / rel).is_file(), rel)
+        previous = {
+            "skills/frontend-qa/ui-screenshot-comparator/scripts/compare_ui.py",
+            "skills/frontend-qa/ui-screenshot-comparator/scripts/calibrate.py",
+            "skills/frontend-qa/ui-screenshot-comparator/scripts/check_prerequisites.py",
+            "skills/meta/custom-skill-creator/scripts/validate_skill.py",
+            "skills/meta/custom-skill-creator/scripts/scaffold_skill.py",
+            "skills/engineering/worktree-coordinator/scripts/agent-collaboration.py",
+            "skills/meta/skill-evaluator/scripts/evidence.py",
+            "skills/git-workflow/worktree-change-classifier/scripts/bucket.py",
+        }
+        self.assertTrue(previous.issubset(paths))
+        added_core = {
+            "skills/engineering/engineering-controls-auditor/scripts/check_delivery.py",
+            "skills/engineering/open-source-maintainer/scripts/assess.py",
+            "skills/engineering/quality-assurance-coordinator/scripts/check_pr_runs.py",
+            "skills/engineering/session-coordinator/scripts/check_handoff.py",
+        }
+        self.assertTrue(added_core.issubset(paths))
+        stale_prefixes = (
+            "skills/frontend-qa/ui-screenshot-compare/",
+            "skills/engineering/agent-collaboration/",
+            "skills/meta/skill-evolution/",
+            "skills/git-workflow/git-dirty-worktree-bucketing/",
+        )
+        self.assertFalse(any(rel.startswith(stale_prefixes) for rel in paths))

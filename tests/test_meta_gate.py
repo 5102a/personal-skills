@@ -1,4 +1,5 @@
 import json
+import ast
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,8 @@ import unittest
 import yaml
 
 GATE = Path(__file__).resolve().parents[1] / "scripts" / "meta_gate.py"
+sys.path.insert(0, str(GATE.parent))
+import meta_gate
 
 
 class MetaGateTest(unittest.TestCase):
@@ -26,7 +29,8 @@ class MetaGateTest(unittest.TestCase):
         self.git("config", "user.email", "fixture@example.invalid")
         self.git("config", "core.hooksPath", str(self.repo / "no-hooks"))
         for path in ("skills/demo/tests/test_example.py", "scripts/install.sh", "LICENSE", "SECURITY.md", "tests/test_gate.py"):
-            self.write(path, "assert True\n")
+            self.write(path, "assert result == 1\n")
+        self.write("scripts/meta_gate.py", "VALUE = 1\n")
         self.base = self.commit("Initial")
 
     def git(self, *args):
@@ -175,6 +179,663 @@ class MetaGateTest(unittest.TestCase):
         self.commit("chore(harness): mixed change")
         self.assertIn("mixed_governance_and_skills", self.rules())
 
+    def test_governance_prefix_does_not_authorize_contract_changes_in_skill_pr(self):
+        self.write("scripts/skill_eval.py", "VALUE = 1\n")
+        self.commit("docs: evaluation contract update")
+        self.assertEqual(self.rules(), {"protected_path_modified"})
+
+    def test_new_contract_paths_are_protected_and_pure_contract_is_allowed(self):
+        contract_paths = (
+            "scripts/skill_eval.py",
+            "scripts/skill_profiles.py",
+            "scripts/skill_contracts.py",
+            "scripts/benchmark.py",
+            "scripts/skill-names.tsv",
+            "docs/skill-evals.md",
+            "docs/pr-review.md",
+            ".harness/skills.json",
+            ".github/scripts/helper.py",
+        )
+        for index, path in enumerate(contract_paths):
+            with self.subTest(path=path, mode="unauthorized"):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, f"value = {index}\n")
+                self.commit("fix: update contract")
+                self.assertEqual(self.rules(base), {"protected_path_modified"})
+            with self.subTest(path=path, mode="governance"):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, f"value = {index + 100}\n")
+                self.commit("chore(harness): update contract")
+                self.assertEqual(self.rules(base), set())
+
+    def test_codeowners_protects_every_meta_gate_path(self):
+        root = GATE.parents[1]
+        entries: list[tuple[str, tuple[str, ...]]] = []
+        for line in (root / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            pattern, *owners = stripped.split()
+            entries.append((pattern, tuple(owners)))
+        exact_entries = [(path.lstrip("/"), owners) for path, owners in entries if not path.endswith("/")]
+        prefix_entries = [(path.lstrip("/"), owners) for path, owners in entries if path.endswith("/")]
+        self.assertEqual(len(exact_entries), len({path for path, _ in exact_entries}))
+        self.assertEqual(len(prefix_entries), len({path for path, _ in prefix_entries}))
+        expected_exact = meta_gate.GOVERNANCE_EXACT_PATHS | meta_gate.CONTRACT_OR_EVAL_EXACT_PATHS
+        expected_prefixes = set(meta_gate.GOVERNANCE_PREFIXES) | set(meta_gate.CONTRACT_OR_EVAL_PREFIXES)
+        self.assertEqual({path for path, _ in exact_entries}, expected_exact)
+        self.assertEqual({path for path, _ in prefix_entries}, expected_prefixes)
+        self.assertIn("scripts/benchmark.py", expected_exact)
+        self.assertTrue(all(owners == ("@5102a",) for _, owners in entries))
+
+    def test_pure_governance_and_pure_skill_partitions_are_allowed(self):
+        self.write("scripts/gate.py", "VALUE = 1\n")
+        self.commit("chore(harness): add governance helper")
+        self.assertEqual(self.rules(), set())
+
+        base = self.git("rev-parse", "HEAD")
+        self.write("skills/demo/SKILL.md", "# Demo\n")
+        self.commit("docs: add skill note")
+        self.assertEqual(self.rules(base), set())
+
+    def test_governance_and_evaluation_contract_cannot_mix(self):
+        contract_paths = (
+            "scripts/skill_eval.py",
+            "docs/skill-evals.md",
+            ".harness/skills.json",
+            ".github/scripts/review_helper.py",
+        )
+        for index, path in enumerate(contract_paths):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write("scripts/gate.py", f"VALUE = {index + 2}\n")
+                self.write(path, f"value = {index + 2}\n")
+                self.commit("chore(harness): mix governance and contract")
+                self.assertEqual(self.rules(base), {"mixed_governance_and_skills"})
+
+    def test_contract_and_skill_changes_cannot_mix(self):
+        self.write("scripts/skill_eval.py", "VALUE = 1\n")
+        self.write("skills/demo/SKILL.md", "# Demo\n")
+        self.commit("chore(harness): mix contract and skill")
+        self.assertEqual(self.rules(), {"mixed_governance_and_skills"})
+
+    def test_new_suppression_patterns_are_reported(self):
+        cases = (
+            ("skills/demo/pragma_case.py", "# " + "pragma: no cover\n", "pragma_no_cover"),
+            ("skills/demo/pragma_compact.py", "#" + "pragma:no cover\n", "pragma_no_cover"),
+            ("skills/demo/pragma_upper.py", "# " + "PRAGMA : NO   COVER\n", "pragma_no_cover"),
+            ("skills/demo/pragma_mixed.py", "# " + "Pragma: No Cover\n", "pragma_no_cover"),
+            ("skills/demo/pyright_case.py", "# " + "py" + "right: ignore\n", "pyright_ignore"),
+            ("skills/demo/mypy_case.py", "# " + "my" + "py: ignore-errors\n", "mypy_ignore_errors"),
+            ("skills/demo/nosec_case.py", "# " + "no" + "sec\n", "nosec"),
+            ("skills/demo/nosemgrep_case.py", "# " + "nose" + "mgrep\n", "nosemgrep"),
+            ("skills/demo/semgrep_case.py", "# " + "se" + "mgrep-ignore\n", "semgrep_ignore"),
+            ("skills/demo/shellcase.sh", "# " + "shell" + "check disable=SC2086\n", "shellcheck_disable"),
+            ("skills/demo/tscase.ts", "// " + "@" + "ts-" + "expect-error\n", "ts_expect_error"),
+            ("skills/demo/biomecase.ts", "// bio" + "me-ignore\n", "biome_ignore"),
+        )
+        for path, content, label in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("fix: add tooling directive")
+                self.assertEqual(self.rules(base), {f"new_suppression:{label}"})
+
+    def test_new_test_skip_patterns_are_reported(self):
+        cases = (
+            ("skills/demo/tests/test_unexpected.py", "@unittest." + "expected" + "Failure\n", "expected" + "Failure"),
+            ("skills/demo/tests/test_marked.py", "# " + "xf" + "ail\n", "xf" + "ail"),
+            ("skills/demo/tests/test_skip_exc.py", "raise unittest." + "Skip" + "Test\n", "unittest_skipTest"),
+            ("skills/demo/tests/todo.test.mjs", "test.to" + "do('later');\n", "js_todo"),
+            ("skills/demo/tests/TODO.test.mjs", "test.to" + "DO('later');\n", "js_todo"),
+            ("skills/demo/tests/comment.test.mjs", "// TO" + "DO: later\n", "todo_comment"),
+            ("skills/demo/tests/test_call.py", "# TO" + "DO(later)\n", "todo_call"),
+            ("skills/demo/core/tests/test_bypass.sh", "exit " + "0\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_quoted_exit.sh", 'exit "0"\n', "shell_exit_zero"),
+            ("skills/demo/core/tests/test_return.sh", "return " + "0\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_false_or_true.sh", "false || " + "true\n", "shell_true_colon"),
+            ("skills/demo/core/tests/test_false_or_colon.sh", "false || " + ":\n", "shell_true_colon"),
+            ("skills/demo/core/tests/test_exit_plus_zero.sh", "exit +0\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_exit_minus_zero.sh", "exit -0\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_exit_padded_zero.sh", "exit 00\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_exit_arithmetic_zero.sh", "exit $((0))\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_return_plus_zero.sh", "return +0\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_return_arithmetic_zero.sh", "return $((0))\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_grouped_return.sh", "(return 0)\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_braced_return.sh", "{ return 0; }\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_zero_function_call.sh", "f(){ return 0; }\nf\n", "shell_exit_zero"),
+            ("skills/demo/core/tests/test_false_or_grouped_true.sh", "false || (true)\n", "shell_true_colon"),
+        )
+        for path, content, label in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("test: add skip directive")
+                self.assertEqual(self.rules(base), {f"new_test_skip:{label}"})
+
+    def test_shell_success_shortcuts_at_test_script_tail_are_reported(self):
+        for path, content, label in (
+            ("skills/demo/tests/test_tail_true.sh", "#!/usr/bin/env bash\necho running\n" + "true\n", "shell_true_colon"),
+            ("skills/demo/tests/test_tail_colon.sh", "#!/usr/bin/env bash\necho running\n" + ":\n", "shell_true_colon"),
+        ):
+            with self.subTest(path=path, label=label):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("test: add shell success shortcut")
+                self.assertEqual(self.rules(base), {f"new_test_skip:{label}"})
+
+    def test_shell_logic_and_non_test_helpers_are_not_flagged(self):
+        cases = (
+            (
+                "skills/demo/core/tests/test_safe_logic.sh",
+                "#!/usr/bin/env bash\nfail() {\n  return " + "0\n}\n"
+                "if [[ x == y ]]; then\n  " + "true\nelse\n  false\nfi\n"
+                "[[ -f x ]] && " + "true\n"
+                "echo " + "true\n",
+            ),
+            ("scripts/helper.sh", "#!/usr/bin/env bash\n" + "return 0\n"),
+            ("skills/demo/core/tests/helper.sh", "#!/usr/bin/env bash\n" + "true\n"),
+        )
+        for path, content in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("test: add safe shell helper")
+                self.assertEqual(self.rules(base), set())
+
+    def test_shell_zero_shortcuts_normalize_constants_groups_and_functions(self):
+        shortcuts = (
+            ("exit +0\n", "shell_exit_zero"),
+            ("exit -0\n", "shell_exit_zero"),
+            ("exit 00\n", "shell_exit_zero"),
+            ("exit $((0))\n", "shell_exit_zero"),
+            ("exit $((1 - 1))\n", "shell_exit_zero"),
+            ("return +0\n", "shell_exit_zero"),
+            ("return $((0))\n", "shell_exit_zero"),
+            ("(return 0)\n", "shell_exit_zero"),
+            ("{ return 0; }\n", "shell_exit_zero"),
+            ("f(){ return 0; }\nf\n", "shell_exit_zero"),
+            ("f()\n{\n  return $((0))\n}\nf\n", "shell_exit_zero"),
+            ("false || (true)\n", "shell_true_colon"),
+            ("false || { true; }\n", "shell_true_colon"),
+        )
+        for source, label in shortcuts:
+            with self.subTest(source=source):
+                found = meta_gate.shell_test_success_shortcuts(source)
+                self.assertIn(label, {found_label for _, found_label in found})
+
+        safe = (
+            "#!/usr/bin/env bash\nexit 1\n",
+            "#!/usr/bin/env bash\nexit $((1))\n",
+            "#!/usr/bin/env bash\nreturn 1\n",
+            "#!/usr/bin/env bash\nreturn $((1))\n",
+            "#!/usr/bin/env bash\nf(){ return 1; }\nf\n",
+            "#!/usr/bin/env bash\nf(){ return 0; }\nf; false\n",
+            "#!/usr/bin/env bash\nfalse || (exit 1)\n",
+            "#!/usr/bin/env bash\nf(){ return 0; }\nfalse && f\n",
+            "#!/usr/bin/env bash\nif [[ x == y ]]; then true; else false; fi\n",
+            "#!/usr/bin/env bash\n[[ -f x ]] && true\n",
+            "#!/usr/bin/env bash\necho true\n",
+        )
+        for source in safe:
+            with self.subTest(safe=source):
+                self.assertEqual(meta_gate.shell_test_success_shortcuts(source), [])
+
+    def test_fourth_round_shell_control_flow_exits_and_counterexamples(self):
+        reported = (
+            ("f(){ exit 0; }\necho hi\nf\n", "shell_exit_zero", 3),
+            ("if true; then exit 0; fi\n", "shell_exit_zero", 1),
+            ("for _ in 1; do exit 0; done\n", "shell_exit_zero", 1),
+            ("case 1 in 1) exit 0;; esac\n", "shell_exit_zero", 1),
+            ("false ||\n  true\n", "shell_true_colon", 2),
+            ("exit \\\n  0\n", "shell_exit_zero", 1),
+            ("function f { true; }\nf\n", "shell_exit_zero", 2),
+            ("function f() { true; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ g; }\ng(){ return 0; }\nfalse || f\n", "shell_exit_zero", 3),
+            ("false || (true && true)\n", "shell_true_colon", 1),
+            ("false || { true && :; }\n", "shell_true_colon", 1),
+            ("false; true && true\n", "shell_true_colon", 1),
+            ("exit -- 0\n", "shell_exit_zero", 1),
+            ("exit 256\n", "shell_exit_zero", 1),
+            ("exit $((1/2))\n", "shell_exit_zero", 1),
+            ("exit $((1 ^ 1))\n", "shell_exit_zero", 1),
+            ("exit $((!1))\n", "shell_exit_zero", 1),
+            ("builtin exit 0\n", "shell_exit_zero", 1),
+            ("false || builtin true\n", "shell_true_colon", 1),
+            ("false || command true\n", "shell_true_colon", 1),
+            ("false || ! false\n", "shell_true_colon", 1),
+            ("false || ((1))\n", "shell_true_colon", 1),
+            ("f(){ true; return; }; false || f\n", "shell_exit_zero", 1),
+            ("true; exit\n", "shell_exit_zero", 1),
+            ("f(){ g; }\ng(){ exit 0; }\necho hi\nf\n", "shell_exit_zero", 4),
+            ("f(){ builtin exit 0; }\necho hi\nf\n", "shell_exit_zero", 3),
+            ("f(){ exit 0; }\ntrue && f\n", "shell_exit_zero", 2),
+        )
+        for source, label, line in reported:
+            with self.subTest(reported=source):
+                found = meta_gate.shell_test_success_shortcuts(source)
+                self.assertIn((line, label), found)
+
+        safe = (
+            "f(){ exit 0; }\necho hi\n",
+            "if [[ x == y ]]; then true; else false; fi\n",
+            "false || (exit 1)\n",
+            "false || builtin false\n",
+            "false || command false\n",
+            "false || ((0))\n",
+            "true; exit 1\n",
+            "exit 1\n",
+            "exit 255\n",
+            "exit $((1))\n",
+            "echo true\n",
+            "f(){ return 0; }\nfalse && f\n",
+            "function f { true; }\n",
+            "function f() { true; }\n",
+            "g(){ return 1; }\nf(){ g; }\nfalse || f\n",
+            "false; false && true\n",
+            "false && true\n",
+            "false || (true && false)\n",
+            "false || (true; exit 1)\n",
+            "f(){ false; return; }; false || f\n",
+            "f(){ return; }; false || f\n",
+            "f(){ false && exit 0; }\necho hi\nf\n",
+        )
+        for source in safe:
+            with self.subTest(safe=source):
+                self.assertEqual(meta_gate.shell_test_success_shortcuts(source), [])
+
+    def test_fifth_round_shell_control_connectors_and_command_flags(self):
+        reported = (
+            ("if [[ -f x ]]; then run_check || true; fi\n", "shell_true_colon", 1),
+            ("for x in a b; do run_check || true; done\n", "shell_true_colon", 1),
+            ("while read -r x; do run_check || :; done\n", "shell_true_colon", 1),
+            ("case 1 in 1) false || true;; esac\n", "shell_true_colon", 1),
+            ("command -p exit 0\n", "shell_exit_zero", 1),
+            ("command -- exit 0\n", "shell_exit_zero", 1),
+            ("builtin -- exit 0\n", "shell_exit_zero", 1),
+            ("f(){ if [[ 1 == 2 ]]; then exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+        )
+        for source, label, line in reported:
+            with self.subTest(reported=source):
+                found = meta_gate.shell_test_success_shortcuts(source)
+                self.assertIn((line, label), found)
+
+        safe = (
+            "if [[ -f foo ]]; then true || echo unreachable; fi\n",
+            "f(){ if [[ 1 == 2 ]]; then false && exit 0; fi; }\necho hi\nf\n",
+            "f(){ if [[ 1 == 2 ]]; then exit 0; fi; }\necho hi\nf\n",
+            "f(){ if [[ 1 == 2 ]]; then exit 0; else true; fi; }\necho hi\nf\n",
+        )
+        for source in safe:
+            with self.subTest(safe=source):
+                self.assertEqual(meta_gate.shell_test_success_shortcuts(source), [])
+
+    def test_sixth_round_shell_control_continuations_and_nested_exits(self):
+        reported = (
+            # N1: connectors followed by a newline inside control blocks keep
+            # the top-level continuation semantics.
+            ("if [[ -f x ]]; then\n  run_check ||\n  true\nfi\n", "shell_true_colon", 3),
+            ("for x in a b; do\n  run_check ||\n  true\ndone\n", "shell_true_colon", 3),
+            ("while read -r x; do\n  run_check ||\n  :\ndone\n", "shell_true_colon", 3),
+            ("case 1 in\n  1) false ||\n  true;;\nesac\n", "shell_true_colon", 3),
+            # N2: unconditional exit 0 through elif, nested control flow, for
+            # and case bodies inside a called function.
+            (
+                "f(){ if c1; then exit 0; elif c2; then exit 0; else exit 0; fi; }\necho hi\nf\n",
+                "shell_exit_zero",
+                3,
+            ),
+            (
+                "f(){ if c1; then if c2; then exit 0; else exit 0; fi; else exit 0; fi; }\necho hi\nf\n",
+                "shell_exit_zero",
+                3,
+            ),
+            ("f(){ for x in 1; do exit 0; done; }\necho hi\nf\n", "shell_exit_zero", 3),
+            ("f(){ case 1 in 1) exit 0;; esac; }\necho hi\nf\n", "shell_exit_zero", 3),
+            # N3: builtin/command option skipping also applies to function and
+            # status checks.
+            ("f(){ command -- exit 0; }\necho hi\nf\n", "shell_exit_zero", 3),
+            ("f(){ builtin -- exit 0; }\necho hi\nf\n", "shell_exit_zero", 3),
+            ("true && command -- exit 0\n", "shell_true_colon", 1),
+            # `!` never negates exit 0.
+            ("f(){ ! command -- exit 0; }\necho hi\nf\n", "shell_exit_zero", 3),
+        )
+        for source, label, line in reported:
+            with self.subTest(reported=source):
+                found = meta_gate.shell_test_success_shortcuts(source)
+                self.assertIn((line, label), found)
+
+        safe = (
+            # An unconnected newline still ends the status chain.
+            "if [[ -f x ]]; then\n  run_check\n  true\nfi\n",
+            "if [[ -f x ]]; then run_check; true; fi\n",
+            # Without an else, elif and nested bodies stay conditional.
+            "f(){ if c1; then exit 0; elif c2; then exit 0; fi; }\necho hi\nf\n",
+            "f(){ if c1; then exit 0; elif c2; then exit 0; else true; fi; }\necho hi\nf\n",
+            "f(){ if c1; then if c2; then exit 0; fi; else exit 0; fi; }\necho hi\nf\n",
+            "f(){ for x in 1; do echo \"$x\"; done; }\necho hi\nf\n",
+            "f(){ case 1 in 1) echo hi;; esac; }\necho hi\nf\n",
+            "f(){ command -- exit 1; }\necho hi\nf\n",
+            "true && command -- exit 1\n",
+            "f(){ ! exit 1; }\necho hi\nf\n",
+            "false || ! command -- exit 1\n",
+        )
+        for source in safe:
+            with self.subTest(safe=source):
+                self.assertEqual(meta_gate.shell_test_success_shortcuts(source), [])
+
+    def test_sixth_round_shell_shortcuts_are_reported_end_to_end(self):
+        cases = (
+            (
+                "skills/demo/tests/test_continuation.sh",
+                "#!/usr/bin/env bash\nif [[ -f x ]]; then\n  run_check ||\n  true\nfi\n",
+                "new_test_skip:shell_true_colon",
+            ),
+            (
+                "skills/demo/tests/test_elif.sh",
+                "#!/usr/bin/env bash\n"
+                "f(){ if c1; then exit 0; elif c2; then exit 0; else exit 0; fi; }\nf\n",
+                "new_test_skip:shell_exit_zero",
+            ),
+            (
+                "skills/demo/tests/test_prefix.sh",
+                "#!/usr/bin/env bash\nf(){ command -- exit 0; }\nf\n",
+                "new_test_skip:shell_exit_zero",
+            ),
+        )
+        for path, content, rule in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("test: add shell shortcut probe")
+                self.assertEqual(self.rules(base), {rule})
+
+    def test_meta_gate_self_is_not_exempt_from_suppression_or_skip_scan(self):
+        cases = (
+            ("VALUE = 1\n# " + "no" + "qa  meta_gate_self independent-review\n", "new_suppression:noqa"),
+            ("VALUE = 1\n# TO" + "DO: later\n", "new_test_skip:todo_comment"),
+        )
+        for index, (content, rule) in enumerate(cases):
+            with self.subTest(rule=rule):
+                base = self.git("rev-parse", "HEAD")
+                self.write("scripts/meta_gate.py", f"# revision {index}\n" + content)
+                self.commit("chore(harness): adjust meta gate")
+                self.assertEqual(self.rules(base), {rule})
+
+    def test_meta_gate_self_requires_governance_prefix_at_head(self):
+        self.write("scripts/meta_gate.py", "VALUE = 1\n# revision 0\n")
+        self.commit("chore(harness): adjust meta gate")
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.rules(head), set())
+        self.write("scripts/meta_gate.py", "VALUE = 1\n# revision 1\n")
+        head = self.commit("fix: bypass governance prefix")
+        self.assertEqual(self.rules(self.base, head), {"protected_path_modified"})
+
+    def test_governance_prefix_cannot_hide_test_or_assertion_weakening(self):
+        for index, subject in enumerate(
+            ("chore(harness): adjust tests", "ci: adjust tests", "build(gate): adjust tests"), 1
+        ):
+            with self.subTest(subject=subject):
+                base = self.git("rev-parse", "HEAD")
+                self.write("tests/test_gate.py", f"assert result == {index + 1}\n")
+                self.commit(subject)
+                self.assertEqual(self.rules(base), set())
+                self.write("tests/test_gate.py", "pass\n")
+                self.commit(subject)
+                self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+                self.write("tests/test_gate.py", f"assert result == {index + 1}\n")
+                self.commit(subject)
+
+        base = self.git("rev-parse", "HEAD")
+        (self.repo / "tests/test_gate.py").rename(self.repo / "tests/helper.py")
+        self.commit("chore(harness): move test")
+        self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+
+    def test_allow_governance_flag_does_not_disable_assertion_checks(self):
+        base = self.git("rev-parse", "HEAD")
+        self.write("tests/test_gate.py", "pass\n")
+        self.write("scripts/gate.py", "VALUE = 1\n")
+        head = self.commit("fix: drop assertion")
+        result = subprocess.run(
+            [sys.executable, "-B", str(GATE), "--repo", str(self.repo),
+             "--base", base, "--head", head, "--allow-governance", "--json"],
+            env={**self.env, "PR_HEAD_REF": "fix/test-case"},
+            capture_output=True, text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.assertEqual(result.returncode, 1)
+        # --allow-governance still allows protected paths, but not test weakening.
+        self.assertNotIn("protected_path_modified", json.loads(result.stdout)["violations"])
+        self.assertIn("net_assertion_decrease", {v["rule"] for v in json.loads(result.stdout)["violations"]})
+
+    def test_ast_assertion_counting_ignores_comments_and_tautologies(self):
+        path = "skills/demo/tests/test_example.py"
+        replacements = (
+            "# self.assertEqual(result, expected)\n",
+            "assert True\n",
+            "assert 1 == 1\n",
+            "assert not False\n",
+            "assert 1 < 2\n",
+            "self.assertTrue(True)\n",
+            "self.assertTrue(1)\n",
+            "self.assertFalse(0)\n",
+            "self.assertIsNone(None)\n",
+            "self.assertIsNotNone('value')\n",
+            "self.assertEqual(left, left)\n",
+            "self.assertEqual(first=left, second=left)\n",
+            "self.assertEqual(1, 1)\n",
+            "self.assertAlmostEqual(1, 1)\n",
+            "self.assertDictEqual({}, {})\n",
+            "self.assertListEqual([], [])\n",
+            "self.assertTupleEqual((), ())\n",
+            "self.assertCountEqual([1], [1])\n",
+            "self.assertMultiLineEqual(a, a)\n",
+            "self.assertSetEqual(set(), set())\n",
+            "self.assertSequenceEqual([1], [1])\n",
+            "self.assertNotEqual(a, a)\n",
+            "self.assertIs(a, a)\n",
+            "self.assertIsNot(a, a)\n",
+            "self.assertIn(a, a)\n",
+            "self.assertNotIn(a, a)\n",
+            "assert 1 + 1 == 2\n",
+            "assert (1, 2)[0] == 1\n",
+            "self.assertTrue(1 + 1)\n",
+            "self.assertTrue(1 + 1 == 2)\n",
+            "self.assertEqual(1 + 1, 2)\n",
+            "self.assertIn(1, (1, 2))\n",
+            "self.assertGreater(1 + 1, 1)\n",
+        )
+        for replacement in replacements:
+            with self.subTest(replacement=replacement):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, replacement)
+                self.commit("test: replace with non-effective assertion")
+                self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+                self.write(path, "assert result == 1\n")
+                self.commit("test: restore effective assertion")
+
+        base = self.git("rev-parse", "HEAD")
+        self.write(path, "self.assertEqual(result, expected)\n")
+        self.commit("test: keep one effective assertion")
+        self.assertEqual(self.rules(base), set())
+
+    def test_unittest_assertion_families_reject_tautologies_and_keep_real_checks(self):
+        tautologies = (
+            "self.assertEqual(1, 1)",
+            "self.assertEqual(a, a)",
+            "self.assertNotEqual(a, a)",
+            "self.assertAlmostEqual(1, 1)",
+            "self.assertAlmostEqual(a, a)",
+            "self.assertDictEqual({}, {})",
+            "self.assertDictEqual(a, a)",
+            "self.assertListEqual([], [])",
+            "self.assertListEqual(a, a)",
+            "self.assertTupleEqual((), ())",
+            "self.assertTupleEqual(a, a)",
+            "self.assertSetEqual(set(), set())",
+            "self.assertSetEqual(a, a)",
+            "self.assertCountEqual([1], [1])",
+            "self.assertCountEqual(a, a)",
+            "self.assertMultiLineEqual(a, a)",
+            "self.assertMultiLineEqual('x', 'x')",
+            "self.assertSequenceEqual([1], [1])",
+            "self.assertIs(a, a)",
+            "self.assertIsNot(a, a)",
+            "self.assertIn(a, a)",
+            "self.assertNotIn(a, a)",
+            "self.assertGreater(2, 1)",
+            "self.assertGreaterEqual(1, 1)",
+            "self.assertGreaterEqual(a, a)",
+            "self.assertLess(1, 2)",
+            "self.assertLessEqual(1, 1)",
+            "self.assertLessEqual(a, a)",
+            "self.assertTrue(True)",
+            "self.assertFalse(False)",
+            "self.assertIsNone(None)",
+            "self.assertIsNotNone('value')",
+        )
+        for source in tautologies:
+            with self.subTest(tautology=source):
+                self.assertEqual(meta_gate._count_effective_python_assertions(source), 0)
+
+        real_checks = (
+            "self.assertEqual(result, expected)",
+            "self.assertNotEqual(result, expected)",
+            "self.assertAlmostEqual(result, expected, places=2)",
+            "self.assertDictEqual(mapping, {'a': 1})",
+            "self.assertListEqual(items, [1, 2])",
+            "self.assertTupleEqual(pair, (1, 2))",
+            "self.assertSetEqual(values, {1, 2})",
+            "self.assertCountEqual(values, [1, 2])",
+            "self.assertMultiLineEqual(text, 'x')",
+            "self.assertSequenceEqual(seq, [1])",
+            "self.assertIs(result, expected)",
+            "self.assertIsNot(result, expected)",
+            "self.assertIn(item, items)",
+            "self.assertNotIn(item, items)",
+            "self.assertGreater(result, 0)",
+            "self.assertGreaterEqual(result, 0)",
+            "self.assertLess(result, 10)",
+            "self.assertLessEqual(result, 10)",
+            "self.assertTrue(result)",
+            "self.assertFalse(result)",
+            "self.assertIsNone(result)",
+            "self.assertIsNotNone(result)",
+            "assert result == result_or_expected",
+        )
+        for source in real_checks:
+            with self.subTest(real=source):
+                self.assertEqual(meta_gate._count_effective_python_assertions(source), 1)
+
+        self.assertEqual(meta_gate._count_effective_python_assertions("self.assertEqual(1, 1)"), 0)
+        self.assertEqual(meta_gate._count_effective_python_assertions("self.assertEqual(value, 1)"), 1)
+        self.assertEqual(meta_gate._count_effective_python_assertions("assert 1 + 1 == 2"), 0)
+        self.assertEqual(meta_gate._count_effective_python_assertions("assert value == 2"), 1)
+
+    def test_fourth_round_ast_tautology_probes_and_counterexamples(self):
+        tautologies = (
+            "self.assertTrue(a == a)",
+            "self.assertTrue(a is a)",
+            "self.assertFalse(a != a)",
+            "self.assertFalse(a is not a)",
+            "assert a <= a",
+            "assert a >= a",
+            "assert a == a == a",
+            "self.assertTrue(len([1]) == 1)",
+            "self.assertEqual(len([1]), 1)",
+            "self.assertDictEqual(dict(), {})",
+            "self.assertListEqual(list(), [])",
+            "self.assertSetEqual(set(), set([]))",
+            "self.assertEqual(bool(1), True)",
+            "self.assertCountEqual([1, 2], [2, 1])",
+            "self.assertAlmostEqual(1.0, 1.0 + 1e-8)",
+            "self.assertAlmostEqual(1, 2, delta=5)",
+            "assert x or True",
+            "self.assertTrue(x or True)",
+            "self.assertFalse(x and False)",
+            "assert a == a and b == b",
+            "assert not (a != a)",
+            "assert f'a' == 'a'",
+            "assert (1 if True else 0)",
+            "assert (1 if (x or True) else 0)",
+            "self.assertFalse(1 if (x and False) else 0)",
+            "self.assertFalse(bool(x and False))",
+            "self.assertFalse(a == a != a)",
+            "self.assertRegex('abc', 'a')",
+            "self.assertRegex(x, '')",
+            "self.assertNotRegex('abc', 'xyz')",
+            "self.assertIsInstance(1, int)",
+            "self.assertIsInstance(x, object)",
+            "self.assertNotIsInstance(1, str)",
+        )
+        for source in tautologies:
+            with self.subTest(tautology=source):
+                self.assertEqual(meta_gate._count_effective_python_assertions(source), 0)
+
+        real_checks = (
+            "self.assertNotEqual(next(it), next(it))",
+            "self.assertCountEqual([1, 2], [1, 1])",
+            "self.assertCountEqual([1], [1, 2])",
+            "self.assertAlmostEqual(result, expected, places=2)",
+            "self.assertAlmostEqual(1, 2, delta=0.1)",
+            "self.assertAlmostEqual(1, 2, delta=-5)",
+            "self.assertNotEqual(x or True, True)",
+            "self.assertIsNotNone(x and False)",
+            "self.assertNotIsInstance(x and False, int)",
+            "self.assertTrue(bool(x and False))",
+            "assert a or b",
+            "assert a == b",
+            "self.assertRegex(result, 'a')",
+            "self.assertNotRegex(result, 'x')",
+            "self.assertIsInstance(result, int)",
+            "self.assertNotIsInstance(result, str)",
+        )
+        for source in real_checks:
+            with self.subTest(real=source):
+                self.assertEqual(meta_gate._count_effective_python_assertions(source), 1)
+
+    def test_ast_assertion_counting_keeps_all_effective_shapes(self):
+        path = "skills/demo/tests/test_example.py"
+        self.write(
+            path,
+            "\n".join(
+                [
+                    "assert result == expected",
+                    "self.assertEqual(result, expected)",
+                    "self.assertEqual(first=result, second=expected)",
+                    "self.assertTrue(expr=result)",
+                    "assert result == 1 + 1",
+                    "assert items[0] == expected",
+                    "self.assertRaises(ValueError, int, 'x')",
+                    "pytest.raises(ValueError)",
+                    "expect(result).toBe(1)",
+                ]
+            )
+            + "\n",
+        )
+        base = self.commit("test: add effective assertions")
+        self.assertEqual(self.rules(base), set())
+        self.write(path, "assert result == expected\nself.assertEqual(result, expected)\n")
+        self.commit("test: reduce effective assertions")
+        self.assertEqual(self.rules(base), {"net_assertion_decrease"})
+
+    def test_constant_folding_handles_safe_pure_expressions_and_bounds_unknowns(self):
+        cases = (
+            ("1 + 2 * 3", 7),
+            ("-2 ** 2", -4),
+            ("not False and 2 < 3", True),
+            ("(1, 'x', [2])[1]", "x"),
+            ("{'a': 3}['a']", 3),
+            ("True or (2 ** 10000)", True),
+        )
+        for source, expected in cases:
+            with self.subTest(source=source):
+                value = meta_gate._safe_constant_value(ast.parse(source, mode="eval").body)
+                self.assertEqual(value, expected)
+        for source in ("1 / 0", "2 ** 10000", "1 << 10000", "'a' * 100000", "1e308 * 1e308"):
+            with self.subTest(source=source):
+                self.assertIs(meta_gate._safe_constant_value(ast.parse(source, mode="eval").body), meta_gate._UNKNOWN)
+
     def test_shared_skill_validator_is_governance(self):
         self.write("skills/meta/custom-skill-creator/scripts/validate_skill.py", "print('validator')\n")
         self.commit("chore(harness): adjust shared validator")
@@ -212,7 +873,7 @@ class MetaGateTest(unittest.TestCase):
         self.assertEqual(self.rules(base), {"new_suppression:noqa"})
 
     def test_quoted_paths_and_header_like_added_lines(self):
-        self.write("skills/示例/test_quote.py", "assert True\n")
+        self.write("skills/示例/test_quote.py", "assert result == 1\n")
         head = self.commit("test: add fixture")
         self.write("skills/示例/test_quote.py", "+++ message\n")
         self.commit("test: drop assertion")
