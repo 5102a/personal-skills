@@ -93,20 +93,29 @@ SKIPPED_TESTS_RE = re.compile(r"^(?:OK|FAILED) \(.*\bskipped=(\d+)", re.M)
 # Key Python CLI entrypoints under skills/ for import/CLI smoke checks.
 # Tuple of (relative_path, posix_only).
 KEY_PYTHON_CLIS: tuple[tuple[str, bool], ...] = (
-    ("skills/frontend-qa/ui-screenshot-compare/scripts/compare_ui.py", False),
     ("skills/frontend-qa/ui-screenshot-comparator/scripts/compare_ui.py", False),
-    ("skills/frontend-qa/ui-screenshot-compare/scripts/calibrate.py", False),
     ("skills/frontend-qa/ui-screenshot-comparator/scripts/calibrate.py", False),
-    ("skills/frontend-qa/ui-screenshot-compare/scripts/check_prerequisites.py", False),
     ("skills/frontend-qa/ui-screenshot-comparator/scripts/check_prerequisites.py", False),
     ("skills/meta/custom-skill-creator/scripts/validate_skill.py", False),
     ("skills/meta/custom-skill-creator/scripts/scaffold_skill.py", False),
-    ("skills/engineering/agent-collaboration/scripts/agent-collaboration.py", False),
     ("skills/engineering/worktree-coordinator/scripts/agent-collaboration.py", False),
-    ("skills/meta/skill-evolution/scripts/evidence.py", False),
     ("skills/meta/skill-evaluator/scripts/evidence.py", False),
-    ("skills/git-workflow/git-dirty-worktree-bucketing/scripts/bucket.py", False),
     ("skills/git-workflow/worktree-change-classifier/scripts/bucket.py", False),
+    ("skills/engineering/engineering-controls-auditor/scripts/check_delivery.py", False),
+    ("skills/engineering/open-source-maintainer/scripts/assess.py", False),
+    ("skills/engineering/quality-assurance-coordinator/scripts/check_pr_runs.py", False),
+    ("skills/engineering/session-coordinator/scripts/check_handoff.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/ablation.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/compare_routes.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/coverage_eval.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/maintenance_shadow.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/reliability.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/replay.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/route.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/shortlist.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/strategy.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/variants.py", False),
+    ("skills/engineering/semantic-decision-optimizer/scripts/views.py", False),
 )
 
 
@@ -354,6 +363,19 @@ def main() -> int:
             for line in text.splitlines()
         )
 
+    def check_javascript_syntax(script_file: Path, rel_posix: str) -> None:
+        if not node_exe:
+            errors.append(f"L3 [{rel_posix}]: node executable not found")
+            return
+        res = subprocess.run(
+            [node_exe, "--check", str(script_file)],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            text=True,
+        )
+        if res.returncode != 0:
+            errors.append(f"L3 [{rel_posix}]: JS syntax error: {diagnostic(res.stderr.strip())}")
+
     # L1: Check top-level entries under skills/
     for entry in sorted(skills_root.iterdir()):
         if entry.name in FORBIDDEN_NAMES:
@@ -469,12 +491,7 @@ def main() -> int:
                     if sh_err:
                         errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
                 elif f.suffix in (".js", ".mjs", ".cjs"):
-                    if not node_exe:
-                        errors.append(f"L3 [{rel_posix}]: node executable not found")
-                        continue
-                    res = subprocess.run([node_exe, "--check", str(f)], capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), text=True)
-                    if res.returncode != 0:
-                        errors.append(f"L3 [{rel_posix}]: JS syntax error: {diagnostic(res.stderr.strip())}")
+                    check_javascript_syntax(f, rel_posix)
 
     # Check repo-level scripts/ syntax
     for script_file in sorted((repo / "scripts").glob("*")):
@@ -485,6 +502,29 @@ def main() -> int:
                 errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
         elif script_file.suffix == ".py":
             check_python(script_file, rel_posix, errors)
+
+    # L2/L3: Scan CI helper scripts separately from the Skill tree so secrets
+    # or syntax regressions in .github/scripts cannot bypass admission checks.
+    github_scripts = repo / ".github" / "scripts"
+    if github_scripts.is_dir():
+        for script_file in sorted(github_scripts.rglob("*")):
+            if not script_file.is_file():
+                continue
+            rel_posix = script_file.relative_to(repo).as_posix()
+            if script_file.suffix.lower() not in BINARY_SUFFIXES:
+                txt = script_file.read_text(encoding="utf-8", errors="replace")
+                for lineno, line in enumerate(txt.splitlines(), 1):
+                    for label, pat in all_secret_patterns:
+                        if pat.search(line):
+                            errors.append(f"L2 [{rel_posix}:{lineno}]: matched '{label}'")
+            if script_file.suffix == ".py":
+                check_python(script_file, rel_posix, errors)
+            elif script_file.suffix == ".sh":
+                sh_err = check_shell_syntax(script_file, bash_exe, bash_path_style)
+                if sh_err:
+                    errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
+            elif script_file.suffix in (".js", ".mjs", ".cjs"):
+                check_javascript_syntax(script_file, rel_posix)
 
     check_indexes(repo, discovered, errors)
     for issue in check_local(repo):

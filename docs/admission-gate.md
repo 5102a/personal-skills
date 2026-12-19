@@ -52,6 +52,39 @@
 ### 防改闸元门禁（`scripts/meta_gate.py`）
 CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检查 PR 实际提交的差异，拦截新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，未声明治理意图的受保护门禁路径修改，以及混合普通 Skill 和治理路径的 PR。分区边界见 [`docs/control-partition.md`](control-partition.md)。
 
+### 元门禁 shell 捷径检测的可判定边界
+
+[`scripts/meta_gate.py`](../scripts/meta_gate.py) 对 shell 测试的 `shell_true_colon` / `shell_exit_zero` 与控制流检测属于**语法级 anti-gaming lint**：它对脚本分词并解析控制结构，拦截静态可判定的恒成功捷径。检测不执行脚本，也不构成完整的 Bash 语义建模。
+
+已闭合的覆盖族，均可由当前规则静态判定：
+
+- Python 测试的恒真断言 AST 判定，仅作用于被修改测试文件的净有效断言减少（`net_assertion_decrease`）；JS 断言仅按行正则计数、不识别恒真写法；shell 常量条件不在此列；新增测试文件中的恒真断言不触发该规则；删除含有效断言的整个测试文件同样触发该规则；有效断言数为 0 时该规则不触发（属于已发现测试套件的删除改报 `test_suite_removed`，其余不报）。
+- `exit 0` / `return 0`、恒零函数调用，以及经 `builtin`、`command`、`!` 等前缀包装后的同类写法；
+- `&&`、`||`、`;` 连接符的短路上下文与尾部上下文恒成功判定，以及控制节点（`if` / `for` / `while` / `case` / 组合命令）在**前置**连接符与尾部上下文中的恒成功判定；
+- 续行处理与 heredoc 掩码；
+- 最近一轮复核闭合的四类（评审记录中的 B1–B4）：控制节点连接符与尾上下文、POSIX `case` 模式形态、命令参数结构词、参数关键字吞并。
+
+明确不在覆盖范围内，属于文档化边界而非待办缺口：
+
+- 动态变量取值、`eval`、命令替换与外部二进制的实际语义；
+- 比较前存在副作用的自比较；
+- 门禁对 JS 断言强度无任何静态判定，JS 测试防刷分能力弱于 Python；
+- 控制节点连接符与取反的位置差异：前置连接符与尾部上下文已覆盖；未建模的是控制节点自身恒零使后置 `||` 短路的形态（`if c; then true; fi || false`，T3）与恒失败控制节点被取反的形态（`! if true; then false; fi`，T5），二者实测放行；对恒成功控制节点取反仍会报 `shell_true_colon`（见下方过报条目）；
+- 不需要完整 Bash 语义建模即可恒成功的形态，例如 `exec true`、常量恒真的 `[[ x == x ]]`、`while true; do break; done`、控制体内简写函数，以及 `true || false`、`[[ x == x ]] && true`、恒成功控制流、`((1)) || false`、`echo ok`、`x=1`（评审记录中的 R1–R4 与 T1–T8）。
+
+因此，**元门禁 rc=0 只表示未命中已知语法级捷径，不能解读为脚本行为的完整安全证明**。继续逐点补充 token 规则预计不会收敛；把控制流整体默认拒绝同样挡不住不含控制流的恒 0 脚本，并会误伤仓库现有真实 shell 测试。
+
+已知偏差方向，均为基线既有口径：
+
+- 过报（fail-closed）：门禁可能对恒失败脚本报成功捷径。实测 `! if c; then true; fi` 与 `true(){ false; }; true` 的 bash 退出码均为 1，门禁仍报 `shell_true_colon`。因此 rc=1 同样不等于脚本恒成功，需人工语义复核。
+- 未对 `set -e` 建模：脚本是否在 `set -e` 下运行不改变判定。
+- 偏严口径（宁可过报，不漏报）：循环与 `case` 体只要执行到 `exit 0` 即按恒成功处理，维护者不应把该判定当作精确的语义判定。
+
+政策与证据要求：
+
+- 仓库现有真实 shell 测试继续保留（如 `tests/test_install.sh` 与各 Skill 下的 `tests/test_*.sh`）。要取得硬保证需另立政策切片：默认拒绝新增 `test_*.sh`，或迁移为 Python 测试，或由维护者显式放行并承担审查责任。该政策不在本提交内实施。
+- 维护者验收 shell 测试改动时，在真实 Git worktree 中运行 `python -B -m unittest discover -s tests`、`python -B scripts/gate.py --strict --jobs 2 --timings`、`python -I -B scripts/skill_contracts.py impact .`、目标版本的 `meta_gate.py` 与 `git diff --check`，并对新增或修改的 shell 测试做人工语义审查与隔离探针（临时目录、隔离 `HOME`），不能只看 lint 绿灯。
+
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
 1. **复用性门槛**：说明能复用的实际场景、已知频率和影响。只有一次反馈时，注明能否独立复现及其他可复用场景。
