@@ -1555,7 +1555,8 @@ def _scan_shell_control(tokens, index, parent_nodes, connector, keyword, end_wor
     Every flushed sequence is tagged with its role (condition, header, body or
     else) so later checks can separate conditions from bodies, and nested
     control flow becomes its own node instead of being flattened into the
-    enclosing branch.
+    enclosing branch. Structural words are recognized only at command start so
+    command arguments such as `echo in` or `grep if` stay inside their command.
     """
     # Begin after the control keyword.
     line = tokens[index][2]
@@ -1566,6 +1567,7 @@ def _scan_shell_control(tokens, index, parent_nodes, connector, keyword, end_wor
     branch_ends = {"then", "do", "else", "elif", "fi", "done", "esac", ";;"}
     branch_connector: str | None = None
     kind = "cond" if keyword in {"if", "while", "until"} else "header"
+    at_command_start = True
 
     def flush_branch():
         nonlocal branch, branch_connector
@@ -1589,86 +1591,110 @@ def _scan_shell_control(tokens, index, parent_nodes, connector, keyword, end_wor
     while index < len(tokens):
         token_kind, value, line = tokens[index]
         if token_kind == "word":
-            if value in _SHELL_CONTROL_END:
-                # Nested control flow keeps its own structure.
-                nodes, index = _parse_one_control_statement(tokens, index)
-                attach(nodes)
-                continue
-            if value in {"then", "do", "else", "elif", "in"}:
-                flush_branch()
-                if value in {"then", "do"}:
-                    kind = "body"
-                elif value == "elif":
-                    kind = "cond"
-                elif value == "else":
-                    kind = "else"
-                else:
-                    kind = "pattern" if keyword == "case" else "header"
-                index += 1
-                continue
-            if value == end_word:
+            if at_command_start and value == end_word:
                 flush_branch()
                 index += 1
                 break
-            if value in branch_ends:
+            if value == "in" and kind == "header":
+                # `in` closes the for/case header right after its word.
                 flush_branch()
+                kind = "pattern" if keyword == "case" else "header"
                 index += 1
+                at_command_start = True
                 continue
-            if value == "function" and index + 1 < len(tokens):
-                # Let the generic parser consume the function body.
-                nodes, index = _parse_one_control_statement(tokens, index)
-                attach(nodes)
-                continue
-            # Gather one simple command until a structural word/operator.
+            if at_command_start and kind != "pattern":
+                if value in _SHELL_CONTROL_END:
+                    # Nested control flow keeps its own structure.
+                    nodes, index = _parse_one_control_statement(tokens, index)
+                    attach(nodes)
+                    at_command_start = False
+                    continue
+                if value in {"then", "do", "else", "elif"}:
+                    flush_branch()
+                    if value in {"then", "do"}:
+                        kind = "body"
+                    elif value == "elif":
+                        kind = "cond"
+                    else:
+                        kind = "else"
+                    index += 1
+                    at_command_start = True
+                    continue
+                elif value in branch_ends:
+                    flush_branch()
+                    index += 1
+                    at_command_start = True
+                    continue
+                elif value == "function" and index + 1 < len(tokens):
+                    # Let the generic parser consume the function body.
+                    nodes, index = _parse_one_control_statement(tokens, index)
+                    attach(nodes)
+                    at_command_start = False
+                    continue
+            # Gather one simple command (or case pattern) until an operator.
+            # Structural words are arguments once a command has started.
             words = [value]
             index += 1
             while index < len(tokens) and tokens[index][0] in {"word", "arith"}:
-                next_value = tokens[index][1]
-                if tokens[index][0] == "word" and (
-                    next_value in _SHELL_COMMAND_BREAK_WORDS
-                    or next_value in branch_ends
-                    or next_value in _SHELL_CONTROL_END
+                if (
+                    kind == "header"
+                    and tokens[index][0] == "word"
+                    and tokens[index][1] == "in"
                 ):
                     break
-                words.append(next_value)
+                words.append(tokens[index][1])
                 index += 1
             branch.append(("command", words, branch_connector, line))
             branch_connector = None
+            at_command_start = False
             continue
         if token_kind == "arith":
             branch.append(("arith", value, branch_connector, line))
             branch_connector = None
+            at_command_start = False
             index += 1
             continue
         if token_kind == "op":
             if value in {"&&", "||", "|", "|&"}:
                 branch_connector = "|" if value == "|&" else value
+                at_command_start = True
                 index += 1
                 continue
             if value == "\n":
                 # A line break after &&, || or | continues the command list,
                 # matching the top-level parser; an unconnected newline ends the
                 # chain because every appended node clears the connector.
+                at_command_start = True
                 index += 1
                 continue
             if value in {";", "&"}:
                 branch_connector = None
+                at_command_start = True
                 index += 1
                 continue
             if value == ";;":
                 flush_branch()
                 if keyword == "case":
                     kind = "pattern"
+                at_command_start = True
                 index += 1
                 continue
             if value in {"(", "{"}:
+                if value == "(" and keyword == "case" and kind == "pattern":
+                    # POSIX allows `case x in (pattern) ...`; the leading
+                    # parenthesis is a pattern delimiter, not a subshell.
+                    at_command_start = True
+                    index += 1
+                    continue
                 nodes, index = _parse_one_control_statement(tokens, index)
                 attach(nodes)
+                at_command_start = False
                 continue
             if value == ")" and keyword == "case":
                 # A case pattern ends here; what follows is the branch body.
                 flush_branch()
                 kind = "body"
+                at_command_start = True
                 index += 1
                 continue
             if value in {")", "}"}:
@@ -1781,14 +1807,26 @@ def _shell_sequence_status(
             else:
                 status = arith_status
         elif kind == "control":
-            branch_statuses = [
-                _shell_sequence_status(branch, zero_functions, global_exits, exiting_zero_functions)
-                for branch in node[3]
-            ]
-            if branch_statuses and all(branch == _SHELL_STATUS_ZERO for branch in branch_statuses):
-                status = _SHELL_STATUS_ZERO
+            control_status = (
+                _SHELL_STATUS_ZERO
+                if _shell_control_always_zero(
+                    node, zero_functions, global_exits, exiting_zero_functions
+                )
+                else _SHELL_STATUS_UNKNOWN
+            )
+            connector = node[1]
+            if connector == "||":
+                status = status if status == _SHELL_STATUS_ZERO else (
+                    _SHELL_STATUS_ZERO if control_status == _SHELL_STATUS_ZERO else _SHELL_STATUS_UNKNOWN
+                )
+            elif connector == "&&":
+                status = (
+                    _SHELL_STATUS_ZERO
+                    if status == _SHELL_STATUS_ZERO and control_status == _SHELL_STATUS_ZERO
+                    else _SHELL_STATUS_UNKNOWN
+                )
             else:
-                status = _SHELL_STATUS_UNKNOWN
+                status = control_status
         elif kind == "function":
             continue
     return status
@@ -1855,6 +1893,92 @@ def _shell_sequence_always_zero(
     return _shell_sequence_status(
         nodes, zero_functions, global_exits or set(), exiting_zero_functions
     ) == _SHELL_STATUS_ZERO
+
+
+def _shell_control_always_zero(
+    node,
+    zero_functions: set[str],
+    global_exits: set[str],
+    exiting_zero_functions: set[str] | None = None,
+) -> bool:
+    """Return True when a control block always finishes with status zero.
+
+    In bash an `if` whose conditions all fail returns zero, and loops or `case`
+    return zero when no iteration or branch runs. Condition, header and pattern
+    branches steer control flow instead of producing the final status.
+    """
+    keyword, branches, kinds = node[2], node[3], node[5]
+    if keyword == "if":
+        bodies = [
+            branch for branch, kind in zip(branches, kinds) if kind in {"body", "else"}
+        ]
+    else:
+        bodies = [branch for branch, kind in zip(branches, kinds) if kind == "body"]
+    if not bodies:
+        # A `case` with no commands always returns zero; an empty `if` body
+        # cannot occur in valid shell and must not be assumed zero.
+        return keyword == "case"
+    return all(
+        _shell_sequence_always_zero(
+            branch, zero_functions, global_exits, exiting_zero_functions
+        )
+        for branch in bodies
+    )
+
+
+def _shell_node_connector(node) -> str | None:
+    if node[0] in {"command", "arith"}:
+        return node[2]
+    if node[0] == "control":
+        return node[1]
+    return node[3]
+
+
+def _shell_node_status_zero(
+    node,
+    zero_functions: set[str],
+    global_exits: set[str],
+    exiting_zero_functions: set[str] | None = None,
+) -> bool:
+    kind = node[0]
+    if kind == "command":
+        return _shell_command_status(
+            node[1], zero_functions, global_exits, exiting_zero_functions
+        ) == _SHELL_STATUS_ZERO
+    if kind == "group":
+        return _shell_sequence_always_zero(
+            node[2], zero_functions, global_exits, exiting_zero_functions
+        )
+    if kind == "control":
+        return _shell_control_always_zero(
+            node, zero_functions, global_exits, exiting_zero_functions
+        )
+    if kind == "arith":
+        value = _shell_arithmetic_value(node[1])
+        return value is not _SHELL_UNKNOWN and value != 0
+    return False
+
+
+def _shell_and_chain_zero(
+    seq_nodes,
+    position: int,
+    zero_functions: set[str],
+    global_exits: set[str],
+    exiting_zero_functions: set[str] | None = None,
+) -> bool:
+    """Return True when every node in the trailing `&&` chain ends with zero."""
+    start = position
+    while start > 0 and _shell_node_connector(seq_nodes[start]) == "&&":
+        start -= 1
+    chain = seq_nodes[start:position + 1]
+    if len(chain) < 2:
+        return False
+    return all(
+        _shell_node_status_zero(
+            node, zero_functions, global_exits, exiting_zero_functions
+        )
+        for node in chain
+    )
 
 
 def _collect_shell_functions(nodes, found: dict[str, list]):
@@ -1987,8 +2111,31 @@ def shell_test_success_shortcuts(text: str) -> list[tuple[int, str]]:
                 # global early exit, handled through global_exits at call sites.
                 continue
             if kind == "control":
+                connector, line = node[1], node[4]
+                short_context = connector in _SHELL_SHORT_CONNECTORS
+                tail_context = is_last and tail_guarantees_success and connector != "&&"
+                before = set(shortcuts)
                 for branch in node[3]:
                     analyze(branch, False)
+                if (
+                    (short_context or tail_context)
+                    and shortcuts == before
+                    and _shell_control_always_zero(
+                        node, zero_functions, global_exits, exiting_zero_functions
+                    )
+                ):
+                    shortcuts.add((line, "shell_true_colon"))
+                elif (
+                    is_last
+                    and tail_guarantees_success
+                    and connector == "&&"
+                    and shortcuts == before
+                    and _shell_and_chain_zero(
+                        seq_nodes, position, zero_functions, global_exits,
+                        exiting_zero_functions,
+                    )
+                ):
+                    shortcuts.add((line, "shell_true_colon"))
                 continue
             if kind == "arith":
                 connector, value, line = node[2], node[1], node[3]
@@ -2012,27 +2159,25 @@ def shell_test_success_shortcuts(text: str) -> list[tuple[int, str]]:
                     )
                 ):
                     shortcuts.add((line, "shell_true_colon"))
+                elif (
+                    is_last
+                    and tail_guarantees_success
+                    and connector == "&&"
+                    and shortcuts == before
+                    and _shell_and_chain_zero(
+                        seq_nodes, position, zero_functions, global_exits,
+                        exiting_zero_functions,
+                    )
+                ):
+                    shortcuts.add((line, "shell_true_colon"))
                 continue
             connector = node[2] if kind == "command" else node[3]
             if is_last and tail_guarantees_success and connector == "&&":
-                start = position
-                while start > 0:
-                    previous = seq_nodes[start]
-                    previous_connector = previous[2] if previous[0] == "command" else previous[3]
-                    if previous_connector != "&&":
-                        break
-                    start -= 1
-                chain = [
-                    item for item in seq_nodes[start:position + 1]
-                    if item[0] == "command"
-                ]
-                if len(chain) >= 2 and all(
-                    _shell_command_status(
-                        item[1], zero_functions, global_exits, exiting_zero_functions
-                    ) == _SHELL_STATUS_ZERO
-                    for item in chain
+                if _shell_and_chain_zero(
+                    seq_nodes, position, zero_functions, global_exits,
+                    exiting_zero_functions,
                 ):
-                    last_words = chain[-1][1]
+                    last_words = node[1] if kind == "command" else []
                     label = "shell_exit_zero" if last_words and last_words[0] in exiting_zero_functions else "shell_true_colon"
                     shortcuts.add((node[3] if kind == "command" else node[4], label))
                 continue

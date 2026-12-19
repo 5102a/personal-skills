@@ -461,10 +461,13 @@ class MetaGateTest(unittest.TestCase):
                 self.assertIn((line, label), found)
 
         safe = (
-            "if [[ -f foo ]]; then true || echo unreachable; fi\n",
+            # Without `else`, bash returns zero when the condition fails, so an
+            # always-zero `then` body needs a failing `else` path to stay safe.
+            "if [[ -f foo ]]; then true || echo unreachable; else false; fi\n",
             "f(){ if [[ 1 == 2 ]]; then false && exit 0; fi; }\necho hi\nf\n",
-            "f(){ if [[ 1 == 2 ]]; then exit 0; fi; }\necho hi\nf\n",
-            "f(){ if [[ 1 == 2 ]]; then exit 0; else true; fi; }\necho hi\nf\n",
+            "f(){ if [[ 1 == 2 ]]; then exit 0; else false; fi; }\necho hi\nf\n",
+            # `! f` exposes the failing path when f never runs `exit`.
+            "f(){ if [[ 1 == 2 ]]; then exit 0; else true; fi; }\nfalse || ! f\n",
         )
         for source in safe:
             with self.subTest(safe=source):
@@ -506,13 +509,15 @@ class MetaGateTest(unittest.TestCase):
                 self.assertIn((line, label), found)
 
         safe = (
-            # An unconnected newline still ends the status chain.
-            "if [[ -f x ]]; then\n  run_check\n  true\nfi\n",
-            "if [[ -f x ]]; then run_check; true; fi\n",
-            # Without an else, elif and nested bodies stay conditional.
-            "f(){ if c1; then exit 0; elif c2; then exit 0; fi; }\necho hi\nf\n",
-            "f(){ if c1; then exit 0; elif c2; then exit 0; else true; fi; }\necho hi\nf\n",
-            "f(){ if c1; then if c2; then exit 0; fi; else exit 0; fi; }\necho hi\nf\n",
+            # An unconnected newline still ends the status chain. The `else
+            # false` path keeps the `if` itself from always returning zero.
+            "if [[ -f x ]]; then\n  run_check\n  true\nelse\n  false\nfi\n",
+            "if [[ -f x ]]; then run_check; true; else false; fi\n",
+            # Without an else, elif and nested bodies exit zero only when a
+            # condition matches; `! f` and `else false` keep the failing path.
+            "f(){ if c1; then exit 0; elif c2; then exit 0; fi; }\nfalse || ! f\n",
+            "f(){ if c1; then exit 0; elif c2; then exit 0; else false; fi; }\necho hi\nf\n",
+            "f(){ if c1; then if c2; then exit 0; else false; fi; else exit 0; fi; }\necho hi\nf\n",
             "f(){ for x in 1; do echo \"$x\"; done; }\necho hi\nf\n",
             "f(){ case 1 in 1) echo hi;; esac; }\necho hi\nf\n",
             "f(){ command -- exit 1; }\necho hi\nf\n",
@@ -549,6 +554,122 @@ class MetaGateTest(unittest.TestCase):
                 self.write(path, content)
                 self.commit("test: add shell shortcut probe")
                 self.assertEqual(self.rules(base), {rule})
+
+    def test_seventh_round_control_tails_case_patterns_and_command_words(self):
+        reported = (
+            # B1: control nodes consume their connector and tail context.
+            ("false || if c; then true; fi\n", "shell_true_colon", 1),
+            ("if [[ -f x ]]; then true; fi\n", "shell_true_colon", 1),
+            ("for x in a; do true; done\n", "shell_true_colon", 1),
+            ("while c; do true; done\n", "shell_true_colon", 1),
+            ("until c; do true; done\n", "shell_true_colon", 1),
+            ("select x in a; do true; done\n", "shell_true_colon", 1),
+            ("case x in a) true;; esac\n", "shell_true_colon", 1),
+            ("false || for x in a; do true; done\n", "shell_true_colon", 1),
+            ("false || while c; do true; done\n", "shell_true_colon", 1),
+            ("false || case x in a) true;; esac\n", "shell_true_colon", 1),
+            ("run_check | if c; then true; fi\n", "shell_true_colon", 1),
+            ("run_check |& for x in a; do true; done\n", "shell_true_colon", 1),
+            ("true && if c; then true; fi\n", "shell_true_colon", 1),
+            ("if c1; then true; elif c2; then true; fi\n", "shell_true_colon", 1),
+            ("if c; then true; else true; fi\n", "shell_true_colon", 1),
+            ("f(){ if c; then true; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ for x in a; do true; done; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ case x in a) true;; esac; }\nf\n", "shell_exit_zero", 2),
+            # B1 also reclassifies old "safe" shapes proven always-zero by bash.
+            ("f(){ if c1; then exit 0; elif c2; then exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c1; then exit 0; elif c2; then exit 0; else true; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c1; then if c2; then exit 0; fi; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            # B2: POSIX parenthesized case patterns.
+            ('f(){ case "$x" in (a) exit 0;; esac; }\nf\n', "shell_exit_zero", 2),
+            ('f(){ case "$x" in (a|b) exit 0;; esac; }\nf\n', "shell_exit_zero", 2),
+            ("case x in (a) true;; esac\n", "shell_true_colon", 1),
+            ("case x in a);; esac\n", "shell_true_colon", 1),
+            ("case x in esac\n", "shell_true_colon", 1),
+            ("f(){ case x in a);; esac; }\nf\n", "shell_exit_zero", 2),
+            ("case x in\n  (a|b) true;;\nesac\n", "shell_true_colon", 3),
+            # B3: command arguments that spell structural words.
+            ("f(){ if c; then echo in; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ('f(){ if c; then echo "in"; exit 0; else exit 0; fi; }\nf\n', "shell_exit_zero", 2),
+            ("f(){ if c; then echo then; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c; then echo do; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c; then echo elif; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c; then echo else; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("f(){ if c; then echo if; exit 0; else exit 0; fi; }\nf\n", "shell_exit_zero", 2),
+            ("while echo do; do exit 0; done\n", "shell_exit_zero", 1),
+            # B4: argument words inside a control body no longer swallow it.
+            ("if c; then\n  echo if\nfi\ntrue\n", "shell_true_colon", 4),
+            ("if c; then\n  grep case f\nfi\ntrue\n", "shell_true_colon", 4),
+            ("if c; then\n  echo while\nfi\ntrue\n", "shell_true_colon", 4),
+            ("if c; then echo fi; fi\ntrue\n", "shell_true_colon", 2),
+        )
+        for source, label, line in reported:
+            with self.subTest(reported=source):
+                found = meta_gate.shell_test_success_shortcuts(source)
+                self.assertIn((line, label), found)
+
+        safe = (
+            "if [[ x == y ]]; then true; else false; fi\n",
+            "if [[ -f x ]]; then run_check; fi\n",
+            "if [[ -f foo ]]; then true || echo unreachable; else false; fi\n",
+            "if c; then true; else false; fi\n",
+            "if c; then true; elif d; then false; fi\n",
+            "for x in a; do run_check; done\n",
+            "case x in a) true;; b) false;; esac\n",
+            'case "$x" in (a|b) run_check;; esac\n',
+            'f(){ case "$x" in (a) exit 0;; esac; }\necho hi\n',
+            "f(){ if c; then echo in; exit 0; else false; fi; }\nf\n",
+            "f(){ if c; then echo in; exit 1; fi; }\nf\n",
+            "if c; then\n  echo if\n  run_check\nelse\n  false\nfi\n",
+            "f(){ if c; then\n  grep case f\n  run_check\nelse\n  false\nfi; }\nf\n",
+            "echo if\nexit 1\n",
+            "grep case f\nexit 1\n",
+        )
+        for source in safe:
+            with self.subTest(safe=source):
+                self.assertEqual(meta_gate.shell_test_success_shortcuts(source), [])
+
+    def test_seventh_round_shell_shortcuts_are_reported_end_to_end(self):
+        cases = (
+            (
+                "skills/demo/tests/test_control_tail.sh",
+                "#!/usr/bin/env bash\nif [[ -f x ]]; then true; fi\n",
+                "new_test_skip:shell_true_colon",
+            ),
+            (
+                "skills/demo/tests/test_parenthesized_case.sh",
+                "#!/usr/bin/env bash\n"
+                'f(){ case "$x" in (a|b) exit 0;; esac; }\nf\n',
+                "new_test_skip:shell_exit_zero",
+            ),
+            (
+                "skills/demo/tests/test_in_argument.sh",
+                "#!/usr/bin/env bash\n"
+                "f(){ if c; then echo in; exit 0; else exit 0; fi; }\nf\n",
+                "new_test_skip:shell_exit_zero",
+            ),
+            (
+                "skills/demo/tests/test_argument_control_word.sh",
+                "#!/usr/bin/env bash\nif c; then\n  echo if\nfi\ntrue\n",
+                "new_test_skip:shell_true_colon",
+            ),
+        )
+        for path, content, rule in cases:
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, content)
+                self.commit("test: add shell shortcut probe")
+                self.assertEqual(self.rules(base), {rule})
+
+        base = self.git("rev-parse", "HEAD")
+        self.write(
+            "skills/demo/tests/test_safe_control.sh",
+            "#!/usr/bin/env bash\n"
+            "if [[ -f x ]]; then run_check; else false; fi\n"
+            'f(){ case "$x" in (a) exit 0;; esac; }\necho done\n',
+        )
+        self.commit("test: add safe shell control probe")
+        self.assertEqual(self.rules(base), set())
 
     def test_meta_gate_self_is_not_exempt_from_suppression_or_skip_scan(self):
         cases = (
