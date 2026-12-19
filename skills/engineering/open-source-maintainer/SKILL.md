@@ -1,6 +1,6 @@
 ---
 name: open-source-maintainer
-description: 开源项目维护与 SDLC。评估仓库公开条件、历史扫描和发布制品，判 GO/NO-GO。优化 README 与贡献流程、组织与仓库设置、许可证、CI/CD、PR 审查与合码、发版、漏洞响应、运营和退役。排除单纯文案、局部修错和一般代码问答。
+description: 开源维护：公开条件历史扫描、制品GO/NO-GO、CI/CD、PR审查、发版漏洞退役；非单纯文案、局部修错、一般代码问答
 ---
 
 # 开源维护
