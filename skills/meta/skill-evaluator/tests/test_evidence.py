@@ -8,10 +8,14 @@ import sys
 import tempfile
 import unittest
 
+from cli_worker import WorkerPool
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evidence.py"
 
 
 class EvidenceTest(unittest.TestCase):
+    worker_pool = WorkerPool(size=4, isolated=False)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -31,11 +35,7 @@ class EvidenceTest(unittest.TestCase):
         )
 
     def invoke(self, *args, ok=True):
-        run = subprocess.run(
-            [sys.executable, "-B", str(SCRIPT), *map(str, args)], cwd=self.root,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            env=self.env, capture_output=True, text=True, encoding="utf-8",
-        )
+        run = self.worker_pool.run(tuple(map(str, args)), cwd=self.root, context_home=self.context)
         if ok:
             self.assertEqual(run.returncode, 0, run.stderr)
             return json.loads(run.stdout)

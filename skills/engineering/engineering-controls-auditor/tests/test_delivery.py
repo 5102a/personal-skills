@@ -7,12 +7,16 @@ import sys
 import tempfile
 import unittest
 
+from cli_worker import CliWorker
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/check_delivery.py"
 EXAMPLES = ROOT / "assets/examples"
 
 
 class DeliveryTest(unittest.TestCase):
+    worker = CliWorker()
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -30,10 +34,11 @@ class DeliveryTest(unittest.TestCase):
         args = ["--project", scope] if scope else []
         if binding is not None:
             args.extend(["--assignment-sha256", binding])
-        proc = subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "--contract", contract,
-                               "--sha256", digest, "--assignments" if plan else "--delivery", candidate, *args],
-                              cwd=self.folder, capture_output=True, text=True,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        proc = self.worker.run(
+            "--contract", str(contract), "--sha256", digest,
+            "--assignments" if plan else "--delivery", str(candidate), *args,
+            cwd=self.folder,
+        )
         self.assertEqual(proc.returncode, expected, proc.stderr or proc.stdout)
         self.assertEqual(before, {p.name: p.read_bytes() for p in self.folder.iterdir()})
         report = json.loads(proc.stdout)

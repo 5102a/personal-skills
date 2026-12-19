@@ -9,10 +9,14 @@ import sys
 import tempfile
 import unittest
 
+from cli_worker import WorkerPool
+
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "evidence.py"
 
 
 class ObservationTest(unittest.TestCase):
+    worker_pool = WorkerPool(size=4, isolated=True)
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -28,11 +32,7 @@ class ObservationTest(unittest.TestCase):
         self.receipt.write_bytes(b"private material")
 
     def invoke(self, *args, fail=False):
-        proc = subprocess.run(
-            [sys.executable, "-I", "-B", str(SCRIPT), *map(str, args)], cwd=self.root,
-            env=dict(os.environ, AGENT_CONTEXT_HOME=str(self.context)),
-            capture_output=True, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        proc = self.worker_pool.run(tuple(map(str, args)), cwd=self.root, context_home=self.context)
         if fail:
             self.assertNotEqual(proc.returncode, 0)
             self.assertNotIn("Traceback", proc.stderr)
