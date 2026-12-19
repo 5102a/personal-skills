@@ -1,6 +1,6 @@
 ---
 name: quality-assurance-coordinator
-description: 建质量保障体系：分层验证试点、PR门禁、盲评及自动评审成本限流复盘。排除单次修复与治理体检。
+description: 建质量保障体系：分层验证试点、PR门禁、盲评及自动评审成本限流复盘。排除单次修复、单次PR评审、单版验收与治理体检。
 ---
 
 # 质量保障体系建设 SOP

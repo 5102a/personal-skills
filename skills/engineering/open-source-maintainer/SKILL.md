@@ -1,6 +1,6 @@
 ---
 name: open-source-maintainer
-description: 开源维护与公开条件、历史扫描、制品GO/NO-GO、CI/CD、PR审查、发版、漏洞和退役。排除单纯文案与局部修错。
+description: 开源维护：公开条件历史扫描、制品GO/NO-GO、CI/CD、PR审查、发版漏洞退役；非单纯文案、局部修错、一般代码问答
 ---
 
 # 开源维护

@@ -185,7 +185,7 @@ python3 -B scripts/skill_eval.py --catalog "$snapshot" --seed 17 --answers "$run
 ```json
 {
   "schema": 1,
-  "fingerprint": "817b3475c4779da941c0d4388a5f9a3c131521f2cbff28c0d330f7ad923a1035",
+  "fingerprint": "bc315b6a57ae1a78a5a16dcf4869ee5eedd3931910732a4de99c14c9502bf9a0",
   "cases_sha256": "<docs/skill-evals.md 的 SHA-256>",
   "skill_versions": {"<skill-name>": "<完整目录 SHA-256>"},
   "source_commit": "<可选 40 位 HEAD>",
