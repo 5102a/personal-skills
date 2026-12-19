@@ -434,6 +434,119 @@ exec \"$real_rm\" \"\$@\""
   [[ -L "$h2/home/.codex/skills/$clarifier" ]] || fail "fake rm failure removed codex link"
 }
 
+# Leftover staging directories of any transaction state.
+staging_leftovers() {
+  find "$1" \( -name '.skill-copy.*' -o -name '.skill-backup.*' \) -print 2>/dev/null || true
+}
+
+# Deterministic signal-path rollback coverage.
+#
+# Each wrapper signals the installer and then completes the real work. Bash runs a pending
+# INT/TERM trap only after the current foreground command returns, so the signal always lands
+# on a known step: no sleeps, no timing luck, no dependence on how long a copy takes.
+run_signal_rollback_suite() {
+  local suite_root="$test_home/rollback-signal-copy-suite"
+  local real_cp real_mv real_mkdir real_mktemp
+  real_cp="$(command -v cp)"
+  real_mv="$(command -v mv)"
+  real_mkdir="$(command -v mkdir)"
+  real_mktemp="$(command -v mktemp)"
+  local rc leftover
+
+  # 1. INT delivered while copying into the .skill-copy staging directory of a newly created target.
+  local h1="$suite_root/int-copy"
+  local bin1="$h1/bin"
+  mkdir -p "$bin1" "$h1/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h1/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin1/cp" "for a in \"\$@\"; do case \"\$a\" in */.codex/skills/.skill-copy.*) kill -INT \"\$PPID\" ;; esac; done
+exec \"$real_cp\" \"\$@\""
+  rc=0
+  HOME="$h1/home" PATH="$bin1:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" >"$h1/out.txt" 2>"$h1/err.txt" || rc=$?
+  [[ "$rc" -eq 130 ]] || fail "INT during copy returned $rc (expected 130)"
+  grep -q '\[rollback-error\]' "$h1/err.txt" && fail "INT during copy emitted rollback-error: $(<"$h1/err.txt")"
+  [[ "$(<"$h1/err.txt")" == *"[rollback]"* ]] || fail "INT during copy missing [rollback] log"
+  [[ ! -e "$h1/home/.agents/skills/$clarifier" ]] || fail "INT during copy left first skill in agents"
+  [[ ! -e "$h1/home/.codex" ]] || fail "INT during copy left created .codex dir"
+  [[ -f "$h1/home/.agents/skills/preexisting/keep" ]] || fail "INT during copy deleted pre-existing file"
+  leftover="$(staging_leftovers "$h1/home")"
+  [[ -z "$leftover" ]] || fail "INT during copy left staging dir: $leftover"
+
+  # 2. TERM delivered while moving a fully populated staging directory into a newly created target.
+  local h2="$suite_root/term-mv"
+  local bin2="$h2/bin"
+  mkdir -p "$bin2" "$h2/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h2/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin2/mv" "for a in \"\$@\"; do case \"\$a\" in */.codex/skills/.skill-copy.*) kill -TERM \"\$PPID\" ;; esac; done
+exec \"$real_mv\" \"\$@\""
+  rc=0
+  HOME="$h2/home" PATH="$bin2:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" >"$h2/out.txt" 2>"$h2/err.txt" || rc=$?
+  [[ "$rc" -eq 143 ]] || fail "TERM during mv returned $rc (expected 143)"
+  grep -q '\[rollback-error\]' "$h2/err.txt" && fail "TERM during mv emitted rollback-error: $(<"$h2/err.txt")"
+  [[ "$(<"$h2/err.txt")" == *"[rollback]"* ]] || fail "TERM during mv missing [rollback] log"
+  [[ ! -e "$h2/home/.agents/skills/$clarifier" ]] || fail "TERM during mv left first skill in agents"
+  [[ ! -e "$h2/home/.codex" ]] || fail "TERM during mv left created .codex dir"
+  [[ -f "$h2/home/.agents/skills/preexisting/keep" ]] || fail "TERM during mv deleted pre-existing file"
+  leftover="$(staging_leftovers "$h2/home")"
+  [[ -z "$leftover" ]] || fail "TERM during mv left staging dir: $leftover"
+
+  # 3. TERM delivered right after a staging directory is created, before any bookkeeping can follow.
+  # The installer may create staging with mkdir or mktemp, so both are wrapped.
+  local h3="$suite_root/term-stage-create"
+  local bin3="$h3/bin"
+  mkdir -p "$bin3" "$h3/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h3/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin3/mkdir" "for a in \"\$@\"; do case \"\$a\" in */.codex/skills/.skill-copy.*) \"$real_mkdir\" \"\$@\" || exit 1; kill -TERM \"\$PPID\"; exit 0 ;; esac; done
+exec \"$real_mkdir\" \"\$@\""
+  make_wrapper "$bin3/mktemp" "for a in \"\$@\"; do case \"\$a\" in */.codex/skills/.skill-copy.*) out=\"\${a//X/z}\"; \"$real_mkdir\" -- \"\$out\" || exit 1; printf '%s\n' \"\$out\"; kill -TERM \"\$PPID\"; exit 0 ;; esac; done
+exec \"$real_mktemp\" \"\$@\""
+  rc=0
+  HOME="$h3/home" PATH="$bin3:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" >"$h3/out.txt" 2>"$h3/err.txt" || rc=$?
+  [[ "$rc" -eq 143 ]] || fail "TERM after staging create returned $rc (expected 143)"
+  grep -q '\[rollback-error\]' "$h3/err.txt" && fail "TERM after staging create emitted rollback-error: $(<"$h3/err.txt")"
+  [[ ! -e "$h3/home/.agents/skills/$clarifier" ]] || fail "TERM after staging create left first skill in agents"
+  [[ ! -e "$h3/home/.codex" ]] || fail "TERM after staging create left created .codex dir"
+  [[ -f "$h3/home/.agents/skills/preexisting/keep" ]] || fail "TERM after staging create deleted pre-existing file"
+  leftover="$(staging_leftovers "$h3/home")"
+  [[ -z "$leftover" ]] || fail "TERM after staging create left staging dir: $leftover"
+
+  # 4. TERM delivered while moving a managed copy into the uninstall staging directory.
+  local h4="$suite_root/term-uninstall-mv"
+  local bin4="$h4/bin"
+  mkdir -p "$bin4" "$h4/home"
+  HOME="$h4/home" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier"
+  make_wrapper "$bin4/mv" "for a in \"\$@\"; do case \"\$a\" in */.agents/skills/.skill-backup.*) kill -TERM \"\$PPID\" ;; esac; done
+exec \"$real_mv\" \"\$@\""
+  rc=0
+  HOME="$h4/home" PATH="$bin4:$PATH" bash "$repo/scripts/install.sh" --uninstall --targets agents,codex "$clarifier" >"$h4/out.txt" 2>"$h4/err.txt" || rc=$?
+  [[ "$rc" -eq 143 ]] || fail "TERM during uninstall mv returned $rc (expected 143)"
+  grep -q '\[rollback-error\]' "$h4/err.txt" && fail "TERM during uninstall mv emitted rollback-error: $(<"$h4/err.txt")"
+  [[ "$(<"$h4/err.txt")" == *"[rollback]"* ]] || fail "TERM during uninstall mv missing [rollback] log"
+  [[ -d "$h4/home/.agents/skills/$clarifier" && -f "$h4/home/.agents/skills/$clarifier/$marker" ]] || fail "TERM during uninstall mv did not keep agents copy"
+  cmp -s "$skill/SKILL.md" "$h4/home/.agents/skills/$clarifier/SKILL.md" || fail "TERM during uninstall mv altered agents copy"
+  [[ -d "$h4/home/.codex/skills/$clarifier" ]] || fail "TERM during uninstall mv removed codex copy"
+  leftover="$(staging_leftovers "$h4/home")"
+  [[ -z "$leftover" ]] || fail "TERM during uninstall mv left staging dir: $leftover"
+
+  # 5. TERM delivered right after the uninstall staging directory is created, before the move.
+  local h5="$suite_root/term-uninstall-stage-create"
+  local bin5="$h5/bin"
+  mkdir -p "$bin5" "$h5/home"
+  HOME="$h5/home" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier"
+  make_wrapper "$bin5/mkdir" "for a in \"\$@\"; do case \"\$a\" in */.agents/skills/.skill-backup.*) \"$real_mkdir\" \"\$@\" || exit 1; kill -TERM \"\$PPID\"; exit 0 ;; esac; done
+exec \"$real_mkdir\" \"\$@\""
+  make_wrapper "$bin5/mktemp" "for a in \"\$@\"; do case \"\$a\" in */.agents/skills/.skill-backup.*) out=\"\${a//X/z}\"; \"$real_mkdir\" -- \"\$out\" || exit 1; printf '%s\n' \"\$out\"; kill -TERM \"\$PPID\"; exit 0 ;; esac; done
+exec \"$real_mktemp\" \"\$@\""
+  rc=0
+  HOME="$h5/home" PATH="$bin5:$PATH" bash "$repo/scripts/install.sh" --uninstall --targets agents,codex "$clarifier" >"$h5/out.txt" 2>"$h5/err.txt" || rc=$?
+  [[ "$rc" -eq 143 ]] || fail "TERM after uninstall staging create returned $rc (expected 143)"
+  grep -q '\[rollback-error\]' "$h5/err.txt" && fail "TERM after uninstall staging create emitted rollback-error: $(<"$h5/err.txt")"
+  [[ -d "$h5/home/.agents/skills/$clarifier" && -f "$h5/home/.agents/skills/$clarifier/$marker" ]] || fail "TERM after uninstall staging create did not keep agents copy"
+  cmp -s "$skill/SKILL.md" "$h5/home/.agents/skills/$clarifier/SKILL.md" || fail "TERM after uninstall staging create altered agents copy"
+  [[ -d "$h5/home/.codex/skills/$clarifier" ]] || fail "TERM after uninstall staging create removed codex copy"
+  leftover="$(staging_leftovers "$h5/home")"
+  [[ -z "$leftover" ]] || fail "TERM after uninstall staging create left staging dir: $leftover"
+}
+
 if probe_native_symlinks; then
   run_symlink_suite
   run_copy_suite explicit --mode copy
@@ -441,11 +554,13 @@ if probe_native_symlinks; then
   run_strict_symlink_suite
   run_copy_rollback_suite
   run_symlink_rollback_suite
+  run_signal_rollback_suite
   printf 'Installer integration passed (native symlinks + copy fallback + strict/drift/rollback).\n'
 else
   run_copy_suite auto-fallback
   run_strict_copy_suite
   run_copy_rollback_suite
+  run_signal_rollback_suite
   strict_home="$test_home/strict-symlink"
   mkdir -p "$strict_home"
   if HOME="$strict_home" bash "$repo/scripts/install.sh" --mode symlink --targets codex grill >/dev/null 2>&1; then

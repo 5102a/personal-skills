@@ -33,6 +33,7 @@ ACTION_KIND=()
 ACTION_PATH=()
 ACTION_EXTRA=()
 STAGED_BACKUPS=()
+STAGE_DIR=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -432,6 +433,38 @@ record_action() {
   ACTION_EXTRA+=("$3")
 }
 
+# Drop the most recent record. Used when the step a record was pre-registered for
+# never happened, so rollback cannot touch a path this run did not create.
+unrecord_last_action() {
+  local last=$(( ${#ACTION_KIND[@]} - 1 ))
+  [[ "$last" -ge 0 ]] || return 0
+  unset "ACTION_KIND[$last]" "ACTION_PATH[$last]" "ACTION_EXTRA[$last]"
+}
+
+# Create a staging directory under $1 named "$2.<pid>.<n>" and register it for rollback
+# before it exists. Recording first closes the window where a signal lands between
+# creation and bookkeeping and would otherwise orphan a full staging copy; the caller
+# reads the result from STAGE_DIR. Returns non-zero without touching disk on failure.
+make_staged_dir() {
+  local parent="$1" prefix="$2" kind="$3" extra="$4"
+  local candidate attempt=0
+  STAGE_DIR=""
+  while [[ "$attempt" -lt 64 ]]; do
+    attempt=$(( attempt + 1 ))
+    candidate="$parent/$prefix.$$.$attempt"
+    record_action "$kind" "$candidate" "$extra"
+    if mkdir -- "$candidate" 2>/dev/null; then
+      STAGE_DIR="$candidate"
+      return 0
+    fi
+    unrecord_last_action
+    if [[ ! -e "$candidate" && ! -L "$candidate" ]]; then
+      return 1
+    fi
+  done
+  return 1
+}
+
 rollback_transaction() {
   if [[ "$ROLLBACK_IN_PROGRESS" -eq 1 ]]; then
     return 0
@@ -474,6 +507,33 @@ rollback_transaction() {
             echo "[rollback] Removed directory $path" >&2
           else
             echo "[rollback-error] Could not remove directory $path (may be non-empty)" >&2
+          fi
+        fi
+        ;;
+      rm_tmp)
+        if [[ -d "$path" && ! -L "$path" ]]; then
+          if rm -rf -- "$path"; then
+            echo "[rollback] Removed staging directory $path" >&2
+          else
+            echo "[rollback-error] Failed to remove staging directory $path" >&2
+          fi
+        fi
+        ;;
+      stage_backup)
+        if [[ -d "$path" && ! -L "$path" ]]; then
+          if [[ -e "$path/item" || -L "$path/item" ]]; then
+            if [[ ! -e "$extra" && ! -L "$extra" ]]; then
+              if mv -- "$path/item" "$extra"; then
+                rmdir -- "$path" 2>/dev/null || true
+                echo "[rollback] Restored $extra from staged backup" >&2
+              else
+                echo "[rollback-error] Failed to restore $extra from staged backup $path/item" >&2
+              fi
+            fi
+          elif rmdir -- "$path" 2>/dev/null; then
+            echo "[rollback] Removed staged backup directory $path" >&2
+          else
+            echo "[rollback-error] Could not remove staged backup directory $path (may be non-empty)" >&2
           fi
         fi
         ;;
@@ -526,6 +586,8 @@ commit_transaction() {
 on_exit() {
   local status=$?
   trap - EXIT
+  # Ignore further signals so a second INT/TERM cannot abort an in-progress rollback.
+  trap '' INT TERM
   if [[ "$TRANSACTION_ACTIVE" -eq 1 && "$TRANSACTION_COMMITTED" -eq 0 ]]; then
     rollback_transaction || true
   fi
@@ -553,8 +615,12 @@ ensure_dir_tracked() {
   local i dir
   for (( i=${#missing[@]}-1; i>=0; i-- )); do
     dir="${missing[$i]}"
-    mkdir -- "$dir" || return 1
+    # Record before creating so a signal between mkdir and bookkeeping cannot orphan the directory.
     record_action "rmdir" "$dir" ""
+    if ! mkdir -- "$dir"; then
+      unrecord_last_action
+      return 1
+    fi
   done
 }
 
@@ -563,7 +629,14 @@ copy_skill() {
   local dest="$2"
   local parent tmp_dir
   parent="$(dirname "$dest")"
-  tmp_dir="$(mktemp -d "$parent/.skill-copy.XXXXXXXX")" || return 1
+  # Track destination and staging before writing so INT/TERM rollback can undo both,
+  # even when the signal lands between the copy and the final move.
+  record_action "rm_copy" "$dest" ""
+  if ! make_staged_dir "$parent" ".skill-copy" "rm_tmp" ""; then
+    unrecord_last_action
+    return 1
+  fi
+  tmp_dir="$STAGE_DIR"
   if ! cp -RP "$src/." "$tmp_dir/" || ! printf '%s\n' "$src" > "$tmp_dir/$MARKER_NAME" || ! mv -- "$tmp_dir" "$dest"; then
     if [[ -d "$tmp_dir" ]]; then
       rm -rf -- "$tmp_dir" 2>/dev/null || true
@@ -578,7 +651,10 @@ copy_skill() {
 link_skill_tracked() {
   local src="$1"
   local dest="$2"
+  # Record before linking so a signal between ln and bookkeeping cannot orphan the link.
+  record_action "rm_link" "$dest" ""
   if ! ln -sn "$src" "$dest"; then
+    unrecord_last_action
     if [[ -L "$dest" || -e "$dest" ]]; then
       rm -rf -- "$dest" 2>/dev/null || true
     fi
@@ -589,14 +665,18 @@ link_skill_tracked() {
     echo "Created path is not a symlink: $dest" >&2
     return 1
   fi
-  record_action "rm_link" "$dest" ""
 }
 
 remove_managed_copy_tracked() {
   local dest="$1"
   local parent backup_dir backup_item
   parent="$(dirname "$dest")"
-  backup_dir="$(mktemp -d "$parent/.skill-backup.XXXXXXXX")" || return 1
+  # Track the staging directory before creating it so INT/TERM rollback can restore or clear it
+  # instead of leaving an untracked backup or a copy already moved out of its destination.
+  if ! make_staged_dir "$parent" ".skill-backup" "stage_backup" "$dest"; then
+    return 1
+  fi
+  backup_dir="$STAGE_DIR"
   backup_item="$backup_dir/item"
   if ! mv -- "$dest" "$backup_item"; then
     rmdir -- "$backup_dir" 2>/dev/null || true
@@ -751,7 +831,6 @@ for dest_root in "${DESTINATIONS[@]}"; do
         echo "[dry-run] Would copy $item -> $dest"
       else
         copy_skill "$src" "$dest"
-        record_action "rm_copy" "$dest" ""
         echo "Copied $item -> $dest"
       fi
     else
