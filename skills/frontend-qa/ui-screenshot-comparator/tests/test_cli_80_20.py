@@ -10,6 +10,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from cli_worker import CliWorker
+
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 CLI = SKILL_DIR / "scripts" / "compare_ui.py"
@@ -24,14 +26,10 @@ def fixture() -> np.ndarray:
 
 
 class PragmaticCliTests(unittest.TestCase):
+    worker = CliWorker()
+
     def run_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(CLI), *arguments],
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
+        return self.worker.run(*arguments)
 
     def make_images(self, root: Path) -> tuple[Path, Path]:
         reference, actual = root / "reference.png", root / "actual.png"
