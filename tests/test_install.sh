@@ -160,12 +160,292 @@ probe_native_symlinks() {
   )
 }
 
+run_strict_copy_suite() {
+  local suite_home="$test_home/strict-copy-suite"
+  mkdir -p "$suite_home"
+  local external="$suite_home/external"
+  local agents="$suite_home/.agents/skills"
+  local codex="$suite_home/.codex/skills"
+  local out err rc
+  install_skills() { HOME="$suite_home" bash "$repo/scripts/install.sh" "$@"; }
+
+  out="$(install_skills --help)"
+  [[ "$out" == *"--strict"* ]] || fail "--help missing --strict flag"
+
+  # Unknown skill: non-strict succeeds, strict fails before any writes
+  err="$suite_home/err.txt"
+  HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex nonexistent-skill >"$suite_home/out.txt" 2>"$err"
+  [[ "$(<"$err")" == *"Skip unknown skill: nonexistent-skill"* ]] || fail "non-strict missing unknown skill warning"
+  rm -rf -- "$suite_home/.agents" "$suite_home/.codex"
+
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents,codex "$clarifier" nonexistent-skill >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted unknown skill"
+  fi
+  [[ "$(<"$err")" == *"Skip unknown skill: nonexistent-skill"* ]] || fail "strict unknown skill missing warning"
+  [[ "$(<"$err")" == *"[strict] Preflight failed"* ]] || fail "strict unknown skill missing preflight summary"
+  [[ ! -e "$agents" && ! -e "$codex" ]] || fail "strict unknown skill modified target directories"
+
+  # Clean install + idempotent strict reinstall
+  install_skills --mode copy --strict --targets agents "$clarifier"
+  [[ -d "$agents/$clarifier" && -f "$agents/$clarifier/$marker" ]] || fail "strict copy install failed"
+  out="$(HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents "$clarifier" 2>"$err")"
+  [[ "$out" == *"[skip] already copied"* ]] || fail "strict copy reinstall did not report [skip] already copied"
+
+  # Content drift in SKILL.md: non-strict warns and preserves; strict fails with no partial write to codex
+  printf '\n# drifted\n' >> "$agents/$clarifier/SKILL.md"
+  HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --targets agents "$clarifier" >"$suite_home/out.txt" 2>"$err"
+  [[ "$(<"$err")" == *"[drift]"* ]] || fail "non-strict copy drift did not emit [drift]"
+  grep -q '# drifted' "$agents/$clarifier/SKILL.md" || fail "non-strict copy drift overwrote local file"
+
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --dry-run --targets agents,codex "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict dry-run accepted copy drift"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* ]] || fail "strict dry-run copy drift missing [drift]"
+  [[ ! -e "$codex" ]] || fail "strict dry-run touched codex"
+
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents,codex "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted copy content drift"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* && ! -e "$codex" ]] || fail "strict copy drift wrote to codex or lacked [drift]"
+
+  # Restore SKILL.md and test extra-file drift
+  cp -- "$skill/SKILL.md" "$agents/$clarifier/SKILL.md"
+  install_skills --mode copy --strict --targets agents "$clarifier"
+  printf 'unexpected\n' > "$agents/$clarifier/extra.txt"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted extra-file drift"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* ]] || fail "extra-file drift missing [drift]"
+  rm -- "$agents/$clarifier/extra.txt"
+
+  # Test missing-file drift
+  rm -- "$agents/$clarifier/SKILL.md"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted missing-file drift"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* ]] || fail "missing-file drift missing [drift]"
+  cp -- "$skill/SKILL.md" "$agents/$clarifier/SKILL.md"
+
+  # Conflict: unmanaged dir and foreign managed copy
+  mkdir -p "$external/skill" "$agents/$reviewer" "$agents/$design"
+  printf 'keep\n' > "$agents/$reviewer/keep"
+  printf 'foreign\n' > "$agents/$design/keep"
+  printf '%s\n' "$external/skill" > "$agents/$design/$marker"
+
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents,codex "$reviewer" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted unmanaged conflict"
+  fi
+  [[ "$(<"$err")" == *"[preserve]"* && ! -e "$codex" ]] || fail "strict unmanaged conflict did not abort before writing codex"
+
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents,codex "$design" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict mode accepted foreign managed copy conflict"
+  fi
+  [[ "$(<"$err")" == *"[preserve]"* && ! -e "$codex" ]] || fail "strict foreign copy conflict did not abort before writing codex"
+
+  # Strict uninstall conflict must abort before removing owned copy in codex
+  install_skills --mode copy --strict --targets codex "$clarifier"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --uninstall --strict --targets agents,codex "$reviewer" "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict uninstall accepted conflict"
+  fi
+  [[ -d "$codex/$clarifier" && -f "$agents/$reviewer/keep" ]] || fail "strict uninstall modified targets despite conflict"
+
+  # Strict uninstall of already-absent skill succeeds
+  install_skills --uninstall --strict --targets codex "$controls"
+  rc=$?
+  [[ "$rc" -eq 0 ]] || fail "strict uninstall of absent skill failed"
+}
+
+run_strict_symlink_suite() {
+  local suite_home="$test_home/strict-symlink-suite"
+  mkdir -p "$suite_home"
+  local external="$suite_home/external"
+  local agents="$suite_home/.agents/skills"
+  local codex="$suite_home/.codex/skills"
+  local out err
+  err="$suite_home/err.txt"
+  install_skills() { HOME="$suite_home" bash "$repo/scripts/install.sh" "$@"; }
+
+  install_skills --mode symlink --strict --targets agents "$clarifier"
+  [[ -L "$agents/$clarifier" ]] || fail "strict symlink install failed"
+  out="$(HOME="$suite_home" bash "$repo/scripts/install.sh" --mode symlink --strict --targets agents "$clarifier" 2>"$err")"
+  [[ "$out" == *"[skip] already linked"* ]] || fail "strict symlink reinstall did not report [skip] already linked"
+
+  # Mode mismatch: symlink present, copy mode requested
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode copy --strict --targets agents,codex "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict copy mode accepted existing symlink"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* && -L "$agents/$clarifier" && ! -e "$codex" ]] || fail "strict copy mode mishandled symlink drift"
+
+  # Mode mismatch: managed copy present, symlink mode requested
+  install_skills --mode copy --strict --targets agents "$reviewer"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode symlink --strict --targets agents,codex "$reviewer" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict symlink mode accepted existing managed copy"
+  fi
+  [[ "$(<"$err")" == *"[drift]"* && -d "$agents/$reviewer" && ! -L "$agents/$reviewer" && ! -e "$codex" ]] || fail "strict symlink mode mishandled managed copy drift"
+
+  # External symlink conflict
+  mkdir -p "$external/skill"
+  ln -s "$external/skill" "$agents/$design"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --mode symlink --strict --targets agents,codex "$design" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict symlink mode accepted external symlink conflict"
+  fi
+  [[ "$(<"$err")" == *"[preserve]"* && ! -e "$codex" ]] || fail "strict symlink conflict did not abort before writing codex"
+
+  # Strict uninstall conflict aborts before removing owned link in codex
+  install_skills --mode symlink --strict --targets codex "$clarifier"
+  if HOME="$suite_home" bash "$repo/scripts/install.sh" --uninstall --strict --targets agents,codex "$design" "$clarifier" >"$suite_home/out.txt" 2>"$err"; then
+    fail "strict symlink uninstall accepted conflict"
+  fi
+  [[ -L "$codex/$clarifier" && "$(readlink "$agents/$design")" == "$external/skill" ]] || fail "strict symlink uninstall modified targets despite conflict"
+}
+
+make_wrapper() {
+  local wrapper_path="$1"
+  local body="$2"
+  printf '#!/usr/bin/env bash\n%s\n' "$body" > "$wrapper_path"
+  chmod +x "$wrapper_path"
+}
+
+run_copy_rollback_suite() {
+  local suite_root="$test_home/rollback-copy-suite"
+  local real_cp real_mv real_mkdir
+  real_cp="$(command -v cp)"
+  real_mv="$(command -v mv)"
+  real_mkdir="$(command -v mkdir)"
+
+  # 1. Fake cp fails on second skill in second target
+  local h1="$suite_root/fail-cp"
+  local bin1="$h1/bin"
+  mkdir -p "$bin1" "$h1/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h1/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin1/cp" "if [[ \"\$*\" == *\"/.codex/skills/.skill-copy.\"* && \"\$*\" == *\"/$reviewer/.\"* ]]; then echo 'fake cp failure' >&2; exit 1; fi
+exec \"$real_cp\" \"\$@\""
+
+  if HOME="$h1/home" PATH="$bin1:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" "$reviewer" >"$h1/out.txt" 2>"$h1/err.txt"; then
+    fail "fake cp failure unexpectedly succeeded"
+  fi
+  [[ "$(<"$h1/err.txt")" == *"[rollback]"* ]] || fail "fake cp failure missing [rollback] log"
+  [[ ! -e "$h1/home/.agents/skills/$clarifier" ]] || fail "fake cp rollback left first skill in agents"
+  [[ ! -e "$h1/home/.agents/skills/$reviewer" ]] || fail "fake cp rollback left second skill in agents"
+  [[ ! -e "$h1/home/.codex" ]] || fail "fake cp rollback left created .codex dir"
+  [[ -f "$h1/home/.agents/skills/preexisting/keep" ]] || fail "fake cp rollback deleted pre-existing file"
+  local leftover_cp
+  leftover_cp="$(find "$h1/home" -name '.skill-copy.*' -print)"
+  [[ -z "$leftover_cp" ]] || fail "fake cp rollback left temp dir: $leftover_cp"
+
+  # 2. Fake mv fails on second target during copy install
+  local h2="$suite_root/fail-mv"
+  local bin2="$h2/bin"
+  mkdir -p "$bin2" "$h2/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h2/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin2/mv" "if [[ \"\$*\" == *\"/.codex/skills/$clarifier\"* ]]; then echo 'fake mv failure' >&2; exit 1; fi
+exec \"$real_mv\" \"\$@\""
+
+  if HOME="$h2/home" PATH="$bin2:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" >"$h2/out.txt" 2>"$h2/err.txt"; then
+    fail "fake mv failure unexpectedly succeeded"
+  fi
+  [[ "$(<"$h2/err.txt")" == *"[rollback]"* ]] || fail "fake mv failure missing [rollback] log"
+  [[ ! -e "$h2/home/.agents/skills/$clarifier" ]] || fail "fake mv rollback left skill in agents"
+  [[ ! -e "$h2/home/.codex" ]] || fail "fake mv rollback left created .codex dir"
+  [[ -f "$h2/home/.agents/skills/preexisting/keep" ]] || fail "fake mv rollback deleted pre-existing file"
+  local leftover_mv
+  leftover_mv="$(find "$h2/home" -name '.skill-copy.*' -print)"
+  [[ -z "$leftover_mv" ]] || fail "fake mv rollback left temp dir: $leftover_mv"
+
+  # 3. Fake mkdir fails on second target directory creation
+  local h3="$suite_root/fail-mkdir"
+  local bin3="$h3/bin"
+  mkdir -p "$bin3" "$h3/home"
+  make_wrapper "$bin3/mkdir" "if [[ \"\$*\" == *\"/.codex/skills\"* ]]; then echo 'fake mkdir failure' >&2; exit 1; fi
+exec \"$real_mkdir\" \"\$@\""
+
+  if HOME="$h3/home" PATH="$bin3:$PATH" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier" >"$h3/out.txt" 2>"$h3/err.txt"; then
+    fail "fake mkdir failure unexpectedly succeeded"
+  fi
+  [[ "$(<"$h3/err.txt")" == *"[rollback]"* ]] || fail "fake mkdir failure missing [rollback] log"
+  [[ ! -e "$h3/home/.agents" && ! -e "$h3/home/.codex" ]] || fail "fake mkdir rollback left created client directories"
+
+  # 4. Fake mv fails on second target during uninstall of managed copies -> restores first target
+  local h4="$suite_root/fail-uninstall-mv"
+  local bin4="$h4/bin"
+  mkdir -p "$bin4" "$h4/home"
+  HOME="$h4/home" bash "$repo/scripts/install.sh" --mode copy --targets agents,codex "$clarifier"
+  make_wrapper "$bin4/mv" "if [[ \"\$*\" == *\"/.codex/skills/$clarifier\"* ]]; then echo 'fake uninstall mv failure' >&2; exit 1; fi
+exec \"$real_mv\" \"\$@\""
+
+  if HOME="$h4/home" PATH="$bin4:$PATH" bash "$repo/scripts/install.sh" --uninstall --targets agents,codex "$clarifier" >"$h4/out.txt" 2>"$h4/err.txt"; then
+    fail "fake uninstall mv failure unexpectedly succeeded"
+  fi
+  [[ "$(<"$h4/err.txt")" == *"[rollback]"* ]] || fail "fake uninstall mv missing [rollback] log"
+  [[ -d "$h4/home/.agents/skills/$clarifier" && -f "$h4/home/.agents/skills/$clarifier/$marker" ]] || fail "fake uninstall mv did not restore agents copy"
+  cmp -s "$skill/SKILL.md" "$h4/home/.agents/skills/$clarifier/SKILL.md" || fail "restored copy SKILL.md differs from source"
+  [[ -d "$h4/home/.codex/skills/$clarifier" ]] || fail "fake uninstall mv removed codex copy"
+  local leftover_bak
+  leftover_bak="$(find "$h4/home" -name '.skill-backup.*' -print)"
+  [[ -z "$leftover_bak" ]] || fail "fake uninstall mv left backup dir: $leftover_bak"
+}
+
+run_symlink_rollback_suite() {
+  local suite_root="$test_home/rollback-symlink-suite"
+  local real_ln real_rm
+  real_ln="$(command -v ln)"
+  real_rm="$(command -v rm)"
+
+  # 1. Fake ln fails on second skill in second target; verify reverse-order rollback
+  local h1="$suite_root/fail-ln"
+  local bin1="$h1/bin"
+  mkdir -p "$bin1" "$h1/home/.agents/skills/preexisting"
+  printf 'keep-me\n' > "$h1/home/.agents/skills/preexisting/keep"
+  make_wrapper "$bin1/ln" "if [[ \"\$*\" == *\"/.codex/skills/$reviewer\"* ]]; then echo 'fake ln failure' >&2; exit 1; fi
+exec \"$real_ln\" \"\$@\""
+
+  if HOME="$h1/home" PATH="$bin1:$PATH" bash "$repo/scripts/install.sh" --mode symlink --targets agents,codex "$clarifier" "$reviewer" >"$h1/out.txt" 2>"$h1/err.txt"; then
+    fail "fake ln failure unexpectedly succeeded"
+  fi
+  local err1
+  err1="$(<"$h1/err.txt")"
+  [[ "$err1" == *"[rollback]"* ]] || fail "fake ln failure missing [rollback] log"
+  [[ ! -e "$h1/home/.agents/skills/$clarifier" && ! -L "$h1/home/.agents/skills/$clarifier" ]] || fail "fake ln rollback left first agents link"
+  [[ ! -e "$h1/home/.agents/skills/$reviewer" && ! -L "$h1/home/.agents/skills/$reviewer" ]] || fail "fake ln rollback left second agents link"
+  [[ ! -e "$h1/home/.codex" ]] || fail "fake ln rollback left created .codex dir"
+  [[ -f "$h1/home/.agents/skills/preexisting/keep" ]] || fail "fake ln rollback deleted pre-existing file"
+
+  # Verify reverse order in rollback log (codex/$clarifier before agents/$reviewer before agents/$clarifier)
+  local line_codex line_agents_rev line_agents_cla
+  line_codex="$(printf '%s\n' "$err1" | grep -n "Removed link .*/.codex/skills/$clarifier" | cut -d: -f1)"
+  line_agents_rev="$(printf '%s\n' "$err1" | grep -n "Removed link .*/.agents/skills/$reviewer" | cut -d: -f1)"
+  line_agents_cla="$(printf '%s\n' "$err1" | grep -n "Removed link .*/.agents/skills/$clarifier" | cut -d: -f1)"
+  [[ -n "$line_codex" && -n "$line_agents_rev" && -n "$line_agents_cla" ]] || fail "missing expected reverse-order rollback lines"
+  [[ "$line_codex" -lt "$line_agents_rev" && "$line_agents_rev" -lt "$line_agents_cla" ]] || fail "rollback did not execute in reverse order"
+
+  # 2. Fake rm fails on second target during symlink uninstall -> restores first target link
+  local h2="$suite_root/fail-uninstall-rm"
+  local bin2="$h2/bin"
+  mkdir -p "$bin2" "$h2/home"
+  HOME="$h2/home" bash "$repo/scripts/install.sh" --mode symlink --targets agents,codex "$clarifier"
+  make_wrapper "$bin2/rm" "if [[ \"\$*\" == *\"/.codex/skills/$clarifier\"* ]]; then echo 'fake rm failure' >&2; exit 1; fi
+exec \"$real_rm\" \"\$@\""
+
+  if HOME="$h2/home" PATH="$bin2:$PATH" bash "$repo/scripts/install.sh" --uninstall --targets agents,codex "$clarifier" >"$h2/out.txt" 2>"$h2/err.txt"; then
+    fail "fake rm failure unexpectedly succeeded"
+  fi
+  [[ "$(<"$h2/err.txt")" == *"[rollback]"* ]] || fail "fake rm failure missing [rollback] log"
+  [[ -L "$h2/home/.agents/skills/$clarifier" && "$(readlink "$h2/home/.agents/skills/$clarifier")" == "$skill" ]] || fail "fake rm rollback did not restore agents link"
+  [[ -L "$h2/home/.codex/skills/$clarifier" ]] || fail "fake rm failure removed codex link"
+}
+
 if probe_native_symlinks; then
   run_symlink_suite
   run_copy_suite explicit --mode copy
-  printf 'Installer integration passed (native symlinks + copy fallback).\n'
+  run_strict_copy_suite
+  run_strict_symlink_suite
+  run_copy_rollback_suite
+  run_symlink_rollback_suite
+  printf 'Installer integration passed (native symlinks + copy fallback + strict/drift/rollback).\n'
 else
   run_copy_suite auto-fallback
+  run_strict_copy_suite
+  run_copy_rollback_suite
   strict_home="$test_home/strict-symlink"
   mkdir -p "$strict_home"
   if HOME="$strict_home" bash "$repo/scripts/install.sh" --mode symlink --targets codex grill >/dev/null 2>&1; then
@@ -175,6 +455,8 @@ else
   (
     export MSYS=winsymlinks:sys
     run_symlink_suite
+    run_strict_symlink_suite
+    run_symlink_rollback_suite
   )
-  printf 'Installer integration passed (auto copy fallback + MSYS winsymlinks:sys symlink path; native NTFS symlinks unavailable).\n'
+  printf 'Installer integration passed (auto copy fallback + MSYS winsymlinks:sys symlink path + strict/drift/rollback; native NTFS symlinks unavailable).\n'
 fi
