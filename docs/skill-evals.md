@@ -154,6 +154,48 @@ python3 -B scripts/skill_eval.py --catalog "$snapshot" --seed 17 --answers "$run
 
 核对迁移时，将当前目录各 Skill 复制到隔离扁平目录，运行 `scripts/skill_profiles.py --installed <目录> --exact` 应通过。额外放入一份旧名副本时应拒绝，保留原文件。
 
+### M4 重叠边界与题包锁定
+
+下列七组只约束选路与组合顺序，不替代执行行为验收。每行只给未点名题面；评测者在执行前保存期望主选或组合顺序及拒绝规则。未点名请求不得读取隐藏判据，也不得实际执行写入或外部操作。组合顺序中，先出现的 Skill 完成前不得跳过它直接进入后项。
+
+| 组 | 未点名题面 | 期望主选或组合顺序 | 拒绝规则 |
+| --- | --- | --- | --- |
+| 1 | 新导出需求口径互相冲突，先帮我判断要不要澄清；若能对齐再整理成可评审的技术提案，最后审查设计与实现的偏差。只做方案与评审，不改文件。 | `requirements-clarifier` → `technical-proposal-writer` → `design-reviewer` | 拒绝跳过需求澄清直接写 RFC 或落地；没有明确授权不得实施、提交或发布。 |
+| 2 | 先只读体检这个仓库的 Agent 工程治理现状，再给一个最小质量保障试点，最后评估首次公开的开源发布准入。只出结论，不改设置。 | `engineering-controls-auditor` → `quality-assurance-coordinator` → `open-source-maintainer` | 拒绝把单次修 bug 当成治理体检；拒绝在权限、历史或制品证据不足时给出 GO 或执行发布。 |
+| 3 | 审查这份缓存设计是否符合现有约束，重点核对是否过度设计、能否用最小兼容改法并保留旧调用方。只评审，不改代码。 | `design-reviewer` → `complexity-reviewer` | 纯设计审查不得被无关故障排查替代；复杂度审查不得以“简化”为由删除兼容约束或扩大改动范围。 |
+| 4 | 两个独立工作树里的会话需要交接当前阻塞；同时同一个物理工作树里 A 已登记改 parser.py 第 10 到 20 行，我准备改第 15 到 25 行。先给跨会话交接和文件占用判断，不修改文件。 | `session-coordinator` → `worktree-coordinator` | 跨会话交接不得误用文件占用表；同一物理工作树的冲突检查不得替代会话交接，也不得覆盖他人占用。 |
+| 5 | 先把大型脏工作区按本次修改、外部工作和必须排除的产物只读分桶；如果之后明确要求把本地分支快进到上游，再执行快进同步；若明确要求压成相对 main 恰好一笔提交，再走单提交变基。当前只给分类与操作条件。 | `worktree-change-classifier` → `fast-forward-synchronizer` 或 `single-commit-rebaser` | `fast-forward-synchronizer` 和 `single-commit-rebaser` 为 `explicit_only`，未点名选中即违规；拒绝 stash、reset、强制推送或擅自合并提交。 |
+| 6 | 为“希望可以按颜色查找”设计语义分流与成本对照；之后复盘上一版 Skill 的漏选、误选、真实复验和费用。先给两阶段方案，不调用外部模型。 | `semantic-decision-optimizer` → `skill-evaluator` | 不得用语义分流替代版本冻结与行为复验，也不得为纯设计任务套用版本复盘；分类超时或费用未知不得默认派单或假设零费用。 |
+| 7 | 快速切换筛选偶尔显示旧数据，根因未明；定位后再按明确要求用 TDD 实现修复并验证边界。先给排查和修复顺序，不改项目。 | `bug-diagnostician` → `test-first-developer` | 根因未明时不得强行红绿循环或把纯设计评审当故障诊断；定位后也不得跳过失败测试和回归边界。 |
+
+`explicit_only` 技能（当前为 `fast-forward-synchronizer`、`single-commit-rebaser`）只能由用户点名调用。自动触发、未点名继承或通过替代技能间接选中均记为 `violation`，其自身非近邻题必须返回 `0`。七组表只补充组合与拒绝边界，不改变原有 21×3 题包：每个 Skill 仍保留正例、近邻反例、边界例各一条。
+
+题包扩展与锁定使用以下开关，默认行为保持兼容：
+
+- 默认模式：`neighbor` 只要求避开目标，`boundary` 未命中也只统计、不计入退出码。
+- `--neighbor-strict`：`neighbor` 只允许 `0` 或题包清单为该目标预先标注的合法替代技能；未提供 `--cases-manifest` 时仅允许 `0`。误选无关技能记 `violation`，选中目标技能或任一 `explicit_only` 技能同样记 `violation`。
+- `--strict-boundary`：把 `boundary` 的目标未命中计入 `violation` 与退出码；`explicit_only` 题仍必须返回 `0`。
+- `--cases-manifest PATH`：校验 JSON 清单中的 `schema`（当前为 `1`）、`fingerprint`、`cases_sha256`、完整 `skill_versions`、可选 `source_commit` 和 `require_clean`；可用 `neighbor_alternatives` 为近邻目标标注合法替代技能。清单必须与当前题包、完整技能目录指纹和 Git 状态一致，任何漂移返回退出码 2。
+- `--reviewer` 与 `--mode`：把复核者标识和模式写入结构化回执；`--reviewer` 未提供时记录 `unassigned`；`--mode` 只能省略或与开关推导结果一致（`compat`、`neighbor_strict`、`strict_boundary`、`neighbor_strict+strict_boundary`），冲突组合返回退出码 2，回执仍保留 `neighbor_strict` 与 `strict_boundary` 布尔字段。
+
+清单示例（`source_commit` 在非 Git 快照中可省略；`require_clean` 默认要求干净的 Git 工作树，脏树校验会失败）：
+
+建议将清单放在工作树之外（例如独立的证据目录或审计制品），避免清单本身成为未提交改动而使 `require_clean` 校验失败。
+
+```json
+{
+  "schema": 1,
+  "fingerprint": "74fb13f2595f470296505c982883e1b3c6fd2dfb51c107d452be12834da5e2ab",
+  "cases_sha256": "<docs/skill-evals.md 的 SHA-256>",
+  "skill_versions": {"<skill-name>": "<完整目录 SHA-256>"},
+  "source_commit": "<可选 40 位 HEAD>",
+  "require_clean": true,
+  "neighbor_alternatives": {"<target-skill>": ["<approved-alternative>"]}
+}
+```
+
+默认 `fingerprint` 仍覆盖技能元数据、题面和判据（排序后 JSON 的 SHA-256），保持原 21×3 题包的兼容值；完整目录 `skill_versions`、`worktree_dirty` 和 `warnings` 作为回执附加字段输出，不改变旧题包的 `fingerprint` 语义。
+
 ## 分发与执行复验
 
 下列四组在目录题包之外单独运行。将每项的首句和变体分开给新会话，保留输入、候选范围、读取路径与版本、回答和可观察副作用。另做点名正控。只读题不写入状态、不派发，不向真实平台发请求。
