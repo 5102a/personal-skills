@@ -52,6 +52,31 @@
 ### 防改闸元门禁（`scripts/meta_gate.py`）
 CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检查 PR 实际提交的差异，拦截新增检查抑制（`noqa` / `type: ignore` / `eslint-disable` 等）、新增测试跳过、测试文件净断言减少，未声明治理意图的受保护门禁路径修改，以及混合普通 Skill 和治理路径的 PR。分区边界见 [`docs/control-partition.md`](control-partition.md)。
 
+### 元门禁 shell 捷径检测的可判定边界
+
+[`scripts/meta_gate.py`](../scripts/meta_gate.py) 对 shell 测试的 `shell_true_colon` / `shell_exit_zero` 与控制流检测属于**语法级 anti-gaming lint**：它对脚本分词并解析控制结构，拦截静态可判定的恒成功捷径。检测不执行脚本，也不构成完整的 Bash 语义建模。
+
+已闭合的覆盖族，均可由当前规则静态判定：
+
+- 此前各轮已闭合的恒真断言写法（限于当前规则能够识别的静态语法形态）；
+- `exit 0` / `return 0`、恒零函数调用，以及经 `builtin`、`command`、`!` 等前缀包装后的同类写法；
+- `&&`、`||`、`;` 连接符与控制节点（`if` / `for` / `while` / `case` / 组合命令）在短路上下文与尾部上下文中的恒成功判定；
+- 续行处理与 heredoc 掩码；
+- 最近一轮复核闭合的四类（评审记录中的 B1–B4）：控制节点连接符与尾上下文、POSIX `case` 模式形态、命令参数结构词、参数关键字吞并。
+
+明确不在覆盖范围内，属于文档化边界而非待办缺口：
+
+- 动态变量取值、`eval`、命令替换与外部二进制的实际语义；
+- 比较前存在副作用的自比较；
+- 不需要完整 Bash 语义建模即可恒成功的形态，例如 `exec true`、常量恒真的 `[[ x == x ]]`、`while true; do break; done`、控制体内简写函数，以及 `true || false`、`[[ x == x ]] && true`、恒成功控制流、`((1)) || false`、`echo ok`、`x=1`（评审记录中的 R1–R4 与 T1–T8）。
+
+因此，**元门禁 rc=0 只表示未命中已知语法级捷径，不能解读为脚本行为的完整安全证明**。继续逐点补充 token 规则预计不会收敛；把控制流整体默认拒绝同样挡不住不含控制流的恒 0 脚本，并会误伤仓库现有真实 shell 测试。
+
+政策与证据要求：
+
+- 仓库现有真实 shell 测试继续保留（如 `tests/test_install.sh` 与各 Skill 下的 `tests/test_*.sh`）。要取得硬保证需另立政策切片：默认拒绝新增 `test_*.sh`，或迁移为 Python 测试，或由维护者显式放行并承担审查责任。该政策不在本提交内实施。
+- 维护者验收 shell 测试改动时，在真实 Git worktree 中运行 `python -B -m unittest discover -s tests`、`python -B scripts/gate.py --strict --jobs 2 --timings`、`python -I -B scripts/skill_contracts.py impact .`、目标版本的 `meta_gate.py` 与 `git diff --check`，并对新增或修改的 shell 测试做人工语义审查与隔离探针（临时目录、隔离 `HOME`），不能只看 lint 绿灯。
+
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
 1. **复用性门槛**：说明能复用的实际场景、已知频率和影响。只有一次反馈时，注明能否独立复现及其他可复用场景。
