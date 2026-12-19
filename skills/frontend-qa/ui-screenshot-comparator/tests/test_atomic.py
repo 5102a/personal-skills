@@ -13,6 +13,8 @@ import cv2
 import numpy as np
 from PIL import Image, ImageCms
 
+from cli_worker import CliWorker
+
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS = SKILL_DIR / "scripts"
@@ -539,11 +541,10 @@ class AtomicMetricTests(unittest.TestCase):
 
 
 class CliCompatibilityTests(unittest.TestCase):
+    worker = CliWorker()
+
     def run_cli(self, *arguments: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, str(SCRIPTS / "compare_ui.py"), *arguments],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-        )
+        return self.worker.run(*arguments)
 
     def test_atomic_complete_force_guard_and_legacy_compatibility(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
