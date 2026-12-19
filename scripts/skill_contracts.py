@@ -59,7 +59,9 @@ def manifest():
     require(not git("status", "--porcelain", "--untracked-files=all", "--", "skills"))
     # A clean index can still hide ignored editor backups or assume-unchanged files.
     # Run the same profile algorithm on the pinned Git tree, without copying client state.
-    snapshot = git("archive", "--format=tar", commit.decode("ascii"), "skills")
+    # Disable EOL rewriting so git archive exports exact committed bytes under core.autocrlf=true.
+    snapshot = git("-c", "core.autocrlf=false", "-c", "core.eol=lf",
+                   "archive", "--format=tar", commit.decode("ascii"), "skills")
     with tempfile.TemporaryDirectory() as directory:
         with tarfile.open(fileobj=io.BytesIO(snapshot)) as archive:
             archive.extractall(directory, members=(m for m in archive if m.isfile()), filter="data")

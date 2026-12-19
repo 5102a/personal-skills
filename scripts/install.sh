@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Symlink skills from skills/<category>/<skill-name>/ into flat local Agent skill directories.
+# Install skills from skills/<category>/<skill-name>/ into flat local Agent skill directories.
+# Uses real directory symlinks by default and falls back to managed copies when symlinks are unavailable.
 # Usage:
 #   ./scripts/install.sh                                      # install all skills to ~/.agents/skills
 #   ./scripts/install.sh --list                               # list available categories and skills
-#   ./scripts/install.sh --dry-run                            # preview link/unlink actions without modifying disk
-#   ./scripts/install.sh --uninstall                          # remove symlinks pointing into this repository only
+#   ./scripts/install.sh --dry-run                            # preview install/uninstall actions without modifying disk
+#   ./scripts/install.sh --uninstall                          # remove repo-owned symlinks or managed copies only
+#   ./scripts/install.sh --mode auto|symlink|copy             # choose auto fallback, strict symlink, or managed copy
 #   ./scripts/install.sh --targets agents,claude,codex        # install/uninstall for multiple clients
 #   ./scripts/install.sh --category git-workflow,writing      # filter by categories
 #   ./scripts/install.sh requirements-clarifier complexity-reviewer                   # filter by skill names
@@ -15,6 +17,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SKILLS_DIR="$REPO_ROOT/skills"
 TARGETS="agents"
 CATEGORIES=""
+MODE="auto"
+MARKER_NAME=".personal-skills-install-source"
 LIST_ONLY=0
 DRY_RUN=0
 UNINSTALL=0
@@ -23,11 +27,27 @@ SELECTED=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --targets)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --targets" >&2
+        exit 1
+      fi
       TARGETS="$2"
       shift 2
       ;;
     --category)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --category" >&2
+        exit 1
+      fi
       CATEGORIES="$2"
+      shift 2
+      ;;
+    --mode)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --mode (expected: auto, symlink, copy)" >&2
+        exit 1
+      fi
+      MODE="$2"
       shift 2
       ;;
     --list)
@@ -43,7 +63,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '3,12p' "$0"
+      sed -n '4,14p' "$0"
       exit 0
       ;;
     *)
@@ -157,6 +177,14 @@ resolve_target_dir() {
 }
 
 # Resolve the entire request before touching even the first client.
+case "$MODE" in
+  auto|symlink|copy) ;;
+  *)
+    echo "Unknown mode: $MODE (expected: auto, symlink, copy)" >&2
+    exit 1
+    ;;
+esac
+
 if [[ -z "$TARGETS" || "$TARGETS" == ,* || "$TARGETS" == *, || "$TARGETS" == *,,* || "$TARGETS" == *$'\n'* ]]; then
   echo "Expected non-empty comma-separated client targets" >&2
   exit 1
@@ -170,6 +198,66 @@ done
 # Git Bash's default ln can copy the source when it cannot create a symlink.
 if [[ ( "$OSTYPE" == cygwin || "$OSTYPE" == msys* ) && " ${MSYS-} " != *" winsymlinks:sys "* ]]; then
   export MSYS=winsymlinks:nativestrict
+fi
+
+read_managed_source() {
+  local dest="$1"
+  local marker="$dest/$MARKER_NAME"
+  if [[ -d "$dest" && ! -L "$dest" && -f "$marker" && ! -L "$marker" ]]; then
+    local content
+    content="$(<"$marker")"
+    content="${content%$'\r'}"
+    [[ -n "$content" && "$content" != *$'\n'* ]] || return 1
+    printf '%s\n' "$content"
+    return 0
+  fi
+  return 1
+}
+
+can_create_symlinks() {
+  local probe_root probe_dir probe_src probe_link link_target
+  probe_root="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
+  probe_dir="$(mktemp -d "$probe_root/skill-install-probe.XXXXXXXX")" || return 1
+  probe_src="$probe_dir/src"
+  probe_link="$probe_dir/link"
+  mkdir -p "$probe_src"
+  if ln -sn "$probe_src" "$probe_link" >/dev/null 2>&1 && [[ -L "$probe_link" ]]; then
+    link_target="$(readlink "$probe_link" || true)"
+    rm -rf -- "$probe_dir"
+    [[ "$link_target" == "$probe_src" ]]
+    return $?
+  fi
+  rm -rf -- "$probe_dir"
+  return 1
+}
+
+copy_skill() {
+  local src="$1"
+  local dest="$2"
+  local parent tmp_dir
+  parent="$(dirname "$dest")"
+  tmp_dir="$(mktemp -d "$parent/.skill-copy.XXXXXXXX")"
+  if ! cp -RP "$src/." "$tmp_dir/" || ! printf '%s\n' "$src" > "$tmp_dir/$MARKER_NAME" || ! mv "$tmp_dir" "$dest"; then
+    rm -rf -- "$tmp_dir"
+    return 1
+  fi
+}
+
+EFFECTIVE_MODE="$MODE"
+if [[ "$UNINSTALL" -eq 0 ]]; then
+  if [[ "$MODE" == "auto" ]]; then
+    if can_create_symlinks; then
+      EFFECTIVE_MODE="symlink"
+    else
+      EFFECTIVE_MODE="copy"
+      echo "[fallback] Symlinks unavailable; using managed copy mode." >&2
+    fi
+  elif [[ "$MODE" == "symlink" ]]; then
+    if ! can_create_symlinks; then
+      echo "Symlink creation is unavailable in this environment; re-run with --mode copy or enable symlink support." >&2
+      exit 1
+    fi
+  fi
 fi
 
 for dest_root in "${DESTINATIONS[@]}"; do
@@ -194,8 +282,19 @@ for dest_root in "${DESTINATIONS[@]}"; do
         else
           echo "[preserve] $dest does not point to the selected skill (-> $current_target); back up or remove manually if intended." >&2
         fi
+      elif current_source="$(read_managed_source "$dest")"; then
+        if [[ "$current_source" == "$expected_src" ]]; then
+          if [[ "$DRY_RUN" -eq 1 ]]; then
+            echo "[dry-run] Would remove managed copy $dest (source -> $current_source)"
+          else
+            rm -rf -- "$dest"
+            echo "Removed managed copy $dest (was -> $current_source)"
+          fi
+        else
+          echo "[preserve] $dest is a managed copy for another skill (-> $current_source); back up or remove manually if intended." >&2
+        fi
       elif [[ -e "$dest" ]]; then
-        echo "[preserve] $dest is not a symlink (regular file/directory); back up or remove manually if intended." >&2
+        echo "[preserve] $dest is not a repo-managed symlink or copy; back up or remove manually if intended." >&2
       else
         echo "[skip] not installed: $dest"
       fi
@@ -213,10 +312,6 @@ for dest_root in "${DESTINATIONS[@]}"; do
     sname="${item#*/}"
     src="$SKILLS_DIR/$item"
     dest="$dest_root/$sname"
-    if [[ -e "$dest" && ! -L "$dest" ]]; then
-      echo "[preserve] $dest already exists and is not a symlink; back it up (e.g. mv \"$dest\" \"${dest}.bak\") before re-running." >&2
-      continue
-    fi
     if [[ -L "$dest" ]]; then
       prev_target="$(readlink "$dest" || true)"
       if [[ "$prev_target" != "$src" ]]; then
@@ -226,11 +321,32 @@ for dest_root in "${DESTINATIONS[@]}"; do
       fi
       continue
     fi
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-      echo "[dry-run] Would link $item -> $dest"
+    if [[ -e "$dest" ]]; then
+      if prev_source="$(read_managed_source "$dest")"; then
+        if [[ "$prev_source" == "$src" && "$EFFECTIVE_MODE" == "copy" ]]; then
+          echo "[skip] already copied: $dest"
+        else
+          echo "[preserve] $dest is already a managed copy from $prev_source; back it up or remove it before re-running." >&2
+        fi
+      else
+        echo "[preserve] $dest already exists and is not a repo-managed symlink or copy; back it up (e.g. mv \"$dest\" \"${dest}.bak\") before re-running." >&2
+      fi
+      continue
+    fi
+    if [[ "$EFFECTIVE_MODE" == "copy" ]]; then
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] Would copy $item -> $dest"
+      else
+        copy_skill "$src" "$dest"
+        echo "Copied $item -> $dest"
+      fi
     else
-      ln -sn "$src" "$dest"
-      echo "Linked $item -> $dest"
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        echo "[dry-run] Would link $item -> $dest"
+      else
+        ln -sn "$src" "$dest"
+        echo "Linked $item -> $dest"
+      fi
     fi
   done
 done
