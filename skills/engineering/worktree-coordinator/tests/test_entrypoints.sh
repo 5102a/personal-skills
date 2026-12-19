@@ -26,3 +26,25 @@ bash "$scripts/agent-collab-release" --session-id owner
 bash "$scripts/agent-collab-claim" --session-id other "file with spaces.txt"
 bash "$scripts/agent-collab-release" --session-id other
 [[ "$(<"file with spaces.txt")" == original ]]
+
+# Regression: a broken WindowsApps-style python3 stub (exit 49) or non-Python-3
+# shim earlier on PATH must fall back to a working Python 3 interpreter.
+fakebin="$fixture/fakebin"
+mkdir -p "$fakebin"
+cat > "$fakebin/python3" <<'EOF'
+#!/usr/bin/env bash
+echo "Python was not found" >&2
+exit 49
+EOF
+chmod +x "$fakebin/python3"
+stub_status="$(PATH="$fakebin:$PATH" bash "$scripts/agent-collab-status")"
+[[ "$stub_status" == *"active_sessions: 0"* || "$stub_status" == *"sessions:"* || -n "$stub_status" ]]
+PATH="$fakebin:$PATH" bash "$scripts/agent-collab-claim" --session-id fallback-owner "file with spaces.txt"
+fallback_owned="$(PATH="$fakebin:$PATH" bash "$scripts/agent-collab-test-preflight" --session-id fallback-owner)"
+[[ "$fallback_owned" == *"attribution: owned-or-clean"* ]]
+PATH="$fakebin:$PATH" bash "$scripts/agent-collab-release" --session-id fallback-owner
+
+# Regression: when no working Python 3 exists on PATH, fail cleanly with 127 (not 49).
+missing_rc=0
+PATH="$fakebin" bash "$scripts/agent-collab-status" >/dev/null 2>&1 || missing_rc=$?
+[[ "$missing_rc" == 127 ]]
