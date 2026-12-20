@@ -193,9 +193,11 @@ personal-skills/
 │   ├── connect-sync.md           # Connect, sync and status CLI
 │   ├── skill-evals.md            # Behavioral evaluation
 │   ├── skills-dedup.md           # Offline ADMIT-02 dedup and reuse kernel
-│   └── skills-learn.md           # Offline experience admission kernel
+│   ├── skills-learn.md           # Offline experience admission kernel
+│   └── skills-routing.md         # Routing snapshots, blind scoring and fault localization
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
+│   ├── skills_routing.py         # Offline routing snapshots, scoring and fault localization
 │   ├── skill_profiles.py         # Profiles and installation checks
 │   ├── benchmark.py              # Paired CLI benchmarks
 │   ├── skills_dedup.py           # Offline ADMIT-02 dedup and reuse kernel
@@ -234,6 +236,8 @@ The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scri
 ## Evaluate behavior
 
 [Evaluation and benchmarks (Chinese)](docs/skill-evals.md) cover blind selection, comparisons without a skill and with two versions, and paired CLI runs. Test in isolation. Score selection, observed loading, and actual behavior separately. Mark unobserved results as unknown.
+
+[Routing snapshots and fault localization (Chinese)](docs/skills-routing.md) describes the offline snapshot manifest, fail-closed blind scoring thresholds, LOOP-01 fault classes and the idempotent false-trigger regression ledger.
 
 - Use `list_active_sessions.sh --read-only` to inspect sessions without reclaiming expired entries.
 - Use `bucket.py REPO` for read-only classification. Uncertain paths remain pending review.

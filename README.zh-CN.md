@@ -193,9 +193,11 @@ personal-skills/
 │   ├── connect-sync.md           # 接入、同步与状态命令
 │   ├── skill-evals.md            # 代表性 Skill 行为评测
 │   ├── skills-dedup.md           # 查重、合并与复用离线内核
-│   └── skills-learn.md           # 体验采集、分流与准入离线内核
+│   ├── skills-learn.md           # 体验采集、分流与准入离线内核
+│   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
+│   ├── skills_routing.py         # 离线选路快照、盲评评分与遗漏定位
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
 │   ├── skills_dedup.py           # ADMIT-02 查重、合并与更新离线内核
@@ -236,6 +238,8 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 ## 验证实际收益
 
 [行为评测与基准](docs/skill-evals.md)给出离线盲评、三组对照和完整 CLI 复测方法。在隔离环境中分别验证选路、实际加载和执行行为。无法观测的项目记未知。
+
+[选路快照与遗漏定位](docs/skills-routing.md)说明离线题包快照、fail-closed 盲评阈值、LOOP-01 六类故障归因与幂等近邻误触发回归台账。
 
 - 只查看会话时，使用 `list_active_sessions.sh --read-only` 避免自动回收过期记录。
 - 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
