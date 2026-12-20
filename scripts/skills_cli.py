@@ -77,8 +77,20 @@ def now_utc():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def strip_windows_extended_prefix(value):
+    text = str(value)
+    if text.startswith("\\\\?\\"):
+        if text[4:8].upper() == "UNC\\":
+            return "\\\\" + text[8:]
+        return text[4:]
+    return text
+
+
 def norm_path(value):
-    return os.path.normcase(os.path.normpath(str(value)))
+    text = str(value)
+    if os.name == "nt":
+        text = strip_windows_extended_prefix(text)
+    return os.path.normcase(os.path.normpath(text))
 
 
 def valid_slug(value):
@@ -110,6 +122,8 @@ def is_link(path):
 
 def read_link_target(path):
     raw = os.readlink(str(path))
+    if os.name == "nt":
+        raw = strip_windows_extended_prefix(raw)
     target = Path(raw)
     if not target.is_absolute():
         target = Path(path).parent / target

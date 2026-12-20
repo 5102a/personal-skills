@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "scripts/skills_cli.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 import skill_profiles
+import skills_cli
 
 SKILL_VERSION = runpy.run_path(
     str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py")
@@ -1146,6 +1147,61 @@ class SkillsCliTest(unittest.TestCase):
             self.assertEqual(data["effective_mode"], "copy")
             self.assertTrue((entry / MARKER).is_file())
         self.assertEqual(SKILL_VERSION(entry)[1], SKILL_VERSION(source_dir)[1])
+
+    def test_norm_path_normalizes_windows_extended_prefixes(self):
+        self.assertEqual(
+            skills_cli.strip_windows_extended_prefix(r"\\?\C:\Temp\Skills\Alpha"),
+            r"C:\Temp\Skills\Alpha",
+        )
+        self.assertEqual(
+            skills_cli.strip_windows_extended_prefix(r"\\?\UNC\server\share\Skills\Alpha"),
+            r"\\server\share\Skills\Alpha",
+        )
+        self.assertEqual(
+            skills_cli.strip_windows_extended_prefix("/tmp/skills/alpha"),
+            "/tmp/skills/alpha",
+        )
+        if os.name == "nt":
+            self.assertEqual(
+                skills_cli.norm_path(r"\\?\C:\Temp\Skills\Alpha"),
+                skills_cli.norm_path(r"C:\Temp\Skills\Alpha"),
+            )
+            self.assertEqual(
+                skills_cli.norm_path(r"\\?\UNC\server\share\Skills\Alpha"),
+                skills_cli.norm_path(r"\\server\share\Skills\Alpha"),
+            )
+            self.assertEqual(
+                skills_cli.norm_path(r"\\?\C:\Temp\Skills\Alpha"),
+                skills_cli.norm_path(r"c:\temp\skills\alpha"),
+            )
+
+    def test_link_entry_is_recognized_as_managed_symlink(self):
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-link", clients=("agents",))
+        entry = dev / "clients/agents/skills/workplace-writer"
+        source_dir = self.source / CATALOG["workplace-writer"]["source"]
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(source_dir), str(entry))
+        else:
+            os.symlink(str(source_dir), str(entry), target_is_directory=True)
+        self.addCleanup(skills_cli.remove_entry, entry)
+        version = SKILL_VERSION(source_dir)[1]
+        status_name, info = skills_cli.entry_status(
+            dev,
+            entry,
+            "clients/agents/skills/workplace-writer",
+            "workplace-writer",
+            {"abs": str(source_dir), "version": version},
+            None,
+        )
+        self.assertEqual(status_name, "symlink_current", info)
+        if os.name == "nt":
+            self.assertFalse(str(skills_cli.read_link_target(entry)).startswith("\\\\?\\"))
+        self.assertEqual(skills_cli.managed_entry_kind(entry, self.source), "symlink")
+        skills_cli.remove_entry(entry)
+        self.assertFalse(entry.exists() or os.path.lexists(str(entry)))
+        self.assertTrue(source_dir.is_dir())
 
     def test_cli_stdio_is_utf8_without_utf8_environment(self):
         environments = {

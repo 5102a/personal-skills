@@ -9,7 +9,7 @@
 - 从 `skills/<category>/<skill>/SKILL.md` 读取 `name`、`description` 与 `disable-model-invocation`（`true` 视为 `explicit_only`），目录名必须与 `name` 一致。
 - 从 `docs/skill-evals.md` 读取每个 Skill 的正例、近邻反例、边界例；缺少题目或解析为空时按输入错误处理。
 - 快照 manifest 固定包含九个字段：`schema`、`source`、`cases_sha256`、`catalog_sha256`、`fingerprint`、`total`、`skill_count`、`distribution`、`skills`。输出与 `--out` 写入前对 manifest 的字符串值统一脱敏（例如含敏感标记的题包文件名与技能名替换为 `[REDACTED]`），为保持固定 schema 不追加 `redaction` 字段。若脱敏后 `skills` 出现重复（两个不同技能名折叠为同一 `[REDACTED]`），在写出前 fail-closed：退出码 2、结构化输入错误、零写出，不生成无法被自身 `--check` 校验的 manifest。
-- `fingerprint` 覆盖全部 Skill 元数据以及全部题目的 `id`、`skill`、`kind`、`request`、`criteria`，按排序紧凑 JSON 计算 SHA-256；`cases_sha256` 覆盖题包原始字节，`catalog_sha256` 覆盖 Skill 元数据。
+- `fingerprint` 覆盖全部 Skill 元数据以及全部题目的 `id`、`skill`、`kind`、`request`、`criteria`，按排序紧凑 JSON 计算 SHA-256；`cases_sha256` 覆盖题包经 LF 换行归一后的字节（`\r\n`/`\r` 统一为 `\n`，仓库通过 `.gitattributes` 固定 `docs/skill-evals.md` 以 LF 检出），`catalog_sha256` 覆盖 Skill 元数据。
 - 默认 `--min-cases 63`：生成快照与 `status` 在当前仓库题包少于 63 题时 fail-closed（退出码 1，`failures` 包含 `count_below_min`）；`--check` 模式以固定清单为准，不使用 `--min-cases` 门槛（该行为由测试钉住），题包完全无法解析时仍按输入错误退出 2。
 - `--check <manifest>` 逐字段比较当前题包与固定清单（`schema` 固定校验为 1，比较 `source`、`fingerprint`、`cases_sha256`、`catalog_sha256`、`total`、`distribution`、`skill_count`、`skills`）；任何题包、目录描述、`source`、题数或分布漂移都返回退出码 1，并在 `reasons` 中以字段名加状态给出差异（如 `source changed`、`distribution changed`，不内联 pinned/current 原值），题数减少时额外给出 `count_decreased`（含整数计数）。比较报告中的 `pinned`、`current` 经统一脱敏，`reasons` 不含原始值；比较模式不写文件。
 - `--out <path>` 采用同目录临时文件加原子替换；输入校验失败时不会写出目标文件。生成快照时标准输出与 `--out` 字节一致；含敏感标记的 `source`/`skills` 在输出和写入中均为 `[REDACTED]`，`--check` 对当前与固定清单应用相同规则。

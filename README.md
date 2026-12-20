@@ -233,7 +233,7 @@ The strict gate checks structure, sensitive patterns, script syntax, CLI smoke t
 
 For private patterns, add one regular expression per line to the ignored file `.gate-denylist.local.txt` at the repository root. The gate reads it locally.
 
-The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scripts/skills_learn.py`) covers synthetic capture, deduplication, general/project routing, handoff, five-criterion admission, marker redaction and export scanning. Run its regression tests with `python3 -B -m unittest discover -s tests -p 'test_skills_learn.py'`. It reads only explicit manifests and never scans real sessions, clients or installations; real-session acceptance remains open.
+The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scripts/skills_learn.py`) covers synthetic capture, deduplication, general/project routing, handoff, five-criterion admission, marker redaction and export scanning. Run its regression tests with `python -B -m unittest discover -s tests -p 'test_skills_learn.py'`. It reads only explicit manifests and never scans real sessions, clients or installations; real-session acceptance remains open.
 
 ## Evaluate behavior
 

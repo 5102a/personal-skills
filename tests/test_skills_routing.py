@@ -257,6 +257,30 @@ class SnapshotTests(unittest.TestCase):
             self.assertTrue(report["drift"])
             self.assertTrue(any("cases_sha256" in reason for reason in report["reasons"]))
 
+    def test_cases_sha256_is_stable_across_lf_and_crlf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            pin = root / "pin.json"
+            lf_bytes = cases.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            cases.write_bytes(lf_bytes)
+            written = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                              "--min-cases", "6", "--out", str(pin), "--json")
+            self.assertEqual(written.returncode, 0, written.stderr)
+            lf_manifest = decode_json(written)
+            cases.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+            self.assertIn(b"\r\n", cases.read_bytes())
+            crlf = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                           "--min-cases", "6", "--json")
+            self.assertEqual(crlf.returncode, 0, crlf.stderr)
+            crlf_manifest = decode_json(crlf)
+            self.assertEqual(crlf_manifest["cases_sha256"], lf_manifest["cases_sha256"])
+            self.assertEqual(crlf_manifest["fingerprint"], lf_manifest["fingerprint"])
+            checked = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                              "--min-cases", "6", "--check", str(pin), "--json")
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            self.assertFalse(decode_json(checked)["drift"])
+
     def test_description_drift_is_detected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

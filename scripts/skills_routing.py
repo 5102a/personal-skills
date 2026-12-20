@@ -377,6 +377,7 @@ def build_deck(catalog_root, cases_path, min_cases=0):
         raise InputError(f"cases file not found: {cases_file.name}")
     try:
         cases_bytes = cases_file.read_bytes()
+        normalized_cases_bytes = cases_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         cases_text = cases_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise InputError(f"cases file is not valid UTF-8: {cases_file.name}") from exc
@@ -429,7 +430,7 @@ def build_deck(catalog_root, cases_path, min_cases=0):
     deck = {
         "schema": SCHEMA,
         "source": cases_file.name,
-        "cases_sha256": hashlib.sha256(cases_bytes).hexdigest(),
+        "cases_sha256": hashlib.sha256(normalized_cases_bytes).hexdigest(),
         "catalog_sha256": catalog_sha256,
         "fingerprint": fingerprint,
         "total": total,
