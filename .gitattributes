@@ -1,2 +1,6 @@
+# Shell scripts must stay LF so bash can run them from any checkout, including
+# Windows clones with core.autocrlf=true (a CRLF script fails with exit 2).
+*.sh text eol=lf
 # Skill versions hash file bytes. Keep text consistent across Git clients.
+# Kept last so it still governs skills/** unchanged (later lines win).
 skills/** text=auto eol=lf
