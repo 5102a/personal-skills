@@ -70,6 +70,8 @@ python -I -B "$dest/scripts/assess.py" .
 
 更新受管副本时先固定已审阅的提交，核对完整目录。在新会话确认启用路径，分别验证点名请求和未点名请求。旧副本留在扫描范围外，验收后再处理。[升级验收步骤](docs/install.md#验收一次升级)
 
+接入、角色隔离、离线对齐、冲突续接与退役可使用项目自带命令，详见[接入与同步命令](docs/connect-sync.md)。
+
 ## 按任务选择
 
 | 当前任务 | 从这里开始 | 何时换入口 |
@@ -188,6 +190,7 @@ personal-skills/
 │   ├── install.md                # 固定版本、跨机安装与恢复
 │   ├── admission-gate.md         # 分类与准入规范
 │   ├── control-partition.md      # 治理边界与风险分级
+│   ├── connect-sync.md           # 接入、同步与状态命令
 │   └── skill-evals.md            # 代表性 Skill 行为评测
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
@@ -195,6 +198,7 @@ personal-skills/
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
+│   ├── skills_cli.py             # 项目内接入、同步与状态 CLI
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
 ├── tests/                       # 门禁与安装器回归测试
 ├── .github/workflows/

@@ -70,6 +70,8 @@ The installer maps `agents`, `claude`, `codex`, and `trae` to `~/.agents/skills`
 
 For a managed update, pin the reviewed commit and verify the whole package. In a fresh session, check the active path, then test an explicit request and an unnamed request separately. Keep the previous copy outside the scan path until the new one works. [Upgrade and verification (Chinese)](docs/install.md#验收一次升级)
 
+For repeatable connect, role isolation, offline catch-up, conflict recovery and retirement, use the project CLI in [connect and sync (Chinese)](docs/connect-sync.md).
+
 ## Choose a workflow
 
 | Task | Start with | When to switch |
@@ -188,6 +190,7 @@ personal-skills/
 │   ├── install.md                # Pinned installs and recovery
 │   ├── admission-gate.md         # Admission requirements
 │   ├── control-partition.md      # Protected paths and risk levels
+│   ├── connect-sync.md           # Connect, sync and status CLI
 │   └── skill-evals.md            # Behavioral evaluation
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
@@ -195,6 +198,7 @@ personal-skills/
 │   ├── benchmark.py              # Paired CLI benchmarks
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
+│   ├── skills_cli.py             # Project connect, sync and status CLI
 │   └── install.sh                # Link all skills, a category, or a selection
 ├── tests/                       # Gate and installer regression tests
 ├── .github/workflows/
