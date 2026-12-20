@@ -39,6 +39,10 @@ ENTRY_FIELDS = {
 }
 LEDGER_FIELDS = {"schema", "batches"}
 BATCH_FIELDS = {"batch_sha256", "marker_digests", "report"}
+LEDGER_REPORT_COUNT_KEYS = (
+    "candidates", "created", "merged", "updated", "kept_separate",
+    "conflicts", "rejected", "duplicate_candidates",
+)
 REDACTED = "[REDACTED]"
 ESTIMATE_BASIS = "synthetic offline estimate only; not measured field savings"
 ESTIMATE_UNIT_MINUTES = 15
@@ -290,7 +294,7 @@ def load_ledger(path):
         "invalid store ledger schema",
     )
     require(isinstance(data["batches"], dict), "invalid store ledger batches")
-    for key, batch in data["batches"].items():
+    for index, (key, batch) in enumerate(sorted(data["batches"].items())):
         require(
             isinstance(key, str) and isinstance(batch, dict) and set(batch) == BATCH_FIELDS,
             "invalid store ledger batch",
@@ -298,10 +302,40 @@ def load_ledger(path):
         require(
             batch["batch_sha256"] == key
             and isinstance(batch["marker_digests"], list)
+            and all(isinstance(item, str) for item in batch["marker_digests"])
             and isinstance(batch["report"], dict),
             "invalid store ledger batch",
         )
+        validate_ledger_report(batch["report"], f"batch {index}")
     return data
+
+
+def validate_ledger_report(report, label):
+    conflicts = report.get("conflicts")
+    require(
+        isinstance(conflicts, list),
+        f"invalid store ledger report conflicts: {label}",
+    )
+    for item in conflicts:
+        require(
+            isinstance(item, dict)
+            and isinstance(item.get("candidate_id"), str)
+            and item["candidate_id"] != "",
+            f"invalid store ledger report conflict: {label}",
+        )
+    reuse = report.get("reuse")
+    require(isinstance(reuse, dict), f"invalid store ledger report reuse: {label}")
+    for key in LEDGER_REPORT_COUNT_KEYS:
+        value = reuse.get(key)
+        require(
+            type(value) is int and value >= 0,
+            f"invalid store ledger report reuse.{key}: {label}",
+        )
+    exit_code = report.get("exit_code")
+    require(
+        type(exit_code) is int and exit_code in (0, 1),
+        f"invalid store ledger report exit_code: {label}",
+    )
 
 
 def empty_ledger():
@@ -356,16 +390,10 @@ def extract_markers_from_data(data):
     return markers
 
 
-def collect_error_markers(args):
-    paths = []
-    input_path = getattr(args, "input", None)
-    if input_path:
-        paths.append(Path(input_path))
-    markers_path = getattr(args, "markers_file", None)
-    if markers_path:
-        paths.append(Path(markers_path))
+def collect_path_markers(paths):
     markers = []
-    for path in paths:
+    for raw_path in paths:
+        path = Path(raw_path)
         try:
             if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
                 continue
@@ -376,6 +404,34 @@ def collect_error_markers(args):
             if marker not in markers:
                 markers.append(marker)
     return markers
+
+
+def collect_error_markers(args):
+    paths = []
+    input_path = getattr(args, "input", None)
+    if input_path:
+        paths.append(input_path)
+    markers_path = getattr(args, "markers_file", None)
+    if markers_path:
+        paths.append(markers_path)
+    return collect_path_markers(paths)
+
+
+def collect_argv_markers(argv):
+    paths = []
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        for flag in ("--input", "--markers-file"):
+            if token == flag and index + 1 < len(argv):
+                paths.append(argv[index + 1])
+                index += 1
+                break
+            if token.startswith(flag + "="):
+                paths.append(token[len(flag) + 1:])
+                break
+        index += 1
+    return collect_path_markers(paths)
 
 
 def redact_message(message, markers):
@@ -1398,12 +1454,14 @@ def main(argv=None):
     configure_standard_streams()
     argv = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in argv
-    error_markers = []
+    error_markers = collect_argv_markers(argv)
     try:
         parser = build_parser()
         args = parser.parse_args(argv)
         as_json = bool(getattr(args, "json", False)) or as_json
-        error_markers = collect_error_markers(args)
+        for marker in collect_error_markers(args):
+            if marker not in error_markers:
+                error_markers.append(marker)
         if args.command == "plan":
             report, code = execute_plan(Path(args.store), Path(args.input))
             output = encode_output(render_report("plan", report, as_json))

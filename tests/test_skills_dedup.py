@@ -730,6 +730,110 @@ class SkillsDedupTest(unittest.TestCase):
         self.assertEqual(replay_result.stdout, conflict_result.stdout)
         self.assertEqual(snapshot_tree(self.store), resolved_tree)
 
+    def test_argparse_error_messages_redact_declared_markers(self):
+        marker = read_json(FIXTURES / "markers.json")[0]
+        manifest_payload = read_json(FIXTURES / "seed_manifest.json")
+        manifest_payload["sensitive_markers"] = [marker]
+        manifest = write_json(self.tmp / "argparse_markers_manifest.json", manifest_payload)
+        unknown = f"--extra-{marker}"
+        cases = {
+            "separate": ["apply", "--store", self.store, "--input", manifest, unknown, "--json"],
+            "equals": ["apply", "--store", self.store, f"--input={manifest}", unknown, "--json"],
+            "unknown_before_input": ["apply", "--store", self.store, unknown, "--input", manifest, "--json"],
+        }
+        for label, args in cases.items():
+            with self.subTest(case=label):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                payload = json.loads(result.stdout)
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["error"]["code"], 2)
+                self.assertIn("usage error", payload["error"]["message"])
+                self.assertIn("[REDACTED]", payload["error"]["message"])
+                self.assertTrue(result.stderr.startswith("error:"))
+                self.assertIn("[REDACTED]", result.stderr)
+                self.assertNotIn(marker, (result.stdout + result.stderr).lower())
+                self.assertFalse(self.store.exists())
+
+        markers_case = self.cli(
+            "scan", "--dir", FIXTURES / "scan_clean",
+            "--markers-file", FIXTURES / "markers.json", unknown, "--json",
+        )
+        self.assertEqual(markers_case.returncode, 2, markers_case.stderr or markers_case.stdout)
+        markers_payload = json.loads(markers_case.stdout)
+        self.assertEqual(markers_payload["error"]["code"], 2)
+        self.assertIn("[REDACTED]", markers_payload["error"]["message"])
+        self.assertNotIn(marker, (markers_case.stdout + markers_case.stderr).lower())
+
+        ordinary = self.cli("apply", "--store", self.store, "--input", manifest, "--bogus", "--json")
+        self.assertEqual(ordinary.returncode, 2, ordinary.stderr or ordinary.stdout)
+        ordinary_payload = json.loads(ordinary.stdout)
+        self.assertIn("--bogus", ordinary_payload["error"]["message"])
+        self.assertNotIn("[REDACTED]", ordinary_payload["error"]["message"])
+        self.assertTrue(ordinary.stderr.startswith("error:"))
+        self.assertFalse(self.store.exists())
+
+    def test_corrupted_ledger_report_shape_returns_structured_error(self):
+        self.seed()
+        ledger_path = self.store / "ledger.json"
+        valid_ledger = read_json(ledger_path)
+        batch_key = next(iter(valid_ledger["batches"]))
+
+        def conflicts_string(ledger):
+            ledger["batches"][batch_key]["report"]["conflicts"] = "broken"
+
+        def conflicts_int_item(ledger):
+            ledger["batches"][batch_key]["report"]["conflicts"] = [123]
+
+        def conflict_missing_candidate(ledger):
+            ledger["batches"][batch_key]["report"]["conflicts"] = [{"target": "log-analyzer"}]
+
+        def reuse_candidates_string(ledger):
+            ledger["batches"][batch_key]["report"]["reuse"]["candidates"] = "x"
+
+        def reuse_missing_key(ledger):
+            del ledger["batches"][batch_key]["report"]["reuse"]["merged"]
+
+        def missing_batch_field(ledger):
+            del ledger["batches"][batch_key]["marker_digests"]
+
+        cases = {
+            "conflicts_string": conflicts_string,
+            "conflicts_int_item": conflicts_int_item,
+            "conflict_missing_candidate": conflict_missing_candidate,
+            "reuse_candidates_string": reuse_candidates_string,
+            "reuse_missing_key": reuse_missing_key,
+            "missing_batch_field": missing_batch_field,
+        }
+        for label, mutate in cases.items():
+            with self.subTest(case=label):
+                ledger = copy.deepcopy(valid_ledger)
+                mutate(ledger)
+                write_json(ledger_path, ledger)
+                before = snapshot_tree(self.store)
+                result = self.cli("status", "--store", self.store, "--json")
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                payload = json.loads(result.stdout)
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["error"]["code"], 2)
+                self.assertIn("invalid store ledger", payload["error"]["message"])
+                self.assertTrue(result.stderr.startswith("error:"))
+                self.assertNotIn("Traceback", result.stderr + result.stdout)
+                self.assertEqual(snapshot_tree(self.store), before)
+
+        ledger = copy.deepcopy(valid_ledger)
+        conflicts_string(ledger)
+        write_json(ledger_path, ledger)
+        human = self.cli("status", "--store", self.store)
+        self.assertEqual(human.returncode, 2, human.stderr or human.stdout)
+        self.assertEqual(human.stdout, "")
+        self.assertTrue(human.stderr.startswith("error:"))
+        self.assertNotIn("Traceback", human.stderr)
+
+        write_json(ledger_path, valid_ledger)
+        restored, _ = self.run_json(["status", "--store", self.store], 0)
+        self.assertTrue(restored["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

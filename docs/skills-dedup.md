@@ -106,7 +106,7 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 - 标记命中候选 `id`/`name` 时拒绝该候选（`rejected_privacy`），输出中只保留脱敏标识与标记的 SHA-256 摘要。
 - 账本与报告只记录 `marker_digests`（SHA-256），不保存标记明文。
 - 写入前对序列化后的条目与报告做二次扫描；若仍命中任一标记，则 fail-closed 返回退出码 `2` 且零写入，错误信息不回显标记原文。
--- 校验与用法错误消息在写出到标准错误与 `--json` 错误对象之前，也会按已解析的 `sensitive_markers` 脱敏（例如未知字段名中的标记替换为 `[REDACTED]`），不回显标记明文；未知字段值、错误类型等也不回显。
+- 校验与用法错误消息在写出到标准错误与 `--json` 错误对象之前，会按 `sensitive_markers` 脱敏（例如未知字段名或 argparse 未识别参数中的标记替换为 `[REDACTED]`），不回显标记明文；未知字段值、错误类型等也不回显。argparse 解析失败发生在完整参数解析之前，`main` 会先从原始 argv 中尽力预扫描 `--input`/`--markers-file`（支持 `--flag PATH` 与 `--flag=PATH`）并读取其中已声明的标记用于脱敏；若路径缺失、不可读、超过 1 MiB、JSON 非法或标记声明无法解析，则只能按成功提取到的标记脱敏（此时 argparse 错误只回显命令行 token，不读取或回显文件内容）。
 - `scan --dir DIR --markers-file FILE` 只读扫描目录内文件，命中项只返回相对路径与 `marker_sha256`，不回显标记原文。标记文件可为字符串数组或含 `sensitive_markers` 的对象，且必须至少包含一个非空字符串标记（空数组、`{"sensitive_markers": []}` 或缺少 `sensitive_markers` 的对象均以退出码 `2` 拒绝）；对象中的其他多余字段被忽略。
 
 ## 报告与状态数据形状
@@ -114,6 +114,8 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 `plan`/`apply --json` 顶层字段：`schema`、`mode`（`plan`/`apply`）、`ok`、`exit_code`、`batch_sha256`、`marker_digests`、`decisions`、`conflicts`、`rejections`、`catalog_diff`、`reuse`、`state_sha256`。每条决策含 `candidate_id`、`name`、`decision`、`target`、`reasons`、`separated_by`、`aliases_added`、`sources_added`、`examples_added`、`steps_added`、`triggers_added`、`behavior_added`、`dependencies_added`。冲突记录含 `candidate_id`、`name`、`target`、`reason`、`differences` 与脱敏候选快照。
 
 `status --json` 顶层字段：`schema`、`ok`、`entries`、`conflicts`（附 `batch_sha256`）、`reuse`、`state_sha256`、`ledger_sha256`。
+
+`status`/`apply` 读取 `ledger.json` 时会校验批次字段与报告内部形状：`conflicts` 必须为含非空字符串 `candidate_id` 的对象数组，`reuse` 的 8 个计数必须为非负整数，`exit_code` 必须为 `0` 或 `1`，`marker_digests` 必须为字符串数组；任一形状损坏均按损坏 store 返回结构化退出码 `2`（stderr 以 `error:` 开头，`--json` 输出 `{schema,ok:false,error:{code:2,message}}`，无 traceback、无写入），不会抛出未捕获异常。
 
 `scan --json` 顶层字段：`schema`、`ok`、`clean`、`markers_checked`、`scanned_files`、`matches`（`path`、`marker_sha256`）。
 
@@ -127,8 +129,8 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 | 扩充已有步骤候选 | `updated_extension`，保留原步骤原文并追加新步骤，记录前后差异 | `test_admit02_synonym_homonym_extension_end_to_end` |
 | 两次执行不重复建条目 | 批次账本重放，条目/账本/状态/报告字节稳定；同 manifest 冲突重放保留历史 | `test_idempotent_second_apply_replays_and_keeps_bytes`、`test_conflict_resolved_plan_but_same_manifest_replay_keeps_history` |
 | 前后目录对照与能力未丢失 | `catalog_diff` 与 `capabilities_preserved`；负向覆盖步骤缺失/乱序、范围/触发条件/行为/依赖/旧例/名称/别名丢失与条目删除 | `test_admit02_synonym_homonym_extension_end_to_end`、`test_conflict_preserves_differences_and_existing_entry`、`test_capability_loss_negative_diff_detection` |
-| 敏感标记不进入共享内容 | 脱敏、标识拒绝、写入前二次扫描、`scan` 子命令、校验错误消息脱敏 | `test_privacy_redaction_rejection_and_scan`、`test_privacy_residual_scan_fails_closed_without_writing`、`test_validation_error_messages_redact_unknown_field_markers` |
-| 校验错误零写入与结构化错误 | 退出码 `2` + `error:` + `--json` 错误对象；1 MiB 上限与 markers 非空约束 | `test_validation_errors_exit_two_and_zero_writes`、`test_input_contract_limits_and_markers` |
+| 敏感标记不进入共享内容 | 脱敏、标识拒绝、写入前二次扫描、`scan` 子命令、校验/用法错误消息脱敏（含 argparse 预扫描） | `test_privacy_redaction_rejection_and_scan`、`test_privacy_residual_scan_fails_closed_without_writing`、`test_validation_error_messages_redact_unknown_field_markers`、`test_argparse_error_messages_redact_declared_markers` |
+| 校验错误零写入与结构化错误 | 退出码 `2` + `error:` + `--json` 错误对象；1 MiB 上限与 markers 非空约束；损坏 ledger 内部形状校验无 traceback | `test_validation_errors_exit_two_and_zero_writes`、`test_input_contract_limits_and_markers`、`test_corrupted_ledger_report_shape_returns_structured_error` |
 | 非 UTF-8 环境输出 | 默认/gbk/cp1252 环境下 UTF-8 输出、emoji 输入 rc=0 且可解析 | `test_unicode_output_under_non_utf8_environments` |
 | 确定性 | 与候选顺序无关、跨 store 字节一致 | `test_deterministic_across_candidate_order_and_stores` |
 
@@ -137,6 +139,7 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 - 红（首轮测试先行，脚本尚未创建）：`python -B -m unittest discover -s tests -p 'test_skills_dedup.py'` → 退出码 `1`，`Ran 11 tests`，`FAILED (failures=11, errors=6)`，首因 `can't open file 'scripts/skills_dedup.py'`。
 - 绿（首轮实现后）：`Ran 11 tests`，`OK`，退出码 `0`。
 - 第 2 轮补充 M1/M2/M3/m1–m4 回归后全量：`Ran 16 tests`，`OK`，退出码 `0`（含无 `PYTHONUTF8`/`PYTHONIOENCODING` 环境与 `gbk`/`cp1252` 子进程环境）；仓库外 `git archive HEAD` 副本上的 `diff_entry_pair` 能力丢失变异、错误消息脱敏变异与 UTF-8 输出变异均被测试杀死（详见当轮修复回执）。
+- 第 3 轮补充 G1/G2 回归后全量：`Ran 18 tests`，`OK`，退出码 `0`（含无 `PYTHONUTF8`/`PYTHONIOENCODING` 环境）；仓库外 `git archive HEAD` 副本上的 argparse 预扫描脱敏变异与 ledger 报告形状校验变异均被测试杀死（详见当轮修复回执）。
 
 ## 诚实缺口
 
