@@ -25,6 +25,7 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 - `2`：输入校验错误或用法错误（JSON、schema、未知字段、非法名称、重复候选 id、缺失或损坏的 store、缺失文件、未知参数等）。此时**零写入**：不创建 store、不修改条目、不写账本与报告；标准错误以 `error:` 开头。带 `--json` 时（包括 argparse 用法错误）标准输出给出 `{"schema":1,"ok":false,"error":{"code":2,"message":"..."}}`。
 - `--help` 退出 `0`。
 - 非 `--json` 模式输出确定性人读摘要（决策列表、计数与 state 摘要）。
+- 标准输出与标准错误始终以 UTF-8 字节写出，不受 Windows 控制台代码页或 `PYTHONIOENCODING`（如 `gbk`/`cp1252`）影响；`apply` 在写入 store 与报告之前先完成输出序列化与 UTF-8 编码，避免“已写盘后编码失败”。
 
 ## 输入 manifest 数据形状
 
@@ -41,6 +42,9 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 | `dependencies` | 否 | 字符串数组，默认 `[]` |
 | `examples` | 否 | `[{"id","ref"}]`，候选内 `id` 唯一；旧例引用随条目保留 |
 | `source` | 否 | 对象，仅允许 `agent`、`project`、`kind`；作为来源记录脱敏保存 |
+
+- 所有 JSON 输入文件（manifest、markers 文件、store 条目与账本）单文件上限为 1 MiB；超过上限以退出码 `2` 拒绝且零写入。
+- manifest 的 `sensitive_markers` 可为空数组（默认 `[]`，表示不启用脱敏）；非空时每项必须为非空字符串且不得重复。
 
 未知字段、空字符串、重复 JSON 键、重复候选 id 均以退出码 `2` 拒绝且零写入。
 
@@ -75,14 +79,15 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 - `apply` 先把批次摘要与 `ledger.json` 对照：已应用过的批次直接按账本中的报告原样重放，不重写条目、不追加步骤/来源/旧例、不修改账本；标准输出与首次执行字节一致。
 - 同一批输入第二次执行后，`entries/*.json`、`ledger.json` 与 `status --json` 均字节稳定。
 - `plan` 只读预览，不创建或修改 store；它不读取重放记录，按当前 store 重新预测。
+- `batch_sha256` 只由脱敏候选与标记摘要决定，不包含 store 当前状态。解决冲突后，同一 manifest 的 `plan` 会按当前 store 重新预测（可能返回可合并），但用同一 manifest 再次 `apply` 仍按账本返回历史冲突报告与退出码；要生成新批次，需提交候选内容/`id`/标记发生变化的 manifest（或使用新的 store）。
 
 ### 前后目录对照
 
 `plan`/`apply` 报告包含 `catalog_diff`：
 
 - `before` / `after`：按条目 id 列出名称、触发条件、实际行为、步骤、依赖、别名、旧例 id 与来源计数；
-- `entries`：逐条目 `change`（`created`/`updated`/`unchanged`/`removed`）、`preserved`、`lost` 与字段级新增差异（`scope_added`、`triggers_added`、`behavior_added`、`steps_added`、`dependencies_added`、`aliases_added`、`examples_added`、`sources_added`、`name_changed`）；
-- `capabilities_preserved`：逐条核对原有名称、范围、触发条件、行为、步骤顺序、依赖与旧例引用是否全部保留；正常流程应恒为 `true`。
+- `entries`：逐条目 `change`（`created`/`updated`/`unchanged`/`removed`）、`preserved`、`lost` 与字段级新增差异（`scope_added`、`triggers_added`、`behavior_added`、`steps_added`、`dependencies_added`、`aliases_added`、`examples_added`、`sources_added`、`name_changed`）；存在任何字段新增或丢失时 `change` 为 `updated`；
+- `capabilities_preserved`：逐条核对原有名称、范围、触发条件、行为、步骤顺序、依赖、别名（`alias:<alias>`）与旧例引用（`example:<id>`）是否全部保留；丢失项写入 `lost`（如 `step:<步骤>`、`steps_order`、`scope.conditions:<值>`、`trigger:<值>`、`behavior:<值>`、`dependency:<值>`、`alias:<值>`、`example:<id>`、`name:<旧名称>`），正常流程应恒为 `true`。
 
 ### 复用记录与离线估算
 
@@ -90,7 +95,7 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 
 - `candidates`、`created`、`merged`（`merged_synonym` + `merged_duplicate`）、`updated`、`kept_separate`、`conflicts`、`rejected`；
 - `duplicate_candidates = merged + updated`（被既有条目吸收、未新建条目的候选数）；`duplicate_rate = duplicate_candidates / candidates`（无候选时为 `0.0`）；
-- `old_example_refs` 与 `examples_retained`：保留的旧例引用 id 与总数；
+-- `old_example_refs` 与 `examples_retained`：目录保留的全部旧例引用 id（含本轮新增旧例）与总数；
 - `offline_rework_estimate`：以每吸收 1 个重复候选折算 15 分钟的**离线合成估算**，`basis` 明确标注 `synthetic offline estimate only; not measured field savings`。它不是现场收益、不是真实复用人次或工时测量。
 
 `status` 聚合所有批次的复用计数并重新计算总重复率；`entries` 每项附带 `fingerprint`（名称、范围、触发条件、行为、步骤、依赖、别名与旧例的规范化哈希），`state_sha256` 为条目集合哈希，`ledger_sha256` 为账本哈希。
@@ -101,7 +106,8 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 - 标记命中候选 `id`/`name` 时拒绝该候选（`rejected_privacy`），输出中只保留脱敏标识与标记的 SHA-256 摘要。
 - 账本与报告只记录 `marker_digests`（SHA-256），不保存标记明文。
 - 写入前对序列化后的条目与报告做二次扫描；若仍命中任一标记，则 fail-closed 返回退出码 `2` 且零写入，错误信息不回显标记原文。
-- `scan --dir DIR --markers-file FILE` 只读扫描目录内文件，命中项只返回相对路径与 `marker_sha256`，不回显标记原文；标记文件可为字符串数组或含 `sensitive_markers` 的对象。
+-- 校验与用法错误消息在写出到标准错误与 `--json` 错误对象之前，也会按已解析的 `sensitive_markers` 脱敏（例如未知字段名中的标记替换为 `[REDACTED]`），不回显标记明文；未知字段值、错误类型等也不回显。
+- `scan --dir DIR --markers-file FILE` 只读扫描目录内文件，命中项只返回相对路径与 `marker_sha256`，不回显标记原文。标记文件可为字符串数组或含 `sensitive_markers` 的对象，且必须至少包含一个非空字符串标记（空数组、`{"sensitive_markers": []}` 或缺少 `sensitive_markers` 的对象均以退出码 `2` 拒绝）；对象中的其他多余字段被忽略。
 
 ## 报告与状态数据形状
 
@@ -119,16 +125,18 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 | 同名异义候选（范围不相交） | `kept_separate`，按适用范围保留两个条目 | `test_admit02_synonym_homonym_extension_end_to_end` |
 | 同名异义候选（范围重叠冲突） | `conflict_preserved`，保留差异与冲突记录，既有条目不变，退出码 `1` | `test_conflict_preserves_differences_and_existing_entry` |
 | 扩充已有步骤候选 | `updated_extension`，保留原步骤原文并追加新步骤，记录前后差异 | `test_admit02_synonym_homonym_extension_end_to_end` |
-| 两次执行不重复建条目 | 批次账本重放，条目/账本/状态/报告字节稳定 | `test_idempotent_second_apply_replays_and_keeps_bytes` |
-| 前后目录对照与能力未丢失 | `catalog_diff` 与 `capabilities_preserved` | `test_admit02_synonym_homonym_extension_end_to_end`、`test_conflict_preserves_differences_and_existing_entry` |
-| 敏感标记不进入共享内容 | 脱敏、标识拒绝、写入前二次扫描、`scan` 子命令 | `test_privacy_redaction_rejection_and_scan`、`test_privacy_residual_scan_fails_closed_without_writing` |
-| 校验错误零写入与结构化错误 | 退出码 `2` + `error:` + `--json` 错误对象 | `test_validation_errors_exit_two_and_zero_writes` |
+| 两次执行不重复建条目 | 批次账本重放，条目/账本/状态/报告字节稳定；同 manifest 冲突重放保留历史 | `test_idempotent_second_apply_replays_and_keeps_bytes`、`test_conflict_resolved_plan_but_same_manifest_replay_keeps_history` |
+| 前后目录对照与能力未丢失 | `catalog_diff` 与 `capabilities_preserved`；负向覆盖步骤缺失/乱序、范围/触发条件/行为/依赖/旧例/名称/别名丢失与条目删除 | `test_admit02_synonym_homonym_extension_end_to_end`、`test_conflict_preserves_differences_and_existing_entry`、`test_capability_loss_negative_diff_detection` |
+| 敏感标记不进入共享内容 | 脱敏、标识拒绝、写入前二次扫描、`scan` 子命令、校验错误消息脱敏 | `test_privacy_redaction_rejection_and_scan`、`test_privacy_residual_scan_fails_closed_without_writing`、`test_validation_error_messages_redact_unknown_field_markers` |
+| 校验错误零写入与结构化错误 | 退出码 `2` + `error:` + `--json` 错误对象；1 MiB 上限与 markers 非空约束 | `test_validation_errors_exit_two_and_zero_writes`、`test_input_contract_limits_and_markers` |
+| 非 UTF-8 环境输出 | 默认/gbk/cp1252 环境下 UTF-8 输出、emoji 输入 rc=0 且可解析 | `test_unicode_output_under_non_utf8_environments` |
 | 确定性 | 与候选顺序无关、跨 store 字节一致 | `test_deterministic_across_candidate_order_and_stores` |
 
 ## 红绿证据（本地实跑）
 
-- 红（测试先行，脚本尚未创建）：`python -B -m unittest discover -s tests -p 'test_skills_dedup.py'` → 退出码 `1`，`Ran 11 tests`，`FAILED (failures=11, errors=6)`，首因 `can't open file 'scripts/skills_dedup.py'`。
-- 绿（实现后）：`python -B -m unittest discover -s tests -p 'test_skills_dedup.py'` → 退出码 `0`，`Ran 11 tests`，`OK`。
+- 红（首轮测试先行，脚本尚未创建）：`python -B -m unittest discover -s tests -p 'test_skills_dedup.py'` → 退出码 `1`，`Ran 11 tests`，`FAILED (failures=11, errors=6)`，首因 `can't open file 'scripts/skills_dedup.py'`。
+- 绿（首轮实现后）：`Ran 11 tests`，`OK`，退出码 `0`。
+- 第 2 轮补充 M1/M2/M3/m1–m4 回归后全量：`Ran 16 tests`，`OK`，退出码 `0`（含无 `PYTHONUTF8`/`PYTHONIOENCODING` 环境与 `gbk`/`cp1252` 子进程环境）；仓库外 `git archive HEAD` 副本上的 `diff_entry_pair` 能力丢失变异、错误消息脱敏变异与 UTF-8 输出变异均被测试杀死（详见当轮修复回执）。
 
 ## 诚实缺口
 

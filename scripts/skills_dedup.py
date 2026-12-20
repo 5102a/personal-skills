@@ -63,6 +63,33 @@ def pretty_json(value):
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
+def configure_standard_streams():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="strict")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+def write_bytes(stream, data):
+    buffer = getattr(stream, "buffer", None)
+    if buffer is not None:
+        buffer.write(data)
+        buffer.flush()
+        return
+    stream.write(data.decode("utf-8", errors="replace"))
+    stream.flush()
+
+
+def encode_output(text):
+    try:
+        return text.encode("utf-8")
+    except UnicodeError:
+        raise DedupError("output could not be encoded as UTF-8") from None
+
+
 def sha256_text(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -311,6 +338,51 @@ def compile_marker_pattern(markers):
 def scan_text_for_markers(text, markers):
     pattern = compile_marker_pattern(markers)
     return pattern is not None and pattern.search(text) is not None
+
+
+def extract_markers_from_data(data):
+    if isinstance(data, list):
+        values = data
+    elif isinstance(data, dict) and isinstance(data.get("sensitive_markers"), list):
+        values = data["sensitive_markers"]
+    else:
+        values = []
+    markers = []
+    for item in values:
+        if isinstance(item, str) and item.strip() != "":
+            marker = item.strip()
+            if marker not in markers:
+                markers.append(marker)
+    return markers
+
+
+def collect_error_markers(args):
+    paths = []
+    input_path = getattr(args, "input", None)
+    if input_path:
+        paths.append(Path(input_path))
+    markers_path = getattr(args, "markers_file", None)
+    if markers_path:
+        paths.append(Path(markers_path))
+    markers = []
+    for path in paths:
+        try:
+            if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+                continue
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            continue
+        for marker in extract_markers_from_data(data):
+            if marker not in markers:
+                markers.append(marker)
+    return markers
+
+
+def redact_message(message, markers):
+    pattern = compile_marker_pattern(markers)
+    if pattern is None:
+        return message
+    return pattern.sub(REDACTED, message)
 
 
 def sanitize_candidate(candidate, markers, pattern):
@@ -912,6 +984,7 @@ def diff_entry_pair(before, after):
         ("triggers", "trigger"),
         ("behavior", "behavior"),
         ("dependencies", "dependency"),
+        ("aliases", "alias"),
     ):
         after_values = {normalize_text(item) for item in after[field]}
         for item in before[field]:
@@ -933,7 +1006,7 @@ def diff_entry_pair(before, after):
     for example in before["examples"]:
         if after_examples.get(example["id"]) != example["ref"]:
             lost.append(f"example:{example['id']}")
-    change = "updated" if diff_changed(diff) else "unchanged"
+    change = "updated" if (diff_changed(diff) or lost) else "unchanged"
     return {
         "id": after["id"],
         "change": change,
@@ -1084,7 +1157,7 @@ def write_store(store, entries, ledger, batch_sha256, marker_digests, report):
     write_if_changed(store / "ledger.json", pretty_json(ledger))
 
 
-def execute_apply(store, manifest_path, report_path):
+def execute_apply(store, manifest_path, report_path, as_json):
     markers, candidates = load_manifest(manifest_path)
     store = Path(store)
     entries, ledger = load_store(store, allow_missing=True)
@@ -1095,9 +1168,10 @@ def execute_apply(store, manifest_path, report_path):
     existing_batch = ledger["batches"].get(batch_sha256)
     if existing_batch is not None:
         report = existing_batch["report"]
+        output = encode_output(render_report("apply", report, as_json))
         if report_path is not None:
             write_if_changed(report_path, pretty_json(report))
-        return report, report["exit_code"]
+        return output, report["exit_code"]
     before = copy.deepcopy(entries)
     after, decisions, conflicts, rejections = plan_batch(entries, records, batch_sha256)
     diff = diff_catalogs(before, after)
@@ -1118,10 +1192,11 @@ def execute_apply(store, manifest_path, report_path):
         "state_sha256": entries_sha256(after),
     }
     ensure_output_privacy(after, report, markers)
+    output = encode_output(render_report("apply", report, as_json))
     write_store(store, after, ledger, batch_sha256, marker_digests, report)
     if report_path is not None:
         write_if_changed(report_path, pretty_json(report))
-    return report, exit_code
+    return output, exit_code
 
 
 def execute_status(store):
@@ -1264,6 +1339,16 @@ def format_scan(report):
     return "\n".join(lines) + "\n"
 
 
+def render_report(command, report, as_json):
+    if as_json:
+        return pretty_json(report)
+    if command in ("plan", "apply"):
+        return format_plan_apply(report)
+    if command == "status":
+        return format_status(report)
+    return format_scan(report)
+
+
 class DedupArgumentParser(argparse.ArgumentParser):
     def error(self, message):
         raise DedupError(f"usage error: {message}")
@@ -1299,42 +1384,47 @@ def build_parser():
 
 
 def emit_error(message, as_json):
-    print(f"error: {message}", file=sys.stderr)
+    write_bytes(sys.stderr, f"error: {message}\n".encode("utf-8", errors="replace"))
     if as_json:
-        sys.stdout.write(pretty_json({
+        payload = pretty_json({
             "schema": SCHEMA,
             "ok": False,
             "error": {"code": 2, "message": message},
-        }))
+        })
+        write_bytes(sys.stdout, payload.encode("utf-8", errors="replace"))
 
 
 def main(argv=None):
+    configure_standard_streams()
     argv = list(sys.argv[1:] if argv is None else argv)
     as_json = "--json" in argv
+    error_markers = []
     try:
         parser = build_parser()
         args = parser.parse_args(argv)
         as_json = bool(getattr(args, "json", False)) or as_json
+        error_markers = collect_error_markers(args)
         if args.command == "plan":
             report, code = execute_plan(Path(args.store), Path(args.input))
-            output = pretty_json(report) if as_json else format_plan_apply(report)
+            output = encode_output(render_report("plan", report, as_json))
         elif args.command == "apply":
             report_path = Path(args.report) if args.report else None
-            report, code = execute_apply(Path(args.store), Path(args.input), report_path)
-            output = pretty_json(report) if as_json else format_plan_apply(report)
+            output, code = execute_apply(
+                Path(args.store), Path(args.input), report_path, as_json
+            )
         elif args.command == "status":
             report, code = execute_status(Path(args.store))
-            output = pretty_json(report) if as_json else format_status(report)
+            output = encode_output(render_report("status", report, as_json))
         else:
             report, code = execute_scan(Path(args.dir), Path(args.markers_file))
-            output = pretty_json(report) if as_json else format_scan(report)
-        sys.stdout.write(output)
+            output = encode_output(render_report("scan", report, as_json))
+        write_bytes(sys.stdout, output)
         return code
     except DedupError as exc:
-        emit_error(str(exc), as_json)
+        emit_error(redact_message(str(exc), error_markers), as_json)
         return 2
     except (OSError, UnicodeError) as exc:
-        emit_error(f"input or store error: {exc}", as_json)
+        emit_error(redact_message(f"input or store error: {exc}", error_markers), as_json)
         return 2
 
 

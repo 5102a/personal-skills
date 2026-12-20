@@ -1,15 +1,35 @@
+import copy
 import hashlib
+import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 
+sys.dont_write_bytecode = True
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "skills_dedup.py"
 FIXTURES = ROOT / "tests" / "fixtures" / "skills_dedup"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def child_env(**overrides):
+    env = os.environ.copy()
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    env.update(overrides)
+    return env
+
+
+def load_dedup_module():
+    spec = importlib.util.spec_from_file_location("skills_dedup_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def read_json(path):
@@ -45,15 +65,20 @@ class SkillsDedupTest(unittest.TestCase):
         self.tmp = Path(temp.name)
         self.store = self.tmp / "store"
 
-    def cli(self, *args):
-        return subprocess.run(
+    def cli(self, *args, env=None):
+        completed = subprocess.run(
             [sys.executable, "-B", str(SCRIPT), *[str(arg) for arg in args]],
             cwd=ROOT,
             capture_output=True,
-            text=True,
-            encoding="utf-8",
             timeout=30,
             creationflags=NO_WINDOW,
+            env=env if env is not None else child_env(),
+        )
+        return subprocess.CompletedProcess(
+            completed.args,
+            completed.returncode,
+            completed.stdout.decode("utf-8"),
+            completed.stderr.decode("utf-8"),
         )
 
     def run_json(self, args, code):
@@ -441,6 +466,269 @@ class SkillsDedupTest(unittest.TestCase):
                        "--input", FIXTURES / "admit02_manifest.json",
                        "--report", report_path], 0)
         self.assertEqual(report_path.read_bytes(), before)
+
+    def test_validation_error_messages_redact_unknown_field_markers(self):
+        marker = read_json(FIXTURES / "markers.json")[0]
+        base_candidate = {
+            "id": "cand-probe",
+            "name": "probe-skill",
+            "scope": {"conditions": ["合成条件"], "projects": [], "roles": []},
+            "triggers": ["合成触发"],
+            "behavior": ["合成行为"],
+            "steps": ["合成步骤"],
+            "dependencies": [],
+            "examples": [],
+            "source": {"agent": "agent-probe"},
+        }
+        unknown_key = f"extra-{marker}"
+        cases = {}
+        manifest_unknown = {
+            "schema": 1,
+            "sensitive_markers": [marker],
+            "candidates": [base_candidate],
+        }
+        manifest_unknown[unknown_key] = "x"
+        cases["manifest"] = manifest_unknown
+
+        candidate_unknown = copy.deepcopy(base_candidate)
+        candidate_unknown[unknown_key] = "x"
+        cases["candidate"] = {
+            "schema": 1,
+            "sensitive_markers": [marker],
+            "candidates": [candidate_unknown],
+        }
+
+        scope_unknown = copy.deepcopy(base_candidate)
+        scope_unknown["scope"][unknown_key] = ["x"]
+        cases["scope"] = {
+            "schema": 1,
+            "sensitive_markers": [marker],
+            "candidates": [scope_unknown],
+        }
+
+        source_unknown = copy.deepcopy(base_candidate)
+        source_unknown["source"][unknown_key] = "x"
+        cases["source"] = {
+            "schema": 1,
+            "sensitive_markers": [marker],
+            "candidates": [source_unknown],
+        }
+
+        for label, payload in cases.items():
+            with self.subTest(probe=label, store="fresh"):
+                manifest = write_json(self.tmp / f"probe-{label}.json", payload)
+                store = self.tmp / f"probe-store-{label}"
+                result = self.cli("apply", "--store", store, "--input", manifest, "--json")
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                error_payload = json.loads(result.stdout)
+                self.assertEqual(error_payload["error"]["code"], 2)
+                self.assertIn("[REDACTED]", error_payload["error"]["message"])
+                self.assertTrue(result.stderr.startswith("error:"))
+                self.assertNotIn(marker, (result.stdout + result.stderr).lower())
+                self.assertFalse(store.exists())
+
+        self.seed()
+        before = snapshot_tree(self.store)
+        for label, payload in cases.items():
+            with self.subTest(probe=label, store="seeded"):
+                manifest = write_json(self.tmp / f"probe-seeded-{label}.json", payload)
+                result = self.cli("apply", "--store", self.store, "--input", manifest, "--json")
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                self.assertNotIn(marker, (result.stdout + result.stderr).lower())
+                self.assertEqual(snapshot_tree(self.store), before)
+
+    def test_unicode_output_under_non_utf8_environments(self):
+        manifest = write_json(self.tmp / "unicode_manifest.json", {
+            "schema": 1,
+            "sensitive_markers": [],
+            "candidates": [{
+                "id": "cand-unicode-output",
+                "name": "unicode-output",
+                "scope": {"conditions": ["合成条件 🚀"], "projects": [], "roles": []},
+                "triggers": ["发布 🚀 通知"],
+                "behavior": ["生成 📝 摘要"],
+                "steps": ["读取 🚀 日志", "输出 📝 摘要"],
+                "dependencies": ["dep-😀"],
+                "examples": [{"id": "example-🚀", "ref": "synthetic/🚀/example"}],
+            }],
+        })
+        environments = {
+            "default": child_env(),
+            "gbk": child_env(PYTHONIOENCODING="gbk"),
+            "cp1252": child_env(PYTHONIOENCODING="cp1252"),
+        }
+        for label, env in environments.items():
+            with self.subTest(env=label):
+                store = self.tmp / f"store-{label}"
+                first = self.cli("apply", "--store", store, "--input", manifest, "--json", env=env)
+                self.assertEqual(first.returncode, 0, first.stderr or first.stdout)
+                report = json.loads(first.stdout)
+                self.assertTrue(report["ok"])
+                entries = {
+                    path.stem: read_json(path)
+                    for path in sorted((store / "entries").glob("*.json"))
+                }
+                entry = entries["unicode-output"]
+                self.assertIn("🚀", entry["triggers"][0])
+                self.assertEqual(entry["steps"], ["读取 🚀 日志", "输出 📝 摘要"])
+                tree = snapshot_tree(store)
+                second = self.cli("apply", "--store", store, "--input", manifest, "--json", env=env)
+                self.assertEqual(second.returncode, 0, second.stderr or second.stdout)
+                self.assertEqual(second.stdout, first.stdout)
+                self.assertEqual(snapshot_tree(store), tree)
+                status = self.cli("status", "--store", store, "--json", env=env)
+                self.assertEqual(status.returncode, 0, status.stderr or status.stdout)
+                status_payload = json.loads(status.stdout)
+                self.assertEqual(len(status_payload["entries"]), 1)
+                human = self.cli("status", "--store", store, env=env)
+                self.assertEqual(human.returncode, 0, human.stderr or human.stdout)
+                self.assertIn("entries: 1", human.stdout)
+
+    def test_capability_loss_negative_diff_detection(self):
+        module = load_dedup_module()
+        self.seed()
+        base = self.entries()["browser-profile-checker"]
+        entry_id = base["id"]
+        before = copy.deepcopy(base)
+
+        def mutated(**updates):
+            after = copy.deepcopy(before)
+            for key, value in updates.items():
+                after[key] = value
+            return after
+
+        cases = {}
+        cases["steps_missing"] = (mutated(steps=before["steps"][:-1]), f"step:{before['steps'][-1]}")
+        reordered_steps = [before["steps"][1], before["steps"][0], *before["steps"][2:]]
+        cases["steps_reordered"] = (mutated(steps=reordered_steps), "steps_order")
+        cases["scope_missing"] = (
+            mutated(scope={**before["scope"], "conditions": []}),
+            f"scope.conditions:{before['scope']['conditions'][0]}",
+        )
+        cases["triggers_missing"] = (
+            mutated(triggers=before["triggers"][1:]),
+            f"trigger:{before['triggers'][0]}",
+        )
+        cases["behavior_missing"] = (
+            mutated(behavior=before["behavior"][1:]),
+            f"behavior:{before['behavior'][0]}",
+        )
+        cases["dependencies_missing"] = (
+            mutated(dependencies=before["dependencies"][1:]),
+            f"dependency:{before['dependencies'][0]}",
+        )
+        cases["examples_missing"] = (
+            mutated(examples=before["examples"][1:]),
+            f"example:{before['examples'][0]['id']}",
+        )
+        changed_examples = copy.deepcopy(before["examples"])
+        changed_examples[0]["ref"] = "synthetic/old-example/browser-changed"
+        cases["examples_changed"] = (
+            mutated(examples=changed_examples),
+            f"example:{before['examples'][0]['id']}",
+        )
+        cases["name_changed"] = (mutated(name="renamed-browser-checker"), f"name:{before['name']}")
+
+        alias_before = copy.deepcopy(before)
+        alias_before["aliases"] = ["legacy-browser-alias"]
+        alias_after = copy.deepcopy(alias_before)
+        alias_after["aliases"] = []
+        alias_diff = module.diff_entry_pair(alias_before, alias_after)
+        self.assertFalse(alias_diff["preserved"])
+        self.assertEqual(alias_diff["lost"], ["alias:legacy-browser-alias"])
+        self.assertEqual(alias_diff["change"], "updated")
+        self.assertFalse(
+            module.diff_catalogs({entry_id: alias_before}, {entry_id: alias_after})["capabilities_preserved"]
+        )
+
+        for label, (after, expected_lost) in cases.items():
+            with self.subTest(case=label):
+                diff = module.diff_entry_pair(before, after)
+                self.assertFalse(diff["preserved"])
+                self.assertIn(expected_lost, diff["lost"])
+                self.assertEqual(diff["change"], "updated")
+                catalogs = module.diff_catalogs({entry_id: before}, {entry_id: after})
+                self.assertFalse(catalogs["capabilities_preserved"])
+                self.assertEqual(catalogs["entries"][0]["id"], entry_id)
+                self.assertFalse(catalogs["entries"][0]["preserved"])
+                self.assertIn(expected_lost, catalogs["entries"][0]["lost"])
+
+        identical = module.diff_entry_pair(before, copy.deepcopy(before))
+        self.assertTrue(identical["preserved"])
+        self.assertEqual(identical["lost"], [])
+        self.assertEqual(identical["change"], "unchanged")
+        self.assertTrue(
+            module.diff_catalogs({entry_id: before}, {entry_id: copy.deepcopy(before)})["capabilities_preserved"]
+        )
+
+        removed = module.diff_catalogs({entry_id: before}, {})
+        self.assertFalse(removed["capabilities_preserved"])
+        self.assertEqual(removed["entries"][0]["change"], "removed")
+        self.assertFalse(removed["entries"][0]["preserved"])
+        self.assertEqual(removed["entries"][0]["lost"], ["entry"])
+
+    def test_input_contract_limits_and_markers(self):
+        manifest = read_json(FIXTURES / "seed_manifest.json")
+        manifest["sensitive_markers"] = []
+        empty_markers_manifest = write_json(self.tmp / "empty_markers_manifest.json", manifest)
+        self.run_json(["apply", "--store", self.store, "--input", empty_markers_manifest], 0)
+
+        empty_list = write_json(self.tmp / "markers_empty_list.json", [])
+        empty_object = write_json(self.tmp / "markers_empty_object.json", {"sensitive_markers": []})
+        for markers_file in (empty_list, empty_object):
+            with self.subTest(markers=markers_file.name):
+                result = self.cli("scan", "--dir", FIXTURES / "scan_clean",
+                                  "--markers-file", markers_file, "--json")
+                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                self.assertEqual(json.loads(result.stdout)["error"]["code"], 2)
+                self.assertTrue(result.stderr.startswith("error:"))
+
+        marker = read_json(FIXTURES / "markers.json")[0]
+        extra_markers = write_json(self.tmp / "markers_extra.json", {
+            "sensitive_markers": [marker],
+            "ignored_extra": "x",
+        })
+        clean, _ = self.run_json(["scan", "--dir", FIXTURES / "scan_clean",
+                                  "--markers-file", extra_markers], 0)
+        self.assertTrue(clean["clean"])
+        self.assertEqual(clean["markers_checked"], 1)
+
+        oversized = read_json(FIXTURES / "seed_manifest.json")
+        oversized["candidates"][0]["behavior"] = ["x" * (1024 * 1024 + 100)]
+        oversized_path = self.tmp / "oversized_manifest.json"
+        oversized_path.write_text(json.dumps(oversized, ensure_ascii=False), encoding="utf-8")
+        oversized_store = self.tmp / "oversized-store"
+        result = self.cli("apply", "--store", oversized_store,
+                          "--input", oversized_path, "--json")
+        self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["error"]["code"], 2)
+        self.assertIn("exceeds 1 MiB", payload["error"]["message"])
+        self.assertFalse(oversized_store.exists())
+
+    def test_conflict_resolved_plan_but_same_manifest_replay_keeps_history(self):
+        self.seed()
+        conflict_report, conflict_result = self.run_json(
+            ["apply", "--store", self.store, "--input", FIXTURES / "conflict_manifest.json"], 1)
+        self.assertEqual(conflict_report["conflicts"][0]["reason"], "same_name_overlapping_scope")
+        conflict_manifest = read_json(FIXTURES / "conflict_manifest.json")
+        candidate = conflict_manifest["candidates"][0]
+        entry_path = self.store / "entries" / "log-analyzer.json"
+        entry = read_json(entry_path)
+        entry["behavior"] = copy.deepcopy(candidate["behavior"])
+        entry["steps"] = copy.deepcopy(candidate["steps"])
+        entry_path.write_text(json.dumps(entry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        resolved_tree = snapshot_tree(self.store)
+        plan, _ = self.run_json(["plan", "--store", self.store,
+                                 "--input", FIXTURES / "conflict_manifest.json"], 0)
+        decision = self.decisions_by_id(plan)["cand-log-analyzer-conflict"]
+        self.assertEqual(decision["decision"], "merged_duplicate")
+        self.assertEqual(decision["target"], "log-analyzer")
+        replay, replay_result = self.run_json(
+            ["apply", "--store", self.store, "--input", FIXTURES / "conflict_manifest.json"], 1)
+        self.assertEqual(replay, conflict_report)
+        self.assertEqual(replay_result.stdout, conflict_result.stdout)
+        self.assertEqual(snapshot_tree(self.store), resolved_tree)
 
 
 if __name__ == "__main__":
