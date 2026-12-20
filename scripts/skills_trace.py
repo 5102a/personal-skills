@@ -1,0 +1,1394 @@
+#!/usr/bin/env python3
+"""Offline cross-device skill trace merge, timeline and metric recomputation."""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import sys
+
+SCHEMA = 1
+PENDING_REASONS = ("low_frequency", "not_rechecked", "insufficient_window", "deferred")
+CATEGORY_KEYS = (
+    "correct_use",
+    "missed_selection",
+    "not_installed",
+    "load_failure",
+    "wrong_selection_not_executed",
+    "misuse",
+    "not_applicable_unused",
+    "unobservable",
+    "unknown_applicability",
+)
+ALIAS_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+SKILL_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+VERSION_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,79}$")
+EVENT_REQUIRED = (
+    "event_id",
+    "device",
+    "client",
+    "agent",
+    "role",
+    "project",
+    "task",
+    "attempt",
+    "skill",
+    "skill_version",
+    "time",
+    "trigger",
+    "auto_eligible",
+    "manual_only",
+    "applicability",
+    "applicability_criteria",
+    "discovery",
+    "load",
+    "execution",
+    "observability",
+    "failure_stage",
+    "rework_rounds",
+    "interventions",
+    "elapsed_ms",
+    "tokens",
+    "acceptance",
+    "actions",
+    "artifacts",
+)
+EVENT_OPTIONAL = (
+    "record_type",
+    "schema",
+    "parent_event",
+    "parent_task",
+    "skill_source",
+    "unobservable_reason",
+    "scope_changed",
+    "candidates",
+    "selection_reason",
+)
+EVENT_ALLOWED = set(EVENT_REQUIRED) | set(EVENT_OPTIONAL)
+ENTRY_ALLOWED = {
+    "record_type",
+    "schema",
+    "entry_id",
+    "device",
+    "client",
+    "role",
+    "skill",
+    "target_version",
+    "runtime_version",
+    "status",
+    "time",
+    "reason",
+}
+IMPROVEMENT_ALLOWED = {
+    "record_type",
+    "schema",
+    "improvement_id",
+    "skill",
+    "version",
+    "status",
+    "pending_reason",
+    "recurrence_count",
+    "observation_hours",
+    "time",
+}
+FILTER_KEYS = ("skill", "device", "client", "role", "project", "version", "task")
+
+
+class TraceError(ValueError):
+    """Raised when trace input or report options are invalid."""
+
+
+def require_mapping(record, label):
+    if not isinstance(record, dict):
+        raise TraceError(f"{label}: expected a JSON object")
+    return record
+
+
+def validate_alias(value, label, *, skill=False):
+    pattern = SKILL_RE if skill else ALIAS_RE
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise TraceError(f"{label}: expected an anonymized alias")
+    return value
+
+
+def validate_version(value, label):
+    if not isinstance(value, str) or not VERSION_RE.fullmatch(value):
+        raise TraceError(f"{label}: expected an anonymized version identifier")
+    return value
+
+
+def validate_enum(value, label, choices):
+    if not isinstance(value, str) or value not in choices:
+        raise TraceError(f"{label}: expected one of {', '.join(choices)}")
+    return value
+
+
+def validate_bool(value, label):
+    if type(value) is not bool:
+        raise TraceError(f"{label}: expected a boolean")
+    return value
+
+
+def validate_int(value, label, minimum=0):
+    if type(value) is not int or value < minimum:
+        raise TraceError(f"{label}: expected an integer >= {minimum}")
+    return value
+
+
+def validate_number(value, label, minimum=0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TraceError(f"{label}: expected a number >= {minimum}")
+    if value != value or value in (float("inf"), float("-inf")) or value < minimum:
+        raise TraceError(f"{label}: expected a number >= {minimum}")
+    return value
+
+
+def parse_timestamp(value, label):
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            moment = datetime.fromisoformat(value.strip())
+        except ValueError as exc:
+            raise TraceError(f"{label}: invalid ISO 8601 time: {value!r}") from exc
+    else:
+        raise TraceError(f"{label}: expected an ISO 8601 time string")
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise TraceError(f"{label}: time must include a timezone offset")
+    return moment.astimezone(timezone.utc)
+
+
+def format_timestamp(moment):
+    if moment is None:
+        return None
+    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def validate_string_list(value, label):
+    if not isinstance(value, list):
+        raise TraceError(f"{label}: expected a list of strings")
+    cleaned = []
+    for index, item in enumerate(value, 1):
+        if not isinstance(item, str) or not item.strip() or len(item) > 200:
+            raise TraceError(f"{label}[{index}]: expected a non-empty string")
+        cleaned.append(item)
+    return cleaned
+
+
+def validate_alias_list(value, label):
+    if not isinstance(value, list):
+        raise TraceError(f"{label}: expected a list of anonymized aliases")
+    return [validate_alias(item, f"{label}[{index}]") for index, item in enumerate(value, 1)]
+
+
+def validate_tokens(value, label):
+    if not isinstance(value, dict):
+        raise TraceError(f"{label}: expected an object with input and output token counts")
+    unknown = sorted(set(value) - {"input", "output"})
+    if unknown:
+        raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
+    for field in ("input", "output"):
+        if field not in value:
+            raise TraceError(f"{label}: missing field {field!r}")
+    return {
+        "input": validate_int(value["input"], f"{label}.input", 0),
+        "output": validate_int(value["output"], f"{label}.output", 0),
+    }
+
+
+def check_schema(record, label):
+    schema = record.get("schema", SCHEMA)
+    if type(schema) is not int or schema != SCHEMA:
+        raise TraceError(f"{label}: schema must be {SCHEMA}")
+
+
+def check_required(record, required, label):
+    for field in required:
+        if field not in record:
+            raise TraceError(f"{label}: missing field {field!r}")
+
+
+def check_allowed(record, allowed, label):
+    unknown = sorted(set(record) - allowed)
+    if unknown:
+        raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
+
+
+def validate_event(raw):
+    require_mapping(raw, "event")
+    label = f"event {raw.get('event_id', '?')}"
+    check_allowed(raw, EVENT_ALLOWED, label)
+    if raw.get("record_type", "event") != "event":
+        raise TraceError(f"{label}: record_type must be event")
+    check_schema(raw, label)
+    check_required(raw, EVENT_REQUIRED, label)
+    record = {
+        "record_type": "event",
+        "event_id": validate_alias(raw["event_id"], f"{label}.event_id"),
+        "device": validate_alias(raw["device"], f"{label}.device"),
+        "client": validate_alias(raw["client"], f"{label}.client"),
+        "agent": validate_alias(raw["agent"], f"{label}.agent"),
+        "role": validate_alias(raw["role"], f"{label}.role"),
+        "project": validate_alias(raw["project"], f"{label}.project"),
+        "task": validate_alias(raw["task"], f"{label}.task"),
+        "attempt": validate_int(raw["attempt"], f"{label}.attempt", 1),
+        "skill": validate_alias(raw["skill"], f"{label}.skill", skill=True),
+        "skill_version": validate_version(raw["skill_version"], f"{label}.skill_version"),
+        "time": format_timestamp(parse_timestamp(raw["time"], f"{label}.time")),
+        "trigger": validate_enum(raw["trigger"], f"{label}.trigger", ("auto", "explicit", "none", "unknown")),
+        "auto_eligible": validate_bool(raw["auto_eligible"], f"{label}.auto_eligible"),
+        "manual_only": validate_bool(raw["manual_only"], f"{label}.manual_only"),
+        "applicability": validate_enum(
+            raw["applicability"], f"{label}.applicability", ("applicable", "not_applicable", "unknown")
+        ),
+        "applicability_criteria": raw["applicability_criteria"],
+        "discovery": validate_enum(
+            raw["discovery"], f"{label}.discovery", ("found", "not_found", "not_installed", "unknown")
+        ),
+        "load": validate_enum(raw["load"], f"{label}.load", ("loaded", "not_loaded", "failed", "unknown")),
+        "execution": validate_enum(
+            raw["execution"], f"{label}.execution", ("executed", "read_only", "not_executed", "unknown")
+        ),
+        "observability": validate_enum(
+            raw["observability"], f"{label}.observability", ("observable", "unobservable")
+        ),
+        "failure_stage": validate_enum(
+            raw["failure_stage"],
+            f"{label}.failure_stage",
+            ("none", "discovery", "selection", "load", "execution", "acceptance", "environment"),
+        ),
+        "rework_rounds": validate_int(raw["rework_rounds"], f"{label}.rework_rounds", 0),
+        "interventions": validate_int(raw["interventions"], f"{label}.interventions", 0),
+        "elapsed_ms": validate_number(raw["elapsed_ms"], f"{label}.elapsed_ms", 0),
+        "tokens": validate_tokens(raw["tokens"], f"{label}.tokens"),
+        "acceptance": validate_enum(raw["acceptance"], f"{label}.acceptance", ("pass", "fail", "unknown")),
+        "actions": validate_string_list(raw["actions"], f"{label}.actions"),
+        "artifacts": validate_string_list(raw["artifacts"], f"{label}.artifacts"),
+        "parent_event": None,
+        "parent_task": None,
+        "skill_source": None,
+        "unobservable_reason": None,
+        "scope_changed": validate_bool(raw.get("scope_changed", False), f"{label}.scope_changed"),
+        "candidates": validate_alias_list(raw.get("candidates", []), f"{label}.candidates"),
+        "selection_reason": "",
+    }
+    criteria = raw["applicability_criteria"]
+    if not isinstance(criteria, str) or not criteria.strip():
+        raise TraceError(f"{label}.applicability_criteria: expected a non-empty string")
+    record["applicability_criteria"] = criteria.strip()
+    for field in ("parent_event", "parent_task"):
+        value = raw.get(field)
+        if value is not None:
+            record[field] = validate_alias(value, f"{label}.{field}")
+    skill_source = raw.get("skill_source")
+    if skill_source is not None:
+        record["skill_source"] = validate_alias(skill_source, f"{label}.skill_source")
+    reason = raw.get("unobservable_reason")
+    if reason is not None:
+        record["unobservable_reason"] = validate_alias(reason, f"{label}.unobservable_reason")
+    selection_reason = raw.get("selection_reason", "")
+    if not isinstance(selection_reason, str) or len(selection_reason) > 300:
+        raise TraceError(f"{label}.selection_reason: expected a string up to 300 characters")
+    record["selection_reason"] = selection_reason
+    record["_dt"] = parse_timestamp(record["time"], f"{label}.time")
+    return record
+
+
+def validate_entry(raw):
+    require_mapping(raw, "entry")
+    label = f"entry {raw.get('entry_id', '?')}"
+    check_allowed(raw, ENTRY_ALLOWED, label)
+    if raw.get("record_type") != "entry":
+        raise TraceError(f"{label}: record_type must be entry")
+    check_schema(raw, label)
+    check_required(raw, ("entry_id", "device", "client", "role", "skill", "target_version", "status", "time"), label)
+    target_version = validate_version(raw["target_version"], f"{label}.target_version")
+    status = validate_enum(
+        raw["status"], f"{label}.status", ("effective", "offline", "pending_reload", "unobservable", "outdated")
+    )
+    runtime_version = raw.get("runtime_version")
+    if runtime_version is not None:
+        runtime_version = validate_version(runtime_version, f"{label}.runtime_version")
+    if status == "effective":
+        if runtime_version is None:
+            raise TraceError(f"{label}: runtime_version is required for effective status")
+        if runtime_version != target_version:
+            raise TraceError(f"{label}: runtime_version must match target_version for effective status")
+    if status == "outdated":
+        if runtime_version is None:
+            raise TraceError(f"{label}: runtime_version is required for outdated status")
+        if runtime_version == target_version:
+            raise TraceError(f"{label}: runtime_version must differ from target_version for outdated status")
+    reason = raw.get("reason")
+    if reason is not None:
+        if not isinstance(reason, str) or not reason.strip() or len(reason) > 200:
+            raise TraceError(f"{label}.reason: expected a non-empty string")
+        reason = reason.strip()
+    moment = parse_timestamp(raw["time"], f"{label}.time")
+    return {
+        "record_type": "entry",
+        "entry_id": validate_alias(raw["entry_id"], f"{label}.entry_id"),
+        "device": validate_alias(raw["device"], f"{label}.device"),
+        "client": validate_alias(raw["client"], f"{label}.client"),
+        "role": validate_alias(raw["role"], f"{label}.role"),
+        "skill": validate_alias(raw["skill"], f"{label}.skill", skill=True),
+        "target_version": target_version,
+        "runtime_version": runtime_version,
+        "status": status,
+        "time": format_timestamp(moment),
+        "reason": reason,
+        "_dt": moment,
+    }
+
+
+def validate_improvement(raw):
+    require_mapping(raw, "improvement")
+    label = f"improvement {raw.get('improvement_id', '?')}"
+    check_allowed(raw, IMPROVEMENT_ALLOWED, label)
+    if raw.get("record_type") != "improvement":
+        raise TraceError(f"{label}: record_type must be improvement")
+    check_schema(raw, label)
+    check_required(raw, ("improvement_id", "status", "time"), label)
+    status = validate_enum(
+        raw["status"], f"{label}.status", ("passed", "failed", "pending", "not_applicable")
+    )
+    pending_reason = raw.get("pending_reason")
+    if status == "pending":
+        if pending_reason is None:
+            raise TraceError(f"{label}: pending_reason is required when status is pending")
+        pending_reason = validate_enum(pending_reason, f"{label}.pending_reason", PENDING_REASONS)
+    elif pending_reason is not None:
+        raise TraceError(f"{label}: pending_reason is only valid when status is pending")
+    skill = raw.get("skill")
+    if skill is not None:
+        skill = validate_alias(skill, f"{label}.skill", skill=True)
+    version = raw.get("version")
+    if version is not None:
+        version = validate_version(version, f"{label}.version")
+    moment = parse_timestamp(raw["time"], f"{label}.time")
+    return {
+        "record_type": "improvement",
+        "improvement_id": validate_alias(raw["improvement_id"], f"{label}.improvement_id"),
+        "skill": skill,
+        "version": version,
+        "status": status,
+        "pending_reason": pending_reason,
+        "recurrence_count": validate_int(raw.get("recurrence_count", 0), f"{label}.recurrence_count", 0),
+        "observation_hours": validate_number(raw.get("observation_hours", 0), f"{label}.observation_hours", 0),
+        "time": format_timestamp(moment),
+        "_dt": moment,
+    }
+
+
+def canonical(record):
+    clean = {key: value for key, value in record.items() if not key.startswith("_")}
+    return json.dumps(clean, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+def expand_document(data, label):
+    if isinstance(data, list):
+        items = []
+        for index, item in enumerate(data, 1):
+            if not isinstance(item, dict):
+                raise TraceError(f"{label}[{index}]: expected a JSON object")
+            items.append(item)
+        return items
+    if not isinstance(data, dict):
+        raise TraceError(f"{label}: expected a JSON object or array")
+    if "record_type" in data or any(key in data for key in ("event_id", "entry_id", "improvement_id")):
+        return [data]
+    envelope_keys = {"schema", "events", "entries", "improvements", "records"}
+    unknown = sorted(set(data) - envelope_keys)
+    if unknown:
+        raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
+    if not any(key in data for key in ("events", "entries", "improvements", "records")):
+        raise TraceError(f"{label}: expected trace records or an envelope")
+    schema = data.get("schema", SCHEMA)
+    if type(schema) is not int or schema != SCHEMA:
+        raise TraceError(f"{label}: schema must be {SCHEMA}")
+    items = []
+    for key, record_type in (("events", "event"), ("entries", "entry"), ("improvements", "improvement")):
+        values = data.get(key, [])
+        if not isinstance(values, list):
+            raise TraceError(f"{label}.{key}: expected a JSON array")
+        for index, item in enumerate(values, 1):
+            if not isinstance(item, dict):
+                raise TraceError(f"{label}.{key}[{index}]: expected a JSON object")
+            copy = dict(item)
+            copy.setdefault("record_type", record_type)
+            items.append(copy)
+    records = data.get("records", [])
+    if not isinstance(records, list):
+        raise TraceError(f"{label}.records: expected a JSON array")
+    for index, item in enumerate(records, 1):
+        if not isinstance(item, dict):
+            raise TraceError(f"{label}.records[{index}]: expected a JSON object")
+        items.append(item)
+    return items
+
+
+def load_files(paths):
+    records = []
+    for raw_path in paths:
+        path = Path(raw_path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as exc:
+            raise TraceError(f"{path}: {exc}") from exc
+        stripped = text.strip()
+        if not stripped:
+            continue
+        try:
+            data = json.loads(stripped)
+        except json.JSONDecodeError:
+            data = None
+        if data is not None:
+            records.extend(expand_document(data, str(path)))
+            continue
+        for lineno, line in enumerate(text.splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise TraceError(f"{path}:{lineno}: invalid JSON: {exc.msg}") from exc
+            records.extend(expand_document(item, f"{path}:{lineno}"))
+    return records
+
+
+def prepare(records):
+    if not isinstance(records, (list, tuple)):
+        raise TraceError("records must be a list")
+    events_by_id = {}
+    entries_by_id = {}
+    improvements = {}
+    duplicate_events = 0
+    duplicate_entries = 0
+    duplicate_improvements = 0
+    for index, raw in enumerate(records, 1):
+        if not isinstance(raw, dict):
+            raise TraceError(f"record {index}: expected a JSON object")
+        record_type = raw.get("record_type", "event")
+        if record_type == "event":
+            event = validate_event(raw)
+            event_id = event["event_id"]
+            existing = events_by_id.get(event_id)
+            if existing is None:
+                events_by_id[event_id] = event
+            elif canonical(existing) == canonical(event):
+                duplicate_events += 1
+            else:
+                raise TraceError(f"event {event_id}: conflicting duplicate event_id")
+        elif record_type == "entry":
+            entry = validate_entry(raw)
+            entry_id = entry["entry_id"]
+            existing = entries_by_id.get(entry_id)
+            if existing is None:
+                entries_by_id[entry_id] = entry
+            elif canonical(existing) == canonical(entry):
+                duplicate_entries += 1
+            else:
+                raise TraceError(f"entry {entry_id}: conflicting duplicate entry_id")
+        elif record_type == "improvement":
+            improvement = validate_improvement(raw)
+            improvement_id = improvement["improvement_id"]
+            existing = improvements.get(improvement_id)
+            if existing is None:
+                improvements[improvement_id] = improvement
+            elif canonical(existing) == canonical(improvement):
+                duplicate_improvements += 1
+            elif existing["_dt"] == improvement["_dt"]:
+                raise TraceError(f"improvement {improvement_id}: conflicting records at the same time")
+            elif improvement["_dt"] > existing["_dt"]:
+                improvements[improvement_id] = improvement
+        else:
+            raise TraceError(f"record {index}: record_type must be event, entry or improvement")
+    events = sorted(
+        events_by_id.values(),
+        key=lambda item: (item["skill"], item["task"], item["attempt"], item["_dt"], item["event_id"]),
+    )
+    seen_attempts = set()
+    annotations = {}
+    for event in events:
+        attempt_key = (event["skill"], event["task"], event["attempt"])
+        if attempt_key in seen_attempts:
+            raise TraceError(
+                f"duplicate attempt observation for skill {event['skill']!r}, "
+                f"task {event['task']!r}, attempt {event['attempt']}"
+            )
+        seen_attempts.add(attempt_key)
+        task_key = (event["skill"], event["task"])
+        signature = (
+            event["applicability"],
+            event["applicability_criteria"],
+            event["auto_eligible"],
+            event["manual_only"],
+        )
+        existing_signature = annotations.get(task_key)
+        if existing_signature is None:
+            annotations[task_key] = signature
+        elif existing_signature != signature:
+            raise TraceError(
+                f"conflicting task annotations for skill {event['skill']!r}, task {event['task']!r}: "
+                "applicability, applicability_criteria, auto_eligible and manual_only must agree"
+            )
+    grouped_entries = {}
+    for entry in sorted(entries_by_id.values(), key=lambda item: (item["_dt"], item["entry_id"])):
+        entry_key = (entry["device"], entry["client"], entry["role"], entry["skill"])
+        existing = grouped_entries.get(entry_key)
+        if existing is not None and existing["_dt"] == entry["_dt"]:
+            raise TraceError(f"entry key {entry_key}: conflicting checks at the same time")
+        grouped_entries[entry_key] = entry
+    latest_entries = sorted(
+        grouped_entries.values(), key=lambda item: (item["device"], item["client"], item["role"], item["skill"])
+    )
+    latest_improvements = sorted(improvements.values(), key=lambda item: item["improvement_id"])
+    stats = {
+        "records_read": len(records),
+        "events": len(events),
+        "duplicate_events": duplicate_events,
+        "entries": len(entries_by_id),
+        "duplicate_entries": duplicate_entries,
+        "entries_latest": len(latest_entries),
+        "improvements": len(latest_improvements),
+        "duplicate_improvements": duplicate_improvements,
+    }
+    return {
+        "events": events,
+        "entries": latest_entries,
+        "improvements": latest_improvements,
+        "stats": stats,
+    }
+
+
+def normalize_filters(filters):
+    if filters is None:
+        return {}
+    if not isinstance(filters, dict):
+        raise TraceError("filters must be a mapping")
+    normalized = {}
+    for key, values in filters.items():
+        if key not in FILTER_KEYS:
+            raise TraceError(f"unknown filter {key!r}")
+        if values is None:
+            continue
+        if isinstance(values, str):
+            values = [values]
+        if not isinstance(values, (list, tuple, set)):
+            raise TraceError(f"filter {key!r}: expected a list of values")
+        cleaned = []
+        for value in values:
+            if not isinstance(value, str) or not value:
+                raise TraceError(f"filter {key!r}: values must be non-empty strings")
+            cleaned.append(value)
+        if cleaned:
+            normalized[key] = sorted(set(cleaned))
+    return normalized
+
+
+def parse_window(window_start, window_end):
+    start = parse_timestamp(window_start, "window start") if window_start is not None else None
+    end = parse_timestamp(window_end, "window end") if window_end is not None else None
+    if start is not None and end is not None and start > end:
+        raise TraceError("window start must not be after window end")
+    return start, end
+
+
+def event_matches(event, filters, start, end):
+    if start is not None and event["_dt"] < start:
+        return False
+    if end is not None and event["_dt"] > end:
+        return False
+    for key, values in filters.items():
+        if key == "version":
+            if event["skill_version"] not in values:
+                return False
+        elif key == "task":
+            if event["task"] not in values:
+                return False
+        elif event[key] not in values:
+            return False
+    return True
+
+
+def entry_matches(entry, filters, start, end):
+    if start is not None and entry["_dt"] < start:
+        return False
+    if end is not None and entry["_dt"] > end:
+        return False
+    for key, values in filters.items():
+        if key == "skill":
+            if entry["skill"] not in values:
+                return False
+        elif key in ("device", "client", "role"):
+            if entry[key] not in values:
+                return False
+        elif key == "version":
+            if entry["target_version"] not in values and entry["runtime_version"] not in values:
+                return False
+    return True
+
+
+def improvement_matches(improvement, filters, start, end):
+    if start is not None and improvement["_dt"] < start:
+        return False
+    if end is not None and improvement["_dt"] > end:
+        return False
+    for key in ("skill", "version"):
+        if key in filters and improvement.get(key) not in filters[key]:
+            return False
+    return True
+
+
+def attempt_mode(event):
+    if event["observability"] == "unobservable" or event["execution"] == "unknown":
+        return "unobservable"
+    if event["execution"] == "executed":
+        if event["trigger"] == "auto":
+            return "auto_used"
+        if event["trigger"] == "explicit":
+            return "explicit_used"
+        return "used"
+    if event["execution"] == "read_only":
+        return "read_only"
+    if event["load"] == "loaded":
+        return "loaded_not_executed"
+    return "not_used"
+
+
+def build_task_view(skill, task, attempts):
+    first = attempts[0]
+    latest = attempts[-1]
+    applicability = first["applicability"]
+    used = any(item["execution"] == "executed" for item in attempts)
+    unobserved_attempts = [
+        item for item in attempts if item["observability"] == "unobservable" or item["execution"] == "unknown"
+    ]
+    if used:
+        usage_state = "used"
+    elif unobserved_attempts:
+        usage_state = "unobservable"
+    else:
+        usage_state = "not_used"
+    unobservable_reason = None
+    if unobserved_attempts:
+        unobservable_reason = unobserved_attempts[0]["unobservable_reason"] or "unspecified"
+    missed_cause = None
+    if applicability == "applicable" and usage_state == "not_used":
+        if latest["discovery"] == "not_installed":
+            missed_cause = "not_installed"
+        elif latest["load"] == "failed" or latest["failure_stage"] == "load":
+            missed_cause = "load_failure"
+        elif latest["execution"] == "read_only":
+            missed_cause = "read_only_not_executed"
+        else:
+            missed_cause = "not_selected"
+    wrong_selected = any(
+        item["trigger"] in ("auto", "explicit") or item["load"] == "loaded" or item["execution"] == "read_only"
+        for item in attempts
+    )
+    auto_loaded = any(item["trigger"] == "auto" and item["load"] == "loaded" for item in attempts)
+    explicit_invoked = any(item["trigger"] == "explicit" for item in attempts)
+    if applicability == "unknown":
+        category = "unknown_applicability"
+    elif applicability == "applicable":
+        if usage_state == "used":
+            category = "correct_use"
+        elif usage_state == "unobservable":
+            category = "unobservable"
+        elif missed_cause in ("not_installed", "load_failure"):
+            category = missed_cause
+        else:
+            category = "missed_selection"
+    elif usage_state == "unobservable":
+        category = "unobservable"
+    elif usage_state == "used":
+        category = "misuse"
+    elif wrong_selected:
+        category = "wrong_selection_not_executed"
+    else:
+        category = "not_applicable_unused"
+    attempt_numbers = sorted({item["attempt"] for item in attempts})
+    missing_attempts = []
+    if attempt_numbers:
+        present = set(attempt_numbers)
+        missing_attempts = [number for number in range(1, max(attempt_numbers) + 1) if number not in present]
+    retry_attempts = attempts[1:]
+    return {
+        "skill": skill,
+        "task": task,
+        "attempts": attempts,
+        "applicability": applicability,
+        "applicability_criteria": first["applicability_criteria"],
+        "auto_eligible": first["auto_eligible"],
+        "manual_only": first["manual_only"],
+        "usage_state": usage_state,
+        "unobservable_reason": unobservable_reason,
+        "missed_cause": missed_cause,
+        "wrong_selected": wrong_selected,
+        "auto_loaded": auto_loaded,
+        "explicit_invoked": explicit_invoked,
+        "first_acceptance": first["acceptance"],
+        "rework_rounds": sum(item["rework_rounds"] for item in attempts),
+        "interventions": sum(item["interventions"] for item in attempts),
+        "elapsed_ms": sum(item["elapsed_ms"] for item in attempts),
+        "tokens": {
+            "input": sum(item["tokens"]["input"] for item in attempts),
+            "output": sum(item["tokens"]["output"] for item in attempts),
+        },
+        "scope_changed": any(item["scope_changed"] for item in attempts),
+        "failed_attempts": sum(
+            1 for item in attempts if item["failure_stage"] != "none" or item["acceptance"] == "fail"
+        ),
+        "retry_attempts": retry_attempts,
+        "missing_attempts": missing_attempts,
+        "category": category,
+    }
+
+
+def build_task_views(prepared, filters, start, end):
+    filtered_events = [item for item in prepared["events"] if event_matches(item, filters, start, end)]
+    grouped = {}
+    for event in filtered_events:
+        grouped.setdefault((event["skill"], event["task"]), []).append(event)
+    views = []
+    for skill, task in sorted(grouped):
+        attempts = sorted(
+            grouped[(skill, task)], key=lambda item: (item["attempt"], item["_dt"], item["event_id"])
+        )
+        views.append(build_task_view(skill, task, attempts))
+    return views, filtered_events
+
+
+def ratio_result(numerator, denominator):
+    if denominator == 0:
+        return {
+            "status": "no_sample",
+            "numerator": 0,
+            "denominator": 0,
+            "value": None,
+            "display": "无样本",
+        }
+    value = numerator / denominator
+    return {
+        "status": "ok",
+        "numerator": numerator,
+        "denominator": denominator,
+        "value": value,
+        "display": f"{numerator}/{denominator} ({value * 100:.1f}%)",
+    }
+
+
+def zero_totals():
+    return {
+        "rework_rounds": 0,
+        "interventions": 0,
+        "elapsed_ms": 0,
+        "tokens": {"input": 0, "output": 0},
+    }
+
+
+def add_attempt_totals(totals, event):
+    totals["rework_rounds"] += event["rework_rounds"]
+    totals["interventions"] += event["interventions"]
+    totals["elapsed_ms"] += event["elapsed_ms"]
+    totals["tokens"]["input"] += event["tokens"]["input"]
+    totals["tokens"]["output"] += event["tokens"]["output"]
+
+
+def add_view_totals(totals, view):
+    totals["rework_rounds"] += view["rework_rounds"]
+    totals["interventions"] += view["interventions"]
+    totals["elapsed_ms"] += view["elapsed_ms"]
+    totals["tokens"]["input"] += view["tokens"]["input"]
+    totals["tokens"]["output"] += view["tokens"]["output"]
+
+
+def average_totals(totals, divisor):
+    return {
+        "rework_rounds": totals["rework_rounds"] / divisor,
+        "interventions": totals["interventions"] / divisor,
+        "elapsed_ms": totals["elapsed_ms"] / divisor,
+        "tokens": {
+            "input": totals["tokens"]["input"] / divisor,
+            "output": totals["tokens"]["output"] / divisor,
+        },
+    }
+
+
+def compute_classification(views):
+    categories = {key: 0 for key in CATEGORY_KEYS}
+    missed_causes = {"not_selected": 0, "read_only_not_executed": 0}
+    wrong_executed = 0
+    wrong_not_executed = 0
+    unobservable_detail = {"applicable": 0, "not_applicable": 0}
+    unknown_detail = {"used": 0, "not_used": 0, "unobservable": 0}
+    for view in views:
+        category = view["category"]
+        categories[category] += 1
+        if category == "misuse":
+            wrong_executed += 1
+        if category == "wrong_selection_not_executed":
+            wrong_not_executed += 1
+        if category == "missed_selection":
+            if view["missed_cause"] == "read_only_not_executed":
+                missed_causes["read_only_not_executed"] += 1
+            else:
+                missed_causes["not_selected"] += 1
+        if category == "unobservable":
+            if view["applicability"] == "applicable":
+                unobservable_detail["applicable"] += 1
+            elif view["applicability"] == "not_applicable":
+                unobservable_detail["not_applicable"] += 1
+        if category == "unknown_applicability":
+            unknown_detail[view["usage_state"]] += 1
+    return {
+        "categories": categories,
+        "wrong_selection": {
+            "total": wrong_executed + wrong_not_executed,
+            "executed": wrong_executed,
+            "not_executed": wrong_not_executed,
+        },
+        "missed_causes": missed_causes,
+        "unobservable_detail": unobservable_detail,
+        "unknown_applicability_detail": unknown_detail,
+    }
+
+
+def compute_rework_and_cost(views):
+    if not views:
+        empty = zero_totals()
+        return {
+            "status": "no_sample",
+            "display": "无样本",
+            "units": 0,
+            "unique_tasks": 0,
+            "attempts": 0,
+            "retry_attempts": 0,
+            "failed_attempts": 0,
+            "totals": empty,
+            "retry_totals": zero_totals(),
+            "per_task_average": average_totals(empty, 1),
+            "by_version": {},
+            "per_task": [],
+        }
+    totals = zero_totals()
+    retry_totals = zero_totals()
+    per_task = []
+    version_buckets = {}
+    attempts_total = 0
+    retry_attempts_total = 0
+    failed_attempts_total = 0
+    for view in views:
+        add_view_totals(totals, view)
+        attempts_total += len(view["attempts"])
+        retry_attempts_total += len(view["retry_attempts"])
+        failed_attempts_total += view["failed_attempts"]
+        for event in view["retry_attempts"]:
+            add_attempt_totals(retry_totals, event)
+        versions = sorted({event["skill_version"] for event in view["attempts"]})
+        per_task.append({
+            "skill": view["skill"],
+            "task": view["task"],
+            "attempts": len(view["attempts"]),
+            "rework_rounds": view["rework_rounds"],
+            "interventions": view["interventions"],
+            "elapsed_ms": view["elapsed_ms"],
+            "tokens": dict(view["tokens"]),
+            "skill_versions": versions,
+            "scope_changed": view["scope_changed"],
+        })
+        for event in view["attempts"]:
+            version = event["skill_version"]
+            bucket = version_buckets.setdefault(
+                version,
+                {"task_keys": set(), "attempts": 0, "totals": zero_totals()},
+            )
+            bucket["task_keys"].add((view["skill"], view["task"]))
+            bucket["attempts"] += 1
+            add_attempt_totals(bucket["totals"], event)
+    by_version = {}
+    for version in sorted(version_buckets):
+        bucket = version_buckets[version]
+        by_version[version] = {
+            "tasks": len(bucket["task_keys"]),
+            "attempts": bucket["attempts"],
+            "totals": bucket["totals"],
+        }
+    return {
+        "status": "ok",
+        "display": f"{len(views)} 个任务单元",
+        "units": len(views),
+        "unique_tasks": len({view["task"] for view in views}),
+        "attempts": attempts_total,
+        "retry_attempts": retry_attempts_total,
+        "failed_attempts": failed_attempts_total,
+        "totals": totals,
+        "retry_totals": retry_totals,
+        "per_task_average": average_totals(totals, len(views)),
+        "by_version": by_version,
+        "per_task": per_task,
+    }
+
+
+def compute_metrics(views, prepared, filters, start, end):
+    applicable = [view for view in views if view["applicability"] == "applicable"]
+    used = sum(1 for view in applicable if view["usage_state"] == "used")
+    unobserved = [view for view in applicable if view["usage_state"] == "unobservable"]
+    decided_not_used = sum(1 for view in applicable if view["usage_state"] == "not_used")
+    unobservable_reasons = {}
+    for view in unobserved:
+        reason = view["unobservable_reason"] or "unspecified"
+        unobservable_reasons[reason] = unobservable_reasons.get(reason, 0) + 1
+    coverage = {
+        **ratio_result(used, used + decided_not_used),
+        "applicable_total": len(applicable),
+        "unobserved": len(unobserved),
+        "unobservable_reasons": dict(sorted(unobservable_reasons.items())),
+        "unknown_applicability": sum(1 for view in views if view["applicability"] == "unknown"),
+        "decided_not_used": decided_not_used,
+    }
+    auto_eligible_total = sum(1 for view in views if view["auto_eligible"])
+    explicit_invoked = sum(1 for view in views if view["explicit_invoked"])
+    manual_only = sum(1 for view in views if view["manual_only"])
+    eligible = [
+        view
+        for view in views
+        if view["auto_eligible"]
+        and not view["manual_only"]
+        and not view["explicit_invoked"]
+        and view["applicability"] != "unknown"
+        and view["usage_state"] != "unobservable"
+    ]
+    excluded_explicit = sum(
+        1
+        for view in views
+        if view["auto_eligible"] and not view["manual_only"] and view["explicit_invoked"]
+    )
+    excluded_unobservable = sum(
+        1
+        for view in views
+        if view["auto_eligible"]
+        and not view["manual_only"]
+        and not view["explicit_invoked"]
+        and view["applicability"] != "unknown"
+        and view["usage_state"] == "unobservable"
+    )
+    auto_hits = sum(
+        1 for view in eligible if view["applicability"] == "applicable" and view["auto_loaded"]
+    )
+    auto_hit_rate = {
+        **ratio_result(auto_hits, len(eligible)),
+        "auto_eligible_total": auto_eligible_total,
+        "explicit_invoked": explicit_invoked,
+        "manual_only": manual_only,
+        "excluded_explicit": excluded_explicit,
+        "excluded_unobservable": excluded_unobservable,
+    }
+    not_applicable = [view for view in views if view["applicability"] == "not_applicable"]
+    decidable_not_applicable = [
+        view for view in not_applicable if view["usage_state"] != "unobservable"
+    ]
+    misuse_hits = sum(1 for view in decidable_not_applicable if view["usage_state"] == "used")
+    misuse_rate = {
+        **ratio_result(misuse_hits, len(decidable_not_applicable)),
+        "not_applicable_total": len(not_applicable),
+        "wrong_selection_not_executed": sum(
+            1 for view in decidable_not_applicable if view["category"] == "wrong_selection_not_executed"
+        ),
+        "not_applicable_unused": sum(
+            1 for view in decidable_not_applicable if view["category"] == "not_applicable_unused"
+        ),
+        "unobservable_not_applicable": sum(
+            1 for view in not_applicable if view["usage_state"] == "unobservable"
+        ),
+    }
+    filtered_entries = [
+        entry for entry in prepared["entries"] if entry_matches(entry, filters, start, end)
+    ]
+    effective = sum(1 for entry in filtered_entries if entry["status"] == "effective")
+    reasons = {"outdated": 0, "offline": 0, "pending_reload": 0, "unobservable": 0}
+    for entry in filtered_entries:
+        if entry["status"] in reasons:
+            reasons[entry["status"]] += 1
+    version_effectiveness = {**ratio_result(effective, len(filtered_entries)), "reasons": reasons}
+    first_pass_denominator = sum(1 for view in views if view["first_acceptance"] != "unknown")
+    first_pass_numerator = sum(1 for view in views if view["first_acceptance"] == "pass")
+    first_pass_acceptance = {
+        **ratio_result(first_pass_numerator, first_pass_denominator),
+        "failed": sum(1 for view in views if view["first_acceptance"] == "fail"),
+        "unknown": sum(1 for view in views if view["first_acceptance"] == "unknown"),
+        "needs_rework": sum(1 for view in views if view["rework_rounds"] > 0),
+        "scope_changed": sum(1 for view in views if view["scope_changed"]),
+    }
+    rework_and_cost = compute_rework_and_cost(views)
+    improvements = [
+        item for item in prepared["improvements"] if improvement_matches(item, filters, start, end)
+    ]
+    tracked = [item for item in improvements if item["status"] != "not_applicable"]
+    passed = sum(1 for item in tracked if item["status"] == "passed")
+    pending_items = [item for item in tracked if item["status"] == "pending"]
+    pending_reasons = {}
+    for item in pending_items:
+        reason = item["pending_reason"]
+        pending_reasons[reason] = pending_reasons.get(reason, 0) + 1
+    recurrences = [
+        {
+            "improvement_id": item["improvement_id"],
+            "skill": item["skill"],
+            "version": item["version"],
+            "status": item["status"],
+            "recurrence_count": item["recurrence_count"],
+            "observation_hours": item["observation_hours"],
+        }
+        for item in tracked
+        if item["recurrence_count"] > 0
+    ]
+    closure_recurrence = {
+        **ratio_result(passed, len(tracked)),
+        "failed": sum(1 for item in tracked if item["status"] == "failed"),
+        "pending": len(pending_items),
+        "pending_reasons": dict(sorted(pending_reasons.items())),
+        "not_tracked": len(improvements) - len(tracked),
+        "recurrence_total": sum(item["recurrence_count"] for item in tracked),
+        "observation_hours_total": sum(item["observation_hours"] for item in tracked),
+        "recurrences": recurrences,
+    }
+    return {
+        "usage_coverage": coverage,
+        "auto_hit_rate": auto_hit_rate,
+        "misuse_rate": misuse_rate,
+        "version_effectiveness": version_effectiveness,
+        "first_pass_acceptance": first_pass_acceptance,
+        "rework_and_cost": rework_and_cost,
+        "closure_recurrence": closure_recurrence,
+    }
+
+
+def window_block(start, end):
+    return {"start": format_timestamp(start), "end": format_timestamp(end)}
+
+
+def summary_report(records, *, filters=None, window_start=None, window_end=None):
+    prepared = prepare(records)
+    normalized_filters = normalize_filters(filters)
+    start, end = parse_window(window_start, window_end)
+    views, filtered_events = build_task_views(prepared, normalized_filters, start, end)
+    classification = compute_classification(views)
+    metrics = compute_metrics(views, prepared, normalized_filters, start, end)
+    return {
+        "schema": SCHEMA,
+        "filters": normalized_filters,
+        "window": window_block(start, end),
+        "records": prepared["stats"],
+        "task_skill_pairs": len(views),
+        "unique_tasks": len({view["task"] for view in views}),
+        "attempts": len(filtered_events),
+        "metrics": metrics,
+        "classification": classification,
+    }
+
+
+def classify_report(records, *, filters=None, window_start=None, window_end=None):
+    prepared = prepare(records)
+    normalized_filters = normalize_filters(filters)
+    start, end = parse_window(window_start, window_end)
+    views, filtered_events = build_task_views(prepared, normalized_filters, start, end)
+    classification = compute_classification(views)
+    breakdowns = {}
+    for dimension in ("device", "role", "project", "client", "skill", "version"):
+        buckets = {}
+        for view in views:
+            values = set()
+            for event in view["attempts"]:
+                if dimension == "version":
+                    values.add(event["skill_version"])
+                elif dimension == "skill":
+                    values.add(view["skill"])
+                else:
+                    values.add(event[dimension])
+            for value in values:
+                buckets.setdefault(value, []).append(view)
+        breakdowns[dimension] = {}
+        for value in sorted(buckets):
+            bucket_views = buckets[value]
+            bucket_classification = compute_classification(bucket_views)
+            breakdowns[dimension][value] = {
+                "tasks": len(bucket_views),
+                "categories": bucket_classification["categories"],
+            }
+    return {
+        "schema": SCHEMA,
+        "filters": normalized_filters,
+        "window": window_block(start, end),
+        "task_skill_pairs": len(views),
+        "unique_tasks": len({view["task"] for view in views}),
+        "attempts": len(filtered_events),
+        **classification,
+        "breakdowns": breakdowns,
+    }
+
+
+def timeline_report(records, *, filters=None, window_start=None, window_end=None):
+    prepared = prepare(records)
+    normalized_filters = normalize_filters(filters)
+    start, end = parse_window(window_start, window_end)
+    views, _ = build_task_views(prepared, normalized_filters, start, end)
+    tasks = []
+    for view in views:
+        attempts = []
+        modes = {}
+        for event in view["attempts"]:
+            mode = attempt_mode(event)
+            modes[mode] = modes.get(mode, 0) + 1
+            attempts.append({
+                "attempt": event["attempt"],
+                "time": event["time"],
+                "event_id": event["event_id"],
+                "device": event["device"],
+                "client": event["client"],
+                "agent": event["agent"],
+                "role": event["role"],
+                "project": event["project"],
+                "parent_task": event["parent_task"],
+                "parent_event": event["parent_event"],
+                "skill_version": event["skill_version"],
+                "skill_source": event["skill_source"],
+                "trigger": event["trigger"],
+                "mode": mode,
+                "auto_eligible": event["auto_eligible"],
+                "manual_only": event["manual_only"],
+                "candidates": list(event["candidates"]),
+                "selection_reason": event["selection_reason"],
+                "applicability": event["applicability"],
+                "applicability_criteria": event["applicability_criteria"],
+                "discovery": event["discovery"],
+                "load": event["load"],
+                "execution": event["execution"],
+                "observability": event["observability"],
+                "unobservable_reason": event["unobservable_reason"],
+                "actions": list(event["actions"]),
+                "failure_stage": event["failure_stage"],
+                "artifacts": list(event["artifacts"]),
+                "rework_rounds": event["rework_rounds"],
+                "interventions": event["interventions"],
+                "elapsed_ms": event["elapsed_ms"],
+                "tokens": dict(event["tokens"]),
+                "acceptance": event["acceptance"],
+                "scope_changed": event["scope_changed"],
+            })
+        tasks.append({
+            "skill": view["skill"],
+            "task": view["task"],
+            "attempts": attempts,
+            "attempt_count": len(attempts),
+            "devices": sorted({event["device"] for event in view["attempts"]}),
+            "missing_attempts": list(view["missing_attempts"]),
+            "used": view["usage_state"] == "used",
+            "modes": dict(sorted(modes.items())),
+        })
+    return {
+        "schema": SCHEMA,
+        "filters": normalized_filters,
+        "window": window_block(start, end),
+        "task_skill_pairs": len(views),
+        "tasks": tasks,
+    }
+
+
+def validate_only(records):
+    prepared = prepare(records)
+    views, _ = build_task_views(prepared, {}, None, None)
+    stats = prepared["stats"]
+    return {
+        "schema": SCHEMA,
+        "valid": True,
+        "records_read": stats["records_read"],
+        "events": stats["events"],
+        "duplicate_events": stats["duplicate_events"],
+        "entries": stats["entries"],
+        "entries_latest": stats["entries_latest"],
+        "duplicate_entries": stats["duplicate_entries"],
+        "improvements": stats["improvements"],
+        "duplicate_improvements": stats["duplicate_improvements"],
+        "task_skill_pairs": len(views),
+        "unique_tasks": len({view["task"] for view in views}),
+    }
+
+
+def render_summary(report):
+    metrics = report["metrics"]
+    stats = report["records"]
+    categories = report["classification"]["categories"]
+    lines = [
+        (
+            f"记录: events={stats['events']} duplicate_events={stats['duplicate_events']} "
+            f"entries={stats['entries']} improvements={stats['improvements']}"
+        ),
+        (
+            f"任务: task_skill_pairs={report['task_skill_pairs']} "
+            f"unique_tasks={report['unique_tasks']} attempts={report['attempts']}"
+        ),
+        (
+            f"实际使用覆盖率: {metrics['usage_coverage']['display']} "
+            f"(适用 {metrics['usage_coverage']['applicable_total']}, "
+            f"未观测 {metrics['usage_coverage']['unobserved']}, "
+            f"适用性未知 {metrics['usage_coverage']['unknown_applicability']})"
+        ),
+        (
+            f"自动命中率: {metrics['auto_hit_rate']['display']} "
+            f"(点名 {metrics['auto_hit_rate']['explicit_invoked']}, "
+            f"仅手动 {metrics['auto_hit_rate']['manual_only']}, "
+            f"不可观测排除 {metrics['auto_hit_rate']['excluded_unobservable']})"
+        ),
+        (
+            f"误用率: {metrics['misuse_rate']['display']} "
+            f"(误选后未执行 {metrics['misuse_rate']['wrong_selection_not_executed']}, "
+            f"不可观测不适用 {metrics['misuse_rate']['unobservable_not_applicable']})"
+        ),
+        (
+            f"版本生效率: {metrics['version_effectiveness']['display']} "
+            f"(原因 {metrics['version_effectiveness']['reasons']})"
+        ),
+        (
+            f"一次验收通过率: {metrics['first_pass_acceptance']['display']} "
+            f"(失败 {metrics['first_pass_acceptance']['failed']}, "
+            f"未知 {metrics['first_pass_acceptance']['unknown']}, "
+            f"需返工 {metrics['first_pass_acceptance']['needs_rework']}, "
+            f"范围变更 {metrics['first_pass_acceptance']['scope_changed']})"
+        ),
+        (
+            f"返工与成本: {metrics['rework_and_cost']['display']} "
+            f"(units={metrics['rework_and_cost']['units']}, "
+            f"attempts={metrics['rework_and_cost']['attempts']}, "
+            f"elapsed_ms={metrics['rework_and_cost']['totals']['elapsed_ms']}, "
+            f"tokens={metrics['rework_and_cost']['totals']['tokens']})"
+        ),
+        (
+            f"闭环与复发: {metrics['closure_recurrence']['display']} "
+            f"(未跟踪 {metrics['closure_recurrence']['not_tracked']}, "
+            f"同因复发 {metrics['closure_recurrence']['recurrence_total']})"
+        ),
+        "分类: " + ", ".join(f"{key}={value}" for key, value in categories.items()),
+    ]
+    return "\n".join(lines)
+
+
+def render_timeline(report):
+    lines = [f"任务时间线: task_skill_pairs={report['task_skill_pairs']}"]
+    for task in report["tasks"]:
+        lines.append(
+            f"- {task['skill']} / {task['task']}: attempts={task['attempt_count']} "
+            f"devices={','.join(task['devices']) or '-'} modes={task['modes']} "
+            f"missing={task['missing_attempts']}"
+        )
+        for attempt in task["attempts"]:
+            lines.append(
+                f"  #{attempt['attempt']} {attempt['time']} {attempt['device']} "
+                f"{attempt['mode']} trigger={attempt['trigger']} "
+                f"acceptance={attempt['acceptance']}"
+            )
+    return "\n".join(lines)
+
+
+def render_classify(report):
+    lines = [f"任务分类: task_skill_pairs={report['task_skill_pairs']}"]
+    lines.append(
+        "分类: " + ", ".join(f"{key}={value}" for key, value in report["categories"].items())
+    )
+    lines.append(f"误选: {report['wrong_selection']}")
+    lines.append(f"漏选原因: {report['missed_causes']}")
+    for dimension, buckets in report["breakdowns"].items():
+        summary = ", ".join(f"{value}={bucket['tasks']}" for value, bucket in buckets.items())
+        lines.append(f"{dimension}: {summary or '无样本'}")
+    return "\n".join(lines)
+
+
+def render_validate(result):
+    return (
+        f"valid: events={result['events']} duplicate_events={result['duplicate_events']} "
+        f"entries={result['entries']} improvements={result['improvements']} "
+        f"task_skill_pairs={result['task_skill_pairs']}"
+    )
+
+
+def add_filter_arguments(parser):
+    parser.add_argument("--skill", action="append", default=[], help="filter by skill alias")
+    parser.add_argument("--device", action="append", default=[], help="filter by device alias")
+    parser.add_argument("--client", action="append", default=[], help="filter by client alias")
+    parser.add_argument("--role", action="append", default=[], help="filter by role alias")
+    parser.add_argument("--project", action="append", default=[], help="filter by project alias")
+    parser.add_argument("--version", action="append", default=[], help="filter by skill version")
+    parser.add_argument("--task", action="append", default=[], help="filter by task alias")
+    parser.add_argument("--window-start", help="inclusive ISO 8601 window start with timezone")
+    parser.add_argument("--window-end", help="inclusive ISO 8601 window end with timezone")
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    commands = (
+        ("summary", "复算七项指标与分类计数"),
+        ("timeline", "还原逻辑任务时间线"),
+        ("classify", "按维度分类统计与下钻"),
+        ("validate", "校验输入记录"),
+    )
+    for name, help_text in commands:
+        subparser = subparsers.add_parser(name, help=help_text)
+        subparser.add_argument("files", nargs="+", type=Path, help="JSONL or JSON trace input files")
+        subparser.add_argument("--json", action="store_true", help="print machine-readable JSON")
+        if name != "validate":
+            add_filter_arguments(subparser)
+    return parser
+
+
+def filters_from_args(args):
+    filters = {}
+    for key in FILTER_KEYS:
+        values = getattr(args, key, None)
+        if values:
+            filters[key] = values
+    return filters
+
+
+def run_command(args):
+    records = load_files(args.files)
+    if args.command == "validate":
+        result = validate_only(records)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_validate(result))
+        return 0
+    options = {
+        "filters": filters_from_args(args),
+        "window_start": args.window_start,
+        "window_end": args.window_end,
+    }
+    if args.command == "summary":
+        result = summary_report(records, **options)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_summary(result))
+    elif args.command == "timeline":
+        result = timeline_report(records, **options)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_timeline(result))
+    elif args.command == "classify":
+        result = classify_report(records, **options)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_classify(result))
+    return 0
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return run_command(args)
+    except (TraceError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
