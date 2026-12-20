@@ -13,12 +13,14 @@
 Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 21 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
 
 ```bash
-git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
+git clone https://github.com/5102a/personal-skills.git
 cd personal-skills
 git rev-parse HEAD
 bash scripts/install.sh --list
 bash scripts/install.sh --dry-run --targets agents open-source-maintainer
 ```
+
+`.gitattributes` checks out `*.sh` with LF, so the default `core.autocrlf` setting works and `-c core.autocrlf=false` is no longer required. A Windows clone made before that attribute landed keeps its CRLF working tree; clone again, or run `git rm --cached -r . && git reset --hard`, to apply it.
 
 Record the commit printed by `git rev-parse HEAD`. To pin a version, replace `<commit>` in `git switch --detach <commit>` with the reviewed SHA in a clean, dedicated clone before installing. Keep the checkout in place. A symlink follows edits to its source. On another machine, check out the same commit and install locally.
 
