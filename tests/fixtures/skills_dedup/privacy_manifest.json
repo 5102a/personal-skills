@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "sensitive_markers": ["synthetic-canary-9f3a"],
+  "candidates": [
+    {
+      "id": "cand-privacy-text",
+      "name": "privacy-checker-demo",
+      "scope": {
+        "conditions": ["合成脱敏场景"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["合成脱敏触发"],
+      "behavior": ["包含 SYNTHETIC-CANARY-9F3A 的合成行为"],
+      "steps": ["使用 synthetic-canary-9f3a 做合成校验", "输出脱敏摘要"],
+      "dependencies": [],
+      "examples": [
+        {
+          "id": "example-privacy-1",
+          "ref": "synthetic/new-example/synthetic-canary-9f3a-1"
+        }
+      ],
+      "source": {
+        "agent": "agent-synthetic-canary-9f3a",
+        "project": "project-alpha",
+        "kind": "agent_session"
+      }
+    },
+    {
+      "id": "cand-privacy-identifier",
+      "name": "synthetic-canary-9f3a-skill",
+      "scope": {
+        "conditions": ["合成脱敏标识场景"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["合成脱敏标识触发"],
+      "behavior": ["合成脱敏标识行为"],
+      "steps": ["合成脱敏标识步骤"],
+      "dependencies": [],
+      "examples": [],
+      "source": {
+        "agent": "agent-beta",
+        "project": "project-beta",
+        "kind": "agent_session"
+      }
+    }
+  ]
+}

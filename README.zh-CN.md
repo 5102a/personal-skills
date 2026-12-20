@@ -188,11 +188,13 @@ personal-skills/
 │   ├── install.md                # 固定版本、跨机安装与恢复
 │   ├── admission-gate.md         # 分类与准入规范
 │   ├── control-partition.md      # 治理边界与风险分级
-│   └── skill-evals.md            # 代表性 Skill 行为评测
+│   ├── skill-evals.md            # 代表性 Skill 行为评测
+│   └── skills-dedup.md           # 查重、合并与复用离线内核
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
+│   ├── skills_dedup.py           # ADMIT-02 查重、合并与更新离线内核
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
@@ -231,6 +233,7 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 - 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
 - 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，仍生成全套磁盘产物。
 - 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
+- 使用 `scripts/skills_dedup.py` 在合成清单上离线完成同义合并、同名异义区分与已有步骤扩充，见[查重与复用](docs/skills-dedup.md)。
 
 ## 平台支持矩阵
 

@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "sensitive_markers": [],
+  "candidates": [
+    {
+      "id": "cand-changelog-drafter",
+      "name": "changelog-drafter",
+      "scope": {
+        "conditions": ["整理版本发布说明"],
+        "projects": ["project-alpha"],
+        "roles": ["maintainer"]
+      },
+      "triggers": ["发布前汇总变更", "需要整理版本发布说明。"],
+      "behavior": ["按分类汇总变更并输出发布说明"],
+      "steps": ["收集已合并变更。", "按类别归类", "生成发布说明草稿"],
+      "dependencies": ["git", "markdown"],
+      "examples": [
+        {"id": "example-changelog-2", "ref": "synthetic/new-example/changelog-2"}
+      ],
+      "source": {
+        "agent": "agent-beta",
+        "project": "project-beta",
+        "kind": "agent_session"
+      }
+    },
+    {
+      "id": "cand-live-log-analyzer",
+      "name": "log-analyzer",
+      "scope": {
+        "conditions": ["实时流日志排查"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["排查实时流日志"],
+      "behavior": ["从实时日志流中识别异常模式"],
+      "steps": ["订阅实时日志流", "识别异常模式", "输出告警摘要"],
+      "dependencies": ["python", "stream-reader"],
+      "examples": [
+        {"id": "example-log-live-1", "ref": "synthetic/new-example/log-live-1"}
+      ],
+      "source": {
+        "agent": "agent-beta",
+        "project": "project-beta",
+        "kind": "agent_session"
+      }
+    },
+    {
+      "id": "cand-browser-profile-extend",
+      "name": "browser-profile-checker",
+      "scope": {
+        "conditions": ["核验浏览器隔离配置"],
+        "projects": [],
+        "roles": ["qa"]
+      },
+      "triggers": ["核验浏览器 Profile 隔离", "检查 Profile 权限"],
+      "behavior": ["检查指定 Profile 目录的配置一致性", "生成修复建议"],
+      "steps": ["读取 Profile 配置", "对比期望字段", "输出差异清单", "输出修复建议"],
+      "dependencies": ["python", "browser-profile-config", "yaml"],
+      "examples": [
+        {"id": "example-browser-1", "ref": "synthetic/old-example/browser-1"},
+        {"id": "example-browser-2", "ref": "synthetic/new-example/browser-2"}
+      ],
+      "source": {
+        "agent": "agent-beta",
+        "project": "project-beta",
+        "kind": "agent_session"
+      }
+    }
+  ]
+}

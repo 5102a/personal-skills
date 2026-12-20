@@ -188,11 +188,13 @@ personal-skills/
 │   ├── install.md                # Pinned installs and recovery
 │   ├── admission-gate.md         # Admission requirements
 │   ├── control-partition.md      # Protected paths and risk levels
-│   └── skill-evals.md            # Behavioral evaluation
+│   ├── skill-evals.md            # Behavioral evaluation
+│   └── skills-dedup.md           # Offline ADMIT-02 dedup and reuse kernel
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
 │   ├── skill_profiles.py         # Profiles and installation checks
 │   ├── benchmark.py              # Paired CLI benchmarks
+│   ├── skills_dedup.py           # Offline ADMIT-02 dedup and reuse kernel
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
 │   └── install.sh                # Link all skills, a category, or a selection
@@ -229,6 +231,7 @@ For private patterns, add one regular expression per line to the ignored file `.
 - Use `bucket.py REPO` for read-only classification. Uncertain paths remain pending review.
 - Use `--summary` with the screenshot comparator for a short result and full report fingerprint. The tool still writes the full set of artifacts.
 - For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
+- Use `scripts/skills_dedup.py` offline on synthetic manifests for synonym merge, same-name scope separation and existing-step extension; see [dedup and reuse (Chinese)](docs/skills-dedup.md).
 
 ## Platform notes
 
