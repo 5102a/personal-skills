@@ -375,6 +375,52 @@ class SnapshotTests(unittest.TestCase):
             self.assertIn("[REDACTED]", status_text)
             self.assertGreater(decode_json(status)["redaction"]["fields"], 0)
 
+    def test_snapshot_rejects_skills_colliding_after_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root, skills=("SECRET_SKILL_A", "TOKEN_SKILL_B"))
+            target = root / "pin.json"
+            result = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                             "--min-cases", "6", "--out", str(target), "--json")
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(target.exists())
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"SECRET_SKILL_A", result.stderr)
+            self.assertNotIn(b"TOKEN_SKILL_B", result.stderr)
+            self.assertTrue(result.stderr.startswith(b"error: "), result.stderr)
+            payload = json.loads(result.stderr.decode("utf-8")[len("error: "):])
+            self.assertEqual(payload["code"], "input_error")
+            self.assertIn("redaction", payload["message"])
+
+    def test_check_reasons_are_field_only_with_sensitive_source(self):
+        marker_source = "SECRET_MARKER_ALPHA_01"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            sensitive_cases = root / f"{marker_source}.md"
+            cases.rename(sensitive_cases)
+            pin = root / "pin.json"
+            self.assertEqual(run_cli("snapshot", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                                     "--min-cases", "6", "--out", str(pin)).returncode, 0)
+            raw_pin = json.loads(pin.read_text(encoding="utf-8"))
+            raw_pin["source"] = f"{marker_source}.md"
+            raw_pin["distribution"]["positive"] += 1
+            raw_pin["distribution"]["boundary"] -= 1
+            raw_pin_path = root / "raw-pin.json"
+            raw_pin_path.write_text(json.dumps(raw_pin), encoding="utf-8")
+            checked = run_cli("snapshot", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                              "--check", str(raw_pin_path), "--json")
+            self.assertEqual(checked.returncode, 1)
+            text = checked.stdout.decode("utf-8")
+            self.assertNotIn(marker_source, text)
+            self.assertIn("[REDACTED]", text)
+            report = decode_json(checked)
+            self.assertFalse(report["ok"])
+            self.assertTrue(report["drift"])
+            self.assertEqual(report["reasons"], ["source changed", "distribution changed"])
+            self.assertNotIn("pinned=", text)
+            self.assertNotIn("current=", text)
+
     def test_check_detects_source_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -390,8 +436,7 @@ class SnapshotTests(unittest.TestCase):
             self.assertEqual(checked.returncode, 1)
             report = decode_json(checked)
             self.assertFalse(report["ok"])
-            self.assertTrue(any(reason.startswith("source changed:")
-                                for reason in report["reasons"]))
+            self.assertEqual(report["reasons"], ["source changed"])
 
     def test_check_mode_uses_pinned_manifest_and_ignores_min_cases(self):
         with tempfile.TemporaryDirectory() as tmp:

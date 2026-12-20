@@ -445,6 +445,8 @@ def build_deck(catalog_root, cases_path, min_cases=0):
 def build_manifest(deck):
     manifest = {key: deck[key] for key in MANIFEST_KEYS}
     redacted, _ = redact_structure(manifest)
+    if len(redacted["skills"]) != len(set(redacted["skills"])):
+        raise InputError("snapshot manifest skills collide after redaction; refusing to emit a pin")
     return redacted
 
 
@@ -494,9 +496,7 @@ def check_snapshot(deck, pinned_manifest):
     for key in ("source", "fingerprint", "cases_sha256", "catalog_sha256", "total",
                 "distribution", "skill_count", "skills"):
         if current[key] != pinned[key]:
-            left = json.dumps(pinned[key], ensure_ascii=False, sort_keys=True)
-            right = json.dumps(current[key], ensure_ascii=False, sort_keys=True)
-            reasons.append(f"{key} changed: pinned={left} current={right}")
+            reasons.append(f"{key} changed")
     if current["total"] < pinned["total"]:
         reasons.append(f"count_decreased: pinned={pinned['total']} current={current['total']}")
     report = {
