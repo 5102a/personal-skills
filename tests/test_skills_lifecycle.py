@@ -618,6 +618,8 @@ class LifecycleGovernanceTest(LifecycleFixture):
         self.assertEqual(skill["next_review_due"], "2026-02-14")
         self.assertEqual(state["decisions"][-1]["action"], "review")
         self.assertEqual(state["decisions"][-1]["reason"], "low_usage_review_only")
+        self.assertEqual(state["decisions"][-1]["next_review_due"], "2026-02-14")
+        self.assertEqual(state["decisions"][-1]["next_review_due"], skill["next_review_due"])
 
     def test_retire_with_ineffective_evidence_records_reason(self):
         self.register()
@@ -754,7 +756,13 @@ class StatusCliPrivacyTest(LifecycleFixture):
             "/Users/alice",
             "%USERPROFILE%\\notes",
             "$HOME/notes",
+            "${HOME}/notes",
+            "${HOME}",
             "~/notes",
+            "~\\notes",
+            "路径：~/notes",
+            "路径：~\\notes",
+            "中文~/notes",
             "Bearer abcdef123456",
         ]
         for marker in markers:
@@ -768,7 +776,7 @@ class StatusCliPrivacyTest(LifecycleFixture):
                 self.assertNotIn(marker, stdout)
                 self.assertNotIn(marker, stderr)
                 self.assertEqual(before, self.state_bytes())
-        for text in ("synthetic prefix C:\\Users", "approximate ~10 samples"):
+        for text in ("synthetic prefix C:\\Users", "approximate ~10 samples", "~10", "路径：~10"):
             with self.subTest(negative=text):
                 payload = self.compare_payload()
                 payload["review"]["note"] = text
