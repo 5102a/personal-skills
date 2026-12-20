@@ -23,7 +23,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 | `timeline` | 按逻辑任务输出每次尝试的时间线、设备、模式与缺失段 | 同 `summary` |
 | `classify` | 输出分类计数、误选/漏选原因与按维度下钻 | 同 `summary` |
 
-通用选项：`--json` 输出确定性 JSON（字段排序固定，不依赖输入顺序）；不带 `--json` 输出中文摘要。过滤器可重复传值；窗口为闭区间，必须带时区偏移。
+通用选项：`--json` 输出确定性 JSON（字段排序固定，不依赖输入顺序）；不带 `--json` 输出中文摘要（同样包含全部伴随量）。过滤器可重复传值，过滤值必须是对应字段的匿名别名/版本标识，非法值返回退出码 2；窗口为闭区间，必须带时区偏移。
 
 退出码：`0` 表示成功；`2` 表示输入、校验、过滤参数或命令行参数错误（错误写入标准错误，前缀 `error:`）。
 
@@ -36,6 +36,8 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 3. JSON 信封：`{"schema": 1, "events": [...], "entries": [...], "improvements": [...]}`，可选 `records` 数组；信封内元素自动补 `record_type`。
 
 记录类型由 `record_type` 决定，缺省为 `event`。未知字段、缺少必填字段、非匿名别名、缺少时区、非法枚举、非法数值或布尔类型都会抛出 `TraceError`（CLI 退出码 2）。所有标识符使用小写匿名别名（如 `device-a`、`task-001`、`skill-demo`），不得写入真实主机名、用户名、绝对路径或会话原文。
+
+校验上限：一般匿名别名匹配 `^[a-z0-9][a-z0-9._-]{0,63}$` 且最长 64 字符；`skill` 别名匹配 `^[a-z0-9]+(?:-[a-z0-9]+)*$` 且最长 64 字符；版本标识匹配 `^[a-z0-9][a-z0-9._-]{0,79}$`（最长 80 字符）；`actions`/`artifacts` 每项为非空字符串且最长 200 字符；`selection_reason` 最长 300 字符；`entry.reason` 最长 200 字符；`applicability_criteria` 为非空字符串。输入文件必须是合法 UTF-8；非法编码报 `invalid UTF-8 input` 并返回退出码 2，不输出 Traceback。
 
 ### 事件记录（`record_type: "event"`）
 
@@ -65,7 +67,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 | `acceptance` | `pass` / `fail` / `unknown` | 验收结果 |
 | `actions`, `artifacts` | 字符串数组 | 关键动作、产物或回执引用（脱敏引用） |
 
-可选字段：`parent_event`、`parent_task`（父子关联别名）、`skill_source`（来源别名）、`unobservable_reason`（未观测原因别名，缺省记为 `unspecified`）、`scope_changed`（布尔，默认 `false`；范围变更不计原任务失败）、`candidates`（候选 Skill 别名数组）、`selection_reason`（选择理由，最长 300 字符）。
+可选字段：`parent_event`、`parent_task`（父子关联别名）、`skill_source`（来源别名）、`unobservable_reason`（未观测原因别名；`observability=unobservable` 时缺省规范化为 `unspecified`，可观测事件缺省为 `null`，显式提供则保留；规范化值参与时间线输出与去重）、`scope_changed`（布尔，默认 `false`；范围变更不计原任务失败）、`candidates`（候选 Skill 别名数组）、`selection_reason`（选择理由，最长 300 字符）。
 
 ### 入口状态记录（`record_type: "entry"`）
 
@@ -81,7 +83,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 | `time` | 检查时间（带时区） |
 | `reason` | 可选原因文本 |
 
-约束：`effective` 要求 `runtime_version == target_version`；`outdated` 要求 `runtime_version != target_version`。同一逻辑键按最新 `time` 生效；同一时间同一逻辑键出现不同记录会报错。
+约束：`effective` 要求 `runtime_version == target_version`；`outdated` 要求 `runtime_version != target_version`。同一逻辑键按窗口与适用过滤后的最新 `time` 生效；同一时间同一逻辑键出现不同记录会报错。
 
 ### 改进闭环记录（`record_type: "improvement"`）
 
@@ -95,7 +97,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 | `observation_hours` | 数值 ≥ 0，观察小时数 |
 | `time` | 复验时间（带时区） |
 
-同一 `improvement_id` 多条记录时取最新 `time`；同一时间不同内容报冲突。`not_applicable` 不进入应跟踪分母。
+同一 `improvement_id` 多条记录时按窗口与适用过滤后的最新 `time` 取数；同一时间不同内容报冲突。`not_applicable` 不进入应跟踪分母。
 
 ## 归并、去重与时间线规则
 
@@ -105,7 +107,15 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 - 统计单位为 `(skill, task)` 任务单元，同一观察窗口内每个单元只计一次；不同技能可分别计入，`unique_tasks` 按任务去重。窗口归属按窗口内事件过滤后重建任务视图，多次尝试保留明细。
 - 尝试排序以 `attempt` 序号优先，再按时间与 `event_id` 稳定排序；`missing_attempts` 列出 `1..max(attempt)` 中缺失的序号。
 - 时间线模式：`auto_used`、`explicit_used`、`used`、`read_only`、`loaded_not_executed`、`not_used`、`unobservable`。`observability=unobservable` 或 `execution=unknown` 优先归为 `unobservable`。
+- `observability=unobservable` 只允许与 `execution=unknown` 搭配；`observability=unobservable` 且 `execution` 为其他值（例如 `executed`）属于矛盾组合，在校验阶段拒绝并返回退出码 2。
 - 任务级「首次验收」取最小 `attempt` 序号的 `acceptance`，不是最早时间戳。
+
+## 过滤、窗口与记录统计
+
+- 过滤值必须是对应字段的匿名别名（`version` 使用版本规则，`skill` 使用 Skill 别名规则）；非法过滤值抛出 `TraceError`，CLI 返回退出码 2。
+- 窗口为闭区间，先按窗口和过滤条件筛选记录，再归并计算：入口状态按窗口内 `(device, client, role, skill)` 取最新 `time`，改进记录按窗口内 `improvement_id` 取最新 `time`。窗口外更晚的记录不会覆盖窗口内样本，窗口内无记录时该键无样本。
+- 事件过滤支持全部筛选键；入口状态仅能关联 `device`、`client`、`role`、`skill`、`version` 与时间窗口，改进记录仅能关联 `skill`、`version` 与时间窗口。若过滤包含某个指标无法关联的维度，该指标不返回全局值，而是按空样本处理，并在 `version_effectiveness.not_applicable_filters` 或 `closure_recurrence.not_applicable_filters` 中列出不可关联的过滤键。
+- `summary` 的 `records` 反映过滤与窗口后的数据集：`records_read`、`events`、`duplicate_events`、`entries`、`duplicate_entries`、`entries_latest`、`improvement_rows`、`improvements`、`duplicate_improvements` 都按当前范围统计；`validate` 始终按全量输入统计。
 
 ## 分类口径
 
@@ -127,31 +137,32 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 
 ## 七项指标
 
-比率为 `{status, numerator, denominator, value, display}`；`denominator == 0` 时 `status="no_sample"`、`value=null`、`display="无样本"`。每个指标同时输出伴随量，不能只看百分比。
+比率为 `{status, numerator, denominator, value, display}`；`denominator == 0` 时 `status="no_sample"`、`value=null`、`display="无样本"`。每个指标同时输出伴随量，不能只看百分比；JSON 输出全部字段，中文文本摘要也打印全部伴随量（包括记录计数、逐任务明细与 `not_applicable_filters`）。
 
 | 指标键 | 分子 / 分母 | 必须同时阅读的伴随量 |
 | --- | --- | --- |
 | `usage_coverage` 实际使用覆盖率 | 适用且实际使用 ÷（适用且使用 + 适用且确认未使用） | `applicable_total`、`unobserved`、`unobservable_reasons`、`unknown_applicability`、`decided_not_used` |
 | `auto_hit_rate` 自动命中率 | 具备条件且自动选中并加载 ÷ 可判定的自动候选任务 | `auto_eligible_total`、`explicit_invoked`、`manual_only`、`excluded_explicit`、`excluded_unobservable` |
 | `misuse_rate` 误用率 | 可判定不适用但实际使用 ÷ 可判定不适用 | `not_applicable_total`、`wrong_selection_not_executed`、`not_applicable_unused`、`unobservable_not_applicable` |
-| `version_effectiveness` 版本生效率 | 最新入口状态为 `effective` ÷ 入口总数 | `reasons`：`offline`、`pending_reload`、`unobservable`、`outdated` 保留在分母并单列 |
-| `first_pass_acceptance` 一次验收通过率 | 首次尝试 `acceptance=pass` ÷ 首次尝试验收非 `unknown` | `failed`、`unknown`、`needs_rework`、`scope_changed` |
+| `version_effectiveness` 版本生效率 | 最新入口状态为 `effective` ÷ 入口总数 | `reasons`：`offline`、`pending_reload`、`unobservable`、`outdated` 保留在分母并单列；`not_applicable_filters` 列出入口无法关联的过滤维度 |
+| `first_pass_acceptance` 一次验收通过率 | 非 `scope_changed` 任务中首次尝试 `acceptance=pass` ÷ 非 `scope_changed` 且首次尝试验收非 `unknown` | `failed`、`unknown`、`needs_rework`、`scope_changed` |
 | `rework_and_cost` 返工与成本 | 非比率指标；按任务单元聚合 | `units`、`unique_tasks`、`attempts`、`retry_attempts`、`failed_attempts`、`totals`、`retry_totals`、`per_task_average`、`by_version`、`per_task` |
-| `closure_recurrence` 闭环与复发 | `passed` ÷ 非 `not_applicable` 的改进数 | `failed`、`pending`、`pending_reasons`、`not_tracked`、`recurrence_total`、`observation_hours_total`、`recurrences` |
+| `closure_recurrence` 闭环与复发 | `passed` ÷ 非 `not_applicable` 的改进数 | `failed`、`pending`、`pending_reasons`、`not_tracked`、`recurrence_total`、`observation_hours_total`、`recurrences`、`not_applicable_filters` |
 
 口径说明：
 
 - 适用但不可观测的任务计入 `usage_coverage.applicable_total` 与 `unobserved`，但不进入分母；适用性未知的任务单列，不进入任何比率的分子或分母。
 - `misuse_rate` 的分母只包含可观测的不适用任务；不可观测的不适用任务单列 `unobservable_not_applicable`。
 - 自动命中率中，点名调用与只允许手动的任务单列，不混入自动分母；不可观测的自动候选单列 `excluded_unobservable`。
-- 版本生效率按入口逻辑键取最新检查；`offline`、`pending_reload`、`unobservable`、`outdated` 均保留在分母。
-- 一次验收通过率按任务最小 `attempt` 的验收；`scope_changed=true` 单独计数，不把新增需求计为原任务失败。
+- 版本生效率先按窗口与适用过滤筛选入口记录，再按入口逻辑键取最新检查；`offline`、`pending_reload`、`unobservable`、`outdated` 均保留在分母。过滤包含 `project` 或 `task` 时入口无法关联，指标为 `no_sample` 并在 `not_applicable_filters` 标注。
+- 一次验收通过率按任务最小 `acceptance` 的尝试判定；`scope_changed=true` 的任务不计入分子、分母、`failed`、`unknown` 与 `needs_rework`，单独计入 `scope_changed` 伴随量。返工与成本中的 `failed_attempts` 也不计入 `scope_changed=true` 的尝试；原始成本汇总仍保留全部尝试，便于核对实际开销。
 - 返工与成本同时给出总成本、重试尝试成本、每任务平均、按版本分组与逐任务明细；`retry_attempts` 为非首尝试的尝试数。
-- 闭环与复发中，`pending_reason` 统计待跟进原因；`recurrences` 只列 `recurrence_count > 0` 的跟踪项；观察时间按跟踪项 `observation_hours` 汇总。
+- 闭环与复发先按窗口与适用过滤筛选改进记录，再按 `improvement_id` 取最新；`pending_reason` 统计待跟进原因，`recurrences` 只列 `recurrence_count > 0` 的跟踪项，观察时间按跟踪项 `observation_hours` 汇总。过滤包含 `device`、`client`、`role`、`project` 或 `task` 时改进记录无法关联，指标为 `no_sample` 并在 `not_applicable_filters` 标注。
+- 不可观测事件缺省 `unobservable_reason` 规范化为 `unspecified`，因此缺省记录与显式 `unspecified` 在时间线输出和重复事件判定中一致。
 
 ## 样例与独立复验
 
-`tests/fixtures/skills_trace/example.jsonl` 是纯合成样例：4 个唯一事件（另含 1 条重复事件）、2 条入口状态、2 条改进记录。`validate` 应报告 `events=4`、`duplicate_events=1`、`entries=2`、`improvements=2`、`task_skill_pairs=3`。`summary` 应报告实际使用覆盖率 `1/1`、版本生效率 `1/2`、闭环 `1/2`、返工与成本 `attempts=4`。
+`tests/fixtures/skills_trace/example.jsonl` 是纯合成样例：4 个唯一事件（另含 1 条重复事件）、2 条入口状态、2 条改进记录。`validate` 应报告 `records_read=9`、`events=4`、`duplicate_events=1`、`entries=2`、`improvement_rows=2`、`improvements=2`、`task_skill_pairs=3`。`summary` 应报告实际使用覆盖率 `1/1`、版本生效率 `1/2`、闭环 `1/2`、返工与成本 `attempts=4`。
 
 ```bash
 python -B -m unittest discover -s tests -p test_skills_trace.py

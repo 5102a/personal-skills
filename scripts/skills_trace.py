@@ -108,8 +108,10 @@ def require_mapping(record, label):
 
 
 def validate_alias(value, label, *, skill=False):
+    if not isinstance(value, str) or len(value) > 64:
+        raise TraceError(f"{label}: expected an anonymized alias up to 64 characters")
     pattern = SKILL_RE if skill else ALIAS_RE
-    if not isinstance(value, str) or not pattern.fullmatch(value):
+    if not pattern.fullmatch(value):
         raise TraceError(f"{label}: expected an anonymized alias")
     return value
 
@@ -287,8 +289,14 @@ def validate_event(raw):
     if skill_source is not None:
         record["skill_source"] = validate_alias(skill_source, f"{label}.skill_source")
     reason = raw.get("unobservable_reason")
-    if reason is not None:
-        record["unobservable_reason"] = validate_alias(reason, f"{label}.unobservable_reason")
+    if reason is None:
+        if record["observability"] == "unobservable":
+            reason = "unspecified"
+    else:
+        reason = validate_alias(reason, f"{label}.unobservable_reason")
+    record["unobservable_reason"] = reason
+    if record["observability"] == "unobservable" and record["execution"] != "unknown":
+        raise TraceError(f"{label}: observability=unobservable requires execution=unknown")
     selection_reason = raw.get("selection_reason", "")
     if not isinstance(selection_reason, str) or len(selection_reason) > 300:
         raise TraceError(f"{label}.selection_reason: expected a string up to 300 characters")
@@ -436,6 +444,8 @@ def load_files(paths):
         path = Path(raw_path)
         try:
             text = path.read_text(encoding="utf-8")
+        except UnicodeError as exc:
+            raise TraceError(f"{path}: invalid UTF-8 input: {exc}") from exc
         except OSError as exc:
             raise TraceError(f"{path}: {exc}") from exc
         stripped = text.strip()
@@ -463,11 +473,12 @@ def prepare(records):
     if not isinstance(records, (list, tuple)):
         raise TraceError("records must be a list")
     events_by_id = {}
+    duplicate_event_rows = []
     entries_by_id = {}
-    improvements = {}
-    duplicate_events = 0
-    duplicate_entries = 0
-    duplicate_improvements = 0
+    duplicate_entry_rows = []
+    improvements_by_id = {}
+    improvement_canonicals = {}
+    duplicate_improvement_rows = []
     for index, raw in enumerate(records, 1):
         if not isinstance(raw, dict):
             raise TraceError(f"record {index}: expected a JSON object")
@@ -479,7 +490,7 @@ def prepare(records):
             if existing is None:
                 events_by_id[event_id] = event
             elif canonical(existing) == canonical(event):
-                duplicate_events += 1
+                duplicate_event_rows.append(event)
             else:
                 raise TraceError(f"event {event_id}: conflicting duplicate event_id")
         elif record_type == "entry":
@@ -489,21 +500,22 @@ def prepare(records):
             if existing is None:
                 entries_by_id[entry_id] = entry
             elif canonical(existing) == canonical(entry):
-                duplicate_entries += 1
+                duplicate_entry_rows.append(entry)
             else:
                 raise TraceError(f"entry {entry_id}: conflicting duplicate entry_id")
         elif record_type == "improvement":
             improvement = validate_improvement(raw)
             improvement_id = improvement["improvement_id"]
-            existing = improvements.get(improvement_id)
-            if existing is None:
-                improvements[improvement_id] = improvement
-            elif canonical(existing) == canonical(improvement):
-                duplicate_improvements += 1
-            elif existing["_dt"] == improvement["_dt"]:
-                raise TraceError(f"improvement {improvement_id}: conflicting records at the same time")
-            elif improvement["_dt"] > existing["_dt"]:
-                improvements[improvement_id] = improvement
+            rows = improvements_by_id.setdefault(improvement_id, [])
+            seen_canonicals = improvement_canonicals.setdefault(improvement_id, set())
+            record_canonical = canonical(improvement)
+            if record_canonical in seen_canonicals:
+                duplicate_improvement_rows.append(improvement)
+            else:
+                if any(row["_dt"] == improvement["_dt"] for row in rows):
+                    raise TraceError(f"improvement {improvement_id}: conflicting records at the same time")
+                seen_canonicals.add(record_canonical)
+                rows.append(improvement)
         else:
             raise TraceError(f"record {index}: record_type must be event, entry or improvement")
     events = sorted(
@@ -535,33 +547,37 @@ def prepare(records):
                 f"conflicting task annotations for skill {event['skill']!r}, task {event['task']!r}: "
                 "applicability, applicability_criteria, auto_eligible and manual_only must agree"
             )
-    grouped_entries = {}
-    for entry in sorted(entries_by_id.values(), key=lambda item: (item["_dt"], item["entry_id"])):
+    entry_times = {}
+    for entry in entries_by_id.values():
         entry_key = (entry["device"], entry["client"], entry["role"], entry["skill"])
-        existing = grouped_entries.get(entry_key)
-        if existing is not None and existing["_dt"] == entry["_dt"]:
+        seen_times = entry_times.setdefault(entry_key, set())
+        if entry["_dt"] in seen_times:
             raise TraceError(f"entry key {entry_key}: conflicting checks at the same time")
-        grouped_entries[entry_key] = entry
-    latest_entries = sorted(
-        grouped_entries.values(), key=lambda item: (item["device"], item["client"], item["role"], item["skill"])
+        seen_times.add(entry["_dt"])
+    all_entries = sorted(
+        entries_by_id.values(),
+        key=lambda item: (item["device"], item["client"], item["role"], item["skill"], item["_dt"], item["entry_id"]),
     )
-    latest_improvements = sorted(improvements.values(), key=lambda item: item["improvement_id"])
-    stats = {
-        "records_read": len(records),
-        "events": len(events),
-        "duplicate_events": duplicate_events,
-        "entries": len(entries_by_id),
-        "duplicate_entries": duplicate_entries,
-        "entries_latest": len(latest_entries),
-        "improvements": len(latest_improvements),
-        "duplicate_improvements": duplicate_improvements,
-    }
+    all_improvements = sorted(
+        (row for rows in improvements_by_id.values() for row in rows),
+        key=lambda item: (item["improvement_id"], item["_dt"], canonical(item)),
+    )
     return {
         "events": events,
-        "entries": latest_entries,
-        "improvements": latest_improvements,
-        "stats": stats,
+        "duplicate_event_rows": duplicate_event_rows,
+        "entries": all_entries,
+        "duplicate_entry_rows": duplicate_entry_rows,
+        "improvements": all_improvements,
+        "duplicate_improvement_rows": duplicate_improvement_rows,
     }
+
+
+def validate_filter_value(key, value, label):
+    if not isinstance(value, str) or not value:
+        raise TraceError(f"{label}: values must be non-empty strings")
+    if key == "version":
+        return validate_version(value, label)
+    return validate_alias(value, label, skill=(key == "skill"))
 
 
 def normalize_filters(filters):
@@ -579,11 +595,11 @@ def normalize_filters(filters):
             values = [values]
         if not isinstance(values, (list, tuple, set)):
             raise TraceError(f"filter {key!r}: expected a list of values")
+        if isinstance(values, set):
+            values = sorted(values)
         cleaned = []
-        for value in values:
-            if not isinstance(value, str) or not value:
-                raise TraceError(f"filter {key!r}: values must be non-empty strings")
-            cleaned.append(value)
+        for index, value in enumerate(values, 1):
+            cleaned.append(validate_filter_value(key, value, f"filter {key!r}[{index}]"))
         if cleaned:
             normalized[key] = sorted(set(cleaned))
     return normalized
@@ -619,6 +635,8 @@ def entry_matches(entry, filters, start, end):
         return False
     if end is not None and entry["_dt"] > end:
         return False
+    if "project" in filters or "task" in filters:
+        return False
     for key, values in filters.items():
         if key == "skill":
             if entry["skill"] not in values:
@@ -637,10 +655,81 @@ def improvement_matches(improvement, filters, start, end):
         return False
     if end is not None and improvement["_dt"] > end:
         return False
+    if any(key in filters for key in ("device", "client", "role", "project", "task")):
+        return False
     for key in ("skill", "version"):
         if key in filters and improvement.get(key) not in filters[key]:
             return False
     return True
+
+
+def select_entries(prepared, filters, start, end):
+    eligible = [entry for entry in prepared["entries"] if entry_matches(entry, filters, start, end)]
+    latest = {}
+    for entry in sorted(eligible, key=lambda item: (item["_dt"], item["entry_id"])):
+        key = (entry["device"], entry["client"], entry["role"], entry["skill"])
+        latest[key] = entry
+    return sorted(latest.values(), key=lambda item: (item["device"], item["client"], item["role"], item["skill"]))
+
+
+def select_improvements(prepared, filters, start, end):
+    eligible = [
+        item for item in prepared["improvements"] if improvement_matches(item, filters, start, end)
+    ]
+    latest = {}
+    for item in sorted(eligible, key=lambda row: (row["_dt"], canonical(row))):
+        latest[item["improvement_id"]] = item
+    return sorted(latest.values(), key=lambda item: item["improvement_id"])
+
+
+def scoped_stats(prepared, filters, start, end):
+    filtered_events = [
+        event for event in prepared["events"] if event_matches(event, filters, start, end)
+    ]
+    duplicate_events = [
+        event
+        for event in prepared["duplicate_event_rows"]
+        if event_matches(event, filters, start, end)
+    ]
+    filtered_entries = [
+        entry for entry in prepared["entries"] if entry_matches(entry, filters, start, end)
+    ]
+    duplicate_entries = [
+        entry
+        for entry in prepared["duplicate_entry_rows"]
+        if entry_matches(entry, filters, start, end)
+    ]
+    latest_entries = select_entries(prepared, filters, start, end)
+    filtered_improvements = [
+        item
+        for item in prepared["improvements"]
+        if improvement_matches(item, filters, start, end)
+    ]
+    duplicate_improvements = [
+        item
+        for item in prepared["duplicate_improvement_rows"]
+        if improvement_matches(item, filters, start, end)
+    ]
+    latest_improvements = select_improvements(prepared, filters, start, end)
+    records_read = (
+        len(filtered_events)
+        + len(duplicate_events)
+        + len(filtered_entries)
+        + len(duplicate_entries)
+        + len(filtered_improvements)
+        + len(duplicate_improvements)
+    )
+    return {
+        "records_read": records_read,
+        "events": len(filtered_events),
+        "duplicate_events": len(duplicate_events),
+        "entries": len(filtered_entries),
+        "duplicate_entries": len(duplicate_entries),
+        "entries_latest": len(latest_entries),
+        "improvement_rows": len(filtered_improvements),
+        "improvements": len(latest_improvements),
+        "duplicate_improvements": len(duplicate_improvements),
+    }
 
 
 def attempt_mode(event):
@@ -741,7 +830,10 @@ def build_task_view(skill, task, attempts):
         },
         "scope_changed": any(item["scope_changed"] for item in attempts),
         "failed_attempts": sum(
-            1 for item in attempts if item["failure_stage"] != "none" or item["acceptance"] == "fail"
+            1
+            for item in attempts
+            if not item["scope_changed"]
+            and (item["failure_stage"] != "none" or item["acceptance"] == "fail")
         ),
         "retry_attempts": retry_attempts,
         "missing_attempts": missing_attempts,
@@ -934,7 +1026,7 @@ def compute_rework_and_cost(views):
     }
 
 
-def compute_metrics(views, prepared, filters, start, end):
+def compute_metrics(views, filtered_entries, filtered_improvements, filters):
     applicable = [view for view in views if view["applicability"] == "applicable"]
     used = sum(1 for view in applicable if view["usage_state"] == "used")
     unobserved = [view for view in applicable if view["usage_state"] == "unobservable"]
@@ -1006,28 +1098,33 @@ def compute_metrics(views, prepared, filters, start, end):
             1 for view in not_applicable if view["usage_state"] == "unobservable"
         ),
     }
-    filtered_entries = [
-        entry for entry in prepared["entries"] if entry_matches(entry, filters, start, end)
-    ]
     effective = sum(1 for entry in filtered_entries if entry["status"] == "effective")
     reasons = {"outdated": 0, "offline": 0, "pending_reload": 0, "unobservable": 0}
     for entry in filtered_entries:
         if entry["status"] in reasons:
             reasons[entry["status"]] += 1
-    version_effectiveness = {**ratio_result(effective, len(filtered_entries)), "reasons": reasons}
-    first_pass_denominator = sum(1 for view in views if view["first_acceptance"] != "unknown")
-    first_pass_numerator = sum(1 for view in views if view["first_acceptance"] == "pass")
+    entry_filter_limitations = sorted(key for key in filters if key in ("project", "task"))
+    version_effectiveness = {
+        **ratio_result(effective, len(filtered_entries)),
+        "reasons": reasons,
+        "not_applicable_filters": entry_filter_limitations,
+    }
+    first_pass_views = [view for view in views if not view["scope_changed"]]
+    first_pass_denominator = sum(
+        1 for view in first_pass_views if view["first_acceptance"] != "unknown"
+    )
+    first_pass_numerator = sum(
+        1 for view in first_pass_views if view["first_acceptance"] == "pass"
+    )
     first_pass_acceptance = {
         **ratio_result(first_pass_numerator, first_pass_denominator),
-        "failed": sum(1 for view in views if view["first_acceptance"] == "fail"),
-        "unknown": sum(1 for view in views if view["first_acceptance"] == "unknown"),
-        "needs_rework": sum(1 for view in views if view["rework_rounds"] > 0),
+        "failed": sum(1 for view in first_pass_views if view["first_acceptance"] == "fail"),
+        "unknown": sum(1 for view in first_pass_views if view["first_acceptance"] == "unknown"),
+        "needs_rework": sum(1 for view in first_pass_views if view["rework_rounds"] > 0),
         "scope_changed": sum(1 for view in views if view["scope_changed"]),
     }
     rework_and_cost = compute_rework_and_cost(views)
-    improvements = [
-        item for item in prepared["improvements"] if improvement_matches(item, filters, start, end)
-    ]
+    improvements = filtered_improvements
     tracked = [item for item in improvements if item["status"] != "not_applicable"]
     passed = sum(1 for item in tracked if item["status"] == "passed")
     pending_items = [item for item in tracked if item["status"] == "pending"]
@@ -1047,6 +1144,9 @@ def compute_metrics(views, prepared, filters, start, end):
         for item in tracked
         if item["recurrence_count"] > 0
     ]
+    improvement_filter_limitations = sorted(
+        key for key in filters if key in ("device", "client", "role", "project", "task")
+    )
     closure_recurrence = {
         **ratio_result(passed, len(tracked)),
         "failed": sum(1 for item in tracked if item["status"] == "failed"),
@@ -1056,6 +1156,7 @@ def compute_metrics(views, prepared, filters, start, end):
         "recurrence_total": sum(item["recurrence_count"] for item in tracked),
         "observation_hours_total": sum(item["observation_hours"] for item in tracked),
         "recurrences": recurrences,
+        "not_applicable_filters": improvement_filter_limitations,
     }
     return {
         "usage_coverage": coverage,
@@ -1078,12 +1179,17 @@ def summary_report(records, *, filters=None, window_start=None, window_end=None)
     start, end = parse_window(window_start, window_end)
     views, filtered_events = build_task_views(prepared, normalized_filters, start, end)
     classification = compute_classification(views)
-    metrics = compute_metrics(views, prepared, normalized_filters, start, end)
+    filtered_entries = select_entries(prepared, normalized_filters, start, end)
+    filtered_improvements = select_improvements(prepared, normalized_filters, start, end)
+    stats = scoped_stats(prepared, normalized_filters, start, end)
+    metrics = compute_metrics(
+        views, filtered_entries, filtered_improvements, normalized_filters
+    )
     return {
         "schema": SCHEMA,
         "filters": normalized_filters,
         "window": window_block(start, end),
-        "records": prepared["stats"],
+        "records": stats,
         "task_skill_pairs": len(views),
         "unique_tasks": len({view["task"] for view in views}),
         "attempts": len(filtered_events),
@@ -1202,7 +1308,7 @@ def timeline_report(records, *, filters=None, window_start=None, window_end=None
 def validate_only(records):
     prepared = prepare(records)
     views, _ = build_task_views(prepared, {}, None, None)
-    stats = prepared["stats"]
+    stats = scoped_stats(prepared, {}, None, None)
     return {
         "schema": SCHEMA,
         "valid": True,
@@ -1212,6 +1318,7 @@ def validate_only(records):
         "entries": stats["entries"],
         "entries_latest": stats["entries_latest"],
         "duplicate_entries": stats["duplicate_entries"],
+        "improvement_rows": stats["improvement_rows"],
         "improvements": stats["improvements"],
         "duplicate_improvements": stats["duplicate_improvements"],
         "task_skill_pairs": len(views),
@@ -1223,57 +1330,76 @@ def render_summary(report):
     metrics = report["metrics"]
     stats = report["records"]
     categories = report["classification"]["categories"]
+    coverage = metrics["usage_coverage"]
+    auto = metrics["auto_hit_rate"]
+    misuse = metrics["misuse_rate"]
+    version = metrics["version_effectiveness"]
+    first_pass = metrics["first_pass_acceptance"]
+    cost = metrics["rework_and_cost"]
+    closure = metrics["closure_recurrence"]
     lines = [
         (
-            f"记录: events={stats['events']} duplicate_events={stats['duplicate_events']} "
-            f"entries={stats['entries']} improvements={stats['improvements']}"
+            f"记录: records_read={stats['records_read']} events={stats['events']} "
+            f"duplicate_events={stats['duplicate_events']} entries={stats['entries']} "
+            f"duplicate_entries={stats['duplicate_entries']} entries_latest={stats['entries_latest']} "
+            f"improvement_rows={stats['improvement_rows']} improvements={stats['improvements']} "
+            f"duplicate_improvements={stats['duplicate_improvements']}"
         ),
         (
             f"任务: task_skill_pairs={report['task_skill_pairs']} "
             f"unique_tasks={report['unique_tasks']} attempts={report['attempts']}"
         ),
         (
-            f"实际使用覆盖率: {metrics['usage_coverage']['display']} "
-            f"(适用 {metrics['usage_coverage']['applicable_total']}, "
-            f"未观测 {metrics['usage_coverage']['unobserved']}, "
-            f"适用性未知 {metrics['usage_coverage']['unknown_applicability']})"
+            f"实际使用覆盖率: {coverage['display']} "
+            f"(applicable_total={coverage['applicable_total']}, unobserved={coverage['unobserved']}, "
+            f"unobservable_reasons={coverage['unobservable_reasons']}, "
+            f"unknown_applicability={coverage['unknown_applicability']}, "
+            f"decided_not_used={coverage['decided_not_used']})"
         ),
         (
-            f"自动命中率: {metrics['auto_hit_rate']['display']} "
-            f"(点名 {metrics['auto_hit_rate']['explicit_invoked']}, "
-            f"仅手动 {metrics['auto_hit_rate']['manual_only']}, "
-            f"不可观测排除 {metrics['auto_hit_rate']['excluded_unobservable']})"
+            f"自动命中率: {auto['display']} "
+            f"(auto_eligible_total={auto['auto_eligible_total']}, "
+            f"explicit_invoked={auto['explicit_invoked']}, manual_only={auto['manual_only']}, "
+            f"excluded_explicit={auto['excluded_explicit']}, "
+            f"excluded_unobservable={auto['excluded_unobservable']})"
         ),
         (
-            f"误用率: {metrics['misuse_rate']['display']} "
-            f"(误选后未执行 {metrics['misuse_rate']['wrong_selection_not_executed']}, "
-            f"不可观测不适用 {metrics['misuse_rate']['unobservable_not_applicable']})"
+            f"误用率: {misuse['display']} "
+            f"(not_applicable_total={misuse['not_applicable_total']}, "
+            f"wrong_selection_not_executed={misuse['wrong_selection_not_executed']}, "
+            f"not_applicable_unused={misuse['not_applicable_unused']}, "
+            f"unobservable_not_applicable={misuse['unobservable_not_applicable']})"
         ),
         (
-            f"版本生效率: {metrics['version_effectiveness']['display']} "
-            f"(原因 {metrics['version_effectiveness']['reasons']})"
+            f"版本生效率: {version['display']} (reasons={version['reasons']}, "
+            f"not_applicable_filters={version['not_applicable_filters']})"
         ),
         (
-            f"一次验收通过率: {metrics['first_pass_acceptance']['display']} "
-            f"(失败 {metrics['first_pass_acceptance']['failed']}, "
-            f"未知 {metrics['first_pass_acceptance']['unknown']}, "
-            f"需返工 {metrics['first_pass_acceptance']['needs_rework']}, "
-            f"范围变更 {metrics['first_pass_acceptance']['scope_changed']})"
+            f"一次验收通过率: {first_pass['display']} "
+            f"(failed={first_pass['failed']}, unknown={first_pass['unknown']}, "
+            f"needs_rework={first_pass['needs_rework']}, scope_changed={first_pass['scope_changed']})"
         ),
         (
-            f"返工与成本: {metrics['rework_and_cost']['display']} "
-            f"(units={metrics['rework_and_cost']['units']}, "
-            f"attempts={metrics['rework_and_cost']['attempts']}, "
-            f"elapsed_ms={metrics['rework_and_cost']['totals']['elapsed_ms']}, "
-            f"tokens={metrics['rework_and_cost']['totals']['tokens']})"
+            f"返工与成本: {cost['display']} "
+            f"(status={cost['status']}, units={cost['units']}, unique_tasks={cost['unique_tasks']}, "
+            f"attempts={cost['attempts']}, retry_attempts={cost['retry_attempts']}, "
+            f"failed_attempts={cost['failed_attempts']}, totals={cost['totals']}, "
+            f"retry_totals={cost['retry_totals']}, per_task_average={cost['per_task_average']}, "
+            f"by_version={cost['by_version']})"
         ),
         (
-            f"闭环与复发: {metrics['closure_recurrence']['display']} "
-            f"(未跟踪 {metrics['closure_recurrence']['not_tracked']}, "
-            f"同因复发 {metrics['closure_recurrence']['recurrence_total']})"
+            f"闭环与复发: {closure['display']} "
+            f"(failed={closure['failed']}, pending={closure['pending']}, "
+            f"pending_reasons={closure['pending_reasons']}, not_tracked={closure['not_tracked']}, "
+            f"recurrence_total={closure['recurrence_total']}, "
+            f"observation_hours_total={closure['observation_hours_total']}, "
+            f"recurrences={closure['recurrences']}, "
+            f"not_applicable_filters={closure['not_applicable_filters']})"
         ),
         "分类: " + ", ".join(f"{key}={value}" for key, value in categories.items()),
     ]
+    for row in cost["per_task"]:
+        lines.append(f"  per_task={row}")
     return "\n".join(lines)
 
 
@@ -1385,7 +1511,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         return run_command(args)
-    except (TraceError, OSError) as exc:
+    except (TraceError, OSError, UnicodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

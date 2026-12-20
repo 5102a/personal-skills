@@ -401,12 +401,12 @@ class SkillsTraceTests(unittest.TestCase):
         ]
         report = skills_trace.summary_report(records)
         first_pass = report["metrics"]["first_pass_acceptance"]
-        self.assertEqual(first_pass["numerator"], 2)
-        self.assertEqual(first_pass["denominator"], 3)
-        self.assertAlmostEqual(first_pass["value"], 2 / 3)
+        self.assertEqual(first_pass["numerator"], 1)
+        self.assertEqual(first_pass["denominator"], 2)
+        self.assertAlmostEqual(first_pass["value"], 0.5)
         self.assertEqual(first_pass["failed"], 1)
         self.assertEqual(first_pass["unknown"], 1)
-        self.assertEqual(first_pass["needs_rework"], 2)
+        self.assertEqual(first_pass["needs_rework"], 1)
         self.assertEqual(first_pass["scope_changed"], 1)
         cost = report["metrics"]["rework_and_cost"]
         self.assertEqual(cost["status"], "ok")
@@ -611,6 +611,10 @@ class SkillsTraceTests(unittest.TestCase):
             ("attempt zero", lambda: base_event(attempt=0), "attempt"),
             ("bad acceptance", lambda: base_event(acceptance="maybe"), "acceptance"),
             ("bad boolean", lambda: base_event(auto_eligible="yes"), "auto_eligible"),
+            ("unobservable executed", lambda: base_event(observability="unobservable", execution="executed"), "observability"),
+            ("long alias", lambda: base_event(device="a" * 65), "device"),
+            ("long skill alias", lambda: base_event(skill="a" * 65), "skill"),
+            ("long action", lambda: base_event(actions=["x" * 201]), "actions"),
         ]
         for label, build, pattern in cases:
             with self.subTest(case=label):
@@ -650,6 +654,12 @@ class SkillsTraceTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(skills_trace.TraceError, "filter"):
             skills_trace.summary_report([], filters={"unknown": ["x"]})
+        with self.assertRaisesRegex(skills_trace.TraceError, "filter"):
+            skills_trace.summary_report([], filters={"device": ["BAD VALUE"]})
+        with self.assertRaisesRegex(skills_trace.TraceError, "filter"):
+            skills_trace.summary_report([], filters={"version": ["bad version"]})
+        with self.assertRaisesRegex(skills_trace.TraceError, "filter"):
+            skills_trace.summary_report([], filters={"skill": ["Bad-Skill"]})
 
     def test_load_files_rejects_malformed_jsonl_and_missing_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -676,15 +686,18 @@ class SkillsTraceTests(unittest.TestCase):
 
     def test_fixture_is_synthetic_and_valid(self):
         text = FIXTURE.read_text(encoding="utf-8")
-        self.assertNotIn("Users", text)
-        self.assertNotIn("http", text)
-        self.assertNotRegex(text, r"[A-Za-z]:\\\\")
+        self.assertNotRegex(text, r"(?i)users")
+        self.assertNotIn("http", text.lower())
+        self.assertNotRegex(text, r"[A-Za-z]:[\\/]")
+        self.assertNotIn("\\", text)
         records = skills_trace.load_files([FIXTURE])
         stats = skills_trace.validate_only(records)
         self.assertEqual(stats["valid"], True)
+        self.assertEqual(stats["records_read"], 9)
         self.assertEqual(stats["events"], 4)
         self.assertEqual(stats["duplicate_events"], 1)
         self.assertEqual(stats["entries"], 2)
+        self.assertEqual(stats["improvement_rows"], 2)
         self.assertEqual(stats["improvements"], 2)
         self.assertEqual(stats["task_skill_pairs"], 3)
 
@@ -739,6 +752,188 @@ class SkillsTraceTests(unittest.TestCase):
             self.assertEqual(bad_validate.returncode, 2)
         help_result = self.run_cli("--help")
         self.assertEqual(help_result.returncode, 0, help_result.stderr)
+
+    def test_scope_changed_failures_are_excluded_from_first_pass_and_failed_attempts(self):
+        records = [
+            base_event(
+                event_id="evt-1", task="task-001", acceptance="fail",
+                failure_stage="acceptance", scope_changed=True, rework_rounds=1,
+            ),
+            base_event(event_id="evt-2", task="task-002", acceptance="pass"),
+            base_event(
+                event_id="evt-3", task="task-003", acceptance="fail",
+                failure_stage="acceptance", scope_changed=False,
+            ),
+        ]
+        report = skills_trace.summary_report(records)
+        first_pass = report["metrics"]["first_pass_acceptance"]
+        self.assertEqual(first_pass["numerator"], 1)
+        self.assertEqual(first_pass["denominator"], 2)
+        self.assertAlmostEqual(first_pass["value"], 0.5)
+        self.assertEqual(first_pass["failed"], 1)
+        self.assertEqual(first_pass["unknown"], 0)
+        self.assertEqual(first_pass["needs_rework"], 0)
+        self.assertEqual(first_pass["scope_changed"], 1)
+        cost = report["metrics"]["rework_and_cost"]
+        self.assertEqual(cost["units"], 3)
+        self.assertEqual(cost["failed_attempts"], 1)
+
+    def test_unobservable_reason_default_is_canonicalized(self):
+        missing = base_event(
+            event_id="evt-1", task="task-001", observability="unobservable", execution="unknown",
+        )
+        explicit = base_event(
+            event_id="evt-1", task="task-001", observability="unobservable", execution="unknown",
+            unobservable_reason="unspecified",
+        )
+        report = skills_trace.summary_report([missing, explicit])
+        self.assertEqual(report["records"]["events"], 1)
+        self.assertEqual(report["records"]["duplicate_events"], 1)
+        coverage = report["metrics"]["usage_coverage"]
+        self.assertEqual(coverage["unobserved"], 1)
+        self.assertEqual(coverage["unobservable_reasons"], {"unspecified": 1})
+        timeline = skills_trace.timeline_report([missing])
+        attempt = timeline["tasks"][0]["attempts"][0]
+        self.assertEqual(attempt["unobservable_reason"], "unspecified")
+
+    def test_filter_scope_applies_to_entries_improvements_and_records(self):
+        records = [
+            base_event(event_id="evt-1", task="task-001", device="device-a"),
+            base_event(event_id="evt-2", task="task-002", device="device-b"),
+            entry_record(
+                entry_id="entry-1", device="device-a", status="effective",
+                time="2026-12-20T10:00:00Z",
+            ),
+            entry_record(
+                entry_id="entry-2", device="device-b", status="offline",
+                time="2026-12-20T10:00:00Z",
+            ),
+            improvement_record(
+                improvement_id="imp-1", skill="skill-demo", version="v1", status="passed",
+            ),
+        ]
+        task_report = skills_trace.summary_report(records, filters={"task": ["task-001"]})
+        self.assertEqual(task_report["records"]["events"], 1)
+        self.assertEqual(task_report["records"]["entries"], 0)
+        self.assertEqual(task_report["records"]["improvements"], 0)
+        self.assertEqual(task_report["records"]["improvement_rows"], 0)
+        self.assertEqual(task_report["records"]["records_read"], 1)
+        version = task_report["metrics"]["version_effectiveness"]
+        self.assertEqual(version["status"], "no_sample")
+        self.assertEqual(version["denominator"], 0)
+        self.assertEqual(version["not_applicable_filters"], ["task"])
+        closure = task_report["metrics"]["closure_recurrence"]
+        self.assertEqual(closure["status"], "no_sample")
+        self.assertEqual(closure["not_applicable_filters"], ["task"])
+
+        device_report = skills_trace.summary_report(records, filters={"device": ["device-a"]})
+        self.assertEqual(device_report["records"]["events"], 1)
+        self.assertEqual(device_report["records"]["entries"], 1)
+        self.assertEqual(device_report["records"]["improvements"], 0)
+        self.assertEqual(device_report["records"]["records_read"], 2)
+        device_version = device_report["metrics"]["version_effectiveness"]
+        self.assertEqual(device_version["numerator"], 1)
+        self.assertEqual(device_version["denominator"], 1)
+        self.assertEqual(device_version["not_applicable_filters"], [])
+        device_closure = device_report["metrics"]["closure_recurrence"]
+        self.assertEqual(device_closure["status"], "no_sample")
+        self.assertEqual(device_closure["not_applicable_filters"], ["device"])
+
+        skill_report = skills_trace.summary_report(records, filters={"skill": ["skill-demo"]})
+        self.assertEqual(skill_report["records"]["events"], 2)
+        self.assertEqual(skill_report["records"]["entries"], 2)
+        self.assertEqual(skill_report["records"]["entries_latest"], 2)
+        self.assertEqual(skill_report["records"]["improvement_rows"], 1)
+        self.assertEqual(skill_report["records"]["improvements"], 1)
+        self.assertEqual(skill_report["records"]["records_read"], 5)
+        self.assertEqual(skill_report["metrics"]["version_effectiveness"]["numerator"], 1)
+        self.assertEqual(skill_report["metrics"]["version_effectiveness"]["denominator"], 2)
+        self.assertEqual(skill_report["metrics"]["closure_recurrence"]["denominator"], 1)
+
+    def test_window_selects_latest_entry_and_improvement_within_window(self):
+        records = [
+            entry_record(
+                entry_id="entry-1", time="2026-12-20T10:00:00Z", status="effective",
+            ),
+            entry_record(
+                entry_id="entry-2", time="2026-12-20T11:00:00Z", status="offline",
+            ),
+            improvement_record(
+                improvement_id="imp-1", time="2026-12-20T10:00:00Z", status="passed",
+            ),
+            improvement_record(
+                improvement_id="imp-1", time="2026-12-20T11:00:00Z", status="failed",
+            ),
+        ]
+        windowed = skills_trace.summary_report(
+            records,
+            window_start="2026-12-20T09:00:00Z",
+            window_end="2026-12-20T10:30:00Z",
+        )
+        version = windowed["metrics"]["version_effectiveness"]
+        self.assertEqual(version["numerator"], 1)
+        self.assertEqual(version["denominator"], 1)
+        self.assertEqual(version["reasons"]["offline"], 0)
+        closure = windowed["metrics"]["closure_recurrence"]
+        self.assertEqual(closure["numerator"], 1)
+        self.assertEqual(closure["denominator"], 1)
+        self.assertEqual(closure["failed"], 0)
+        self.assertEqual(windowed["records"]["entries"], 1)
+        self.assertEqual(windowed["records"]["entries_latest"], 1)
+        self.assertEqual(windowed["records"]["improvement_rows"], 1)
+        self.assertEqual(windowed["records"]["improvements"], 1)
+
+        full = skills_trace.summary_report(records)
+        full_version = full["metrics"]["version_effectiveness"]
+        self.assertEqual(full_version["numerator"], 0)
+        self.assertEqual(full_version["denominator"], 1)
+        self.assertEqual(full_version["reasons"]["offline"], 1)
+        full_closure = full["metrics"]["closure_recurrence"]
+        self.assertEqual(full_closure["numerator"], 0)
+        self.assertEqual(full_closure["denominator"], 1)
+        self.assertEqual(full_closure["failed"], 1)
+
+    def test_cli_rejects_invalid_utf8_filters_and_unobservable_contradiction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            invalid_utf8 = folder / "invalid-utf8.jsonl"
+            invalid_utf8.write_bytes(b"\xff\xfe\n")
+            with self.assertRaisesRegex(skills_trace.TraceError, "UTF-8"):
+                skills_trace.load_files([invalid_utf8])
+            utf8_result = self.run_cli("summary", str(invalid_utf8), "--json")
+            self.assertEqual(utf8_result.returncode, 2)
+            self.assertIn("error", utf8_result.stderr)
+            self.assertIn("UTF-8", utf8_result.stderr)
+            self.assertNotIn("Traceback", utf8_result.stderr)
+            contradiction = folder / "contradiction.jsonl"
+            contradiction.write_text(
+                json.dumps(base_event(
+                    observability="unobservable", execution="executed",
+                )) + "\n",
+                encoding="utf-8",
+            )
+            contradiction_result = self.run_cli("summary", str(contradiction), "--json")
+            self.assertEqual(contradiction_result.returncode, 2)
+            self.assertIn("error", contradiction_result.stderr)
+            self.assertIn("observability", contradiction_result.stderr)
+            self.assertIn("execution", contradiction_result.stderr)
+        filter_result = self.run_cli("summary", str(FIXTURE), "--device", "BAD VALUE", "--json")
+        self.assertEqual(filter_result.returncode, 2)
+        self.assertIn("error", filter_result.stderr)
+        self.assertIn("filter", filter_result.stderr)
+
+    def test_human_summary_includes_companion_fields(self):
+        result = self.run_cli("summary", str(FIXTURE))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for token in (
+            "records_read=", "unobservable_reasons=", "decided_not_used=",
+            "auto_eligible_total=", "excluded_explicit=", "not_applicable_total=",
+            "not_applicable_unused=", "scope_changed=", "failed_attempts=",
+            "retry_totals=", "per_task_average=", "by_version=",
+            "pending_reasons=", "observation_hours_total=", "recurrences=",
+            "per_task=", "not_applicable_filters=",
+        ):
+            self.assertIn(token, result.stdout)
 
     def run_cli(self, *args):
         return subprocess.run(
