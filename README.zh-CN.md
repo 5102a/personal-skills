@@ -15,12 +15,14 @@
 使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 21 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
 
 ```bash
-git clone -c core.autocrlf=false https://github.com/5102a/personal-skills.git
+git clone https://github.com/5102a/personal-skills.git
 cd personal-skills
 git rev-parse HEAD
 bash scripts/install.sh --list
 bash scripts/install.sh --dry-run --targets agents open-source-maintainer
 ```
+
+仓库已通过 `.gitattributes` 强制 `*.sh` 以 LF 检出，默认 `core.autocrlf` 设置即可，`-c core.autocrlf=false` 不再是必需。在该属性加入之前已克隆的 Windows 仓库，工作树仍为 CRLF：重新克隆，或执行 `git rm --cached -r . && git reset --hard`，新属性才会生效。
 
 记录 `git rev-parse HEAD` 输出的提交号。要固定版本，在干净的专用检出中用 `git switch --detach <commit>` 切换到已审阅的提交，再安装。保留检出目录，软链会随源码变化。换机器时重新检出同一提交并在新机器上安装。详见[固定版本和恢复步骤](docs/install.md)。
 

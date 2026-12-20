@@ -7,11 +7,13 @@
 在 Bash 中准备一个全新目录。需要 Git、Python 3.12 和 PyYAML 6.0.3（建议在虚拟环境运行 `python -m pip install PyYAML==6.0.3`）。仅在确认仓库和提交可信后运行其中的脚本。
 
 ```bash
-git clone -c core.autocrlf=false --no-checkout https://github.com/5102a/personal-skills.git skills-pin
+git clone --no-checkout https://github.com/5102a/personal-skills.git skills-pin
 cd skills-pin
 pin=$(git rev-parse --verify 'origin/main^{commit}')
 git log -1 --format='%H %s' "$pin"
 ```
+
+仓库的 `.gitattributes` 已强制 `*.sh` 以 LF 检出，默认 `core.autocrlf` 设置即可，`-c core.autocrlf=false` 不再是必需。在该属性加入之前已克隆的 Windows 检出，工作树仍为 CRLF：重新克隆，或执行 `git rm --cached -r . && git reset --hard`，新属性才会生效。
 
 审阅上面显示的版本。首次使用可以选这个提交。复现已有安装时，先重新赋值 `pin=已记录的完整提交号`。逐条执行，任一步失败就停下。
 
