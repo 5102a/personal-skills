@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
@@ -1271,19 +1272,60 @@ class MetaGateTest(unittest.TestCase):
 
     def test_invalid_or_missing_base_allowlist_fails_closed(self):
         base = self.git("rev-parse", "HEAD")
+        # Bootstrap: missing allowlist at merge_base is treated as an empty approved set.
         (self.repo / meta_gate.SHELL_TEST_ALLOWLIST_PATH).unlink()
         missing_base = self.commit("chore(harness): remove allowlist")
+        self.write("tests/test_existing.sh", "#!/usr/bin/env bash\nrun_check\n")
+        existing_base = self.commit("chore(harness): seed existing shell test without allowlist")
+
+        # Introducing the allowlist for existing tests without adding any new shell test passes.
+        self.write_allowlist([self.make_allowlist_entry("tests/test_existing.sh", state="approved")])
+        self.commit("chore(harness): bootstrap allowlist")
+        self.assertEqual(self.rules(existing_base), set())
+
+        # Bootstrap without allowlist still rejects newly added shell tests.
+        self.git("reset", "--hard", missing_base)
+        self.write("tests/test_unlisted.sh", "#!/usr/bin/env bash\nrun_check\n")
+        self.commit("chore(harness): add shell test without allowlist")
+        self.assertEqual(self.rules(missing_base), {"new_shell_test"})
+
+        # Bootstrap does NOT exempt self-approval in the same PR.
+        self.git("reset", "--hard", missing_base)
         self.write_allowlist([self.make_allowlist_entry("tests/test_from_head.sh", state="approved")])
         self.write("tests/test_from_head.sh", "#!/usr/bin/env bash\nrun_check\n")
         self.commit("chore(harness): try trusting head allowlist")
         self.assertEqual(
             self.rules(missing_base),
             {
-                "shell_test_allowlist_unreadable",
                 "shell_test_allowlist_modified_with_new_test",
                 "new_shell_test",
             },
         )
+
+        # Removing or renaming away the allowlist in a PR head is rejected even with governance prefix.
+        self.git("reset", "--hard", base)
+        (self.repo / meta_gate.SHELL_TEST_ALLOWLIST_PATH).unlink()
+        self.commit("chore(harness): delete allowlist")
+        self.assertEqual(self.rules(base), {"shell_test_allowlist_removed"})
+
+        self.git("reset", "--hard", base)
+        (self.repo / meta_gate.SHELL_TEST_ALLOWLIST_PATH).rename(self.repo / ".harness/moved-allowlist.json")
+        self.commit("chore(harness): rename allowlist away")
+        self.assertEqual(self.rules(base), {"shell_test_allowlist_removed"})
+
+        # Non-regular allowlist entry or ls-tree failure at merge_base fails closed.
+        with patch.object(
+            meta_gate,
+            "run_git",
+            return_value=f"120000 blob {'0' * 40}\t{meta_gate.SHELL_TEST_ALLOWLIST_PATH}\0",
+        ):
+            entries, errors = meta_gate.load_base_shell_test_allowlist(self.repo, base)
+        self.assertIsNone(entries)
+        self.assertTrue(errors)
+        with patch.object(meta_gate, "run_git", side_effect=RuntimeError("ls-tree boom")):
+            entries, errors = meta_gate.load_base_shell_test_allowlist(self.repo, base)
+        self.assertIsNone(entries)
+        self.assertTrue(errors)
 
         self.git("reset", "--hard", base)
         bad_payloads = (

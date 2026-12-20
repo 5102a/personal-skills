@@ -343,7 +343,35 @@ def load_base_shell_test_allowlist(
     repo: Path,
     merge_base: str,
 ) -> tuple[dict[str, dict[str, object]] | None, list[str]]:
-    """Load and strictly validate the allowlist exclusively from merge_base."""
+    """Load and strictly validate the allowlist exclusively from merge_base.
+
+    When the allowlist does not exist at merge_base (initial bootstrap), returns
+    an empty mapping with no errors so existing tests remain unaffected while
+    any new shell test is still denied by default. When the path exists at
+    merge_base and is unreadable, non-regular, or fails schema validation,
+    returns (None, errors) to fail closed.
+    """
+    try:
+        listing = run_git(
+            repo,
+            ["--literal-pathspecs", "ls-tree", "-z", merge_base, "--", SHELL_TEST_ALLOWLIST_PATH],
+        )
+    except RuntimeError as exc:
+        return None, [f"unable to inspect {SHELL_TEST_ALLOWLIST_PATH} at merge_base: {exc}"]
+    if not listing:
+        return {}, []
+    records = [item for item in listing.split("\0") if item]
+    if len(records) != 1:
+        return None, [f"unexpected ls-tree result for {SHELL_TEST_ALLOWLIST_PATH} at merge_base"]
+    meta, _, entry_path = records[0].partition("\t")
+    parts = meta.split()
+    if (
+        entry_path != SHELL_TEST_ALLOWLIST_PATH
+        or len(parts) != 3
+        or parts[1] != "blob"
+        or parts[0] not in {"100644", "100755"}
+    ):
+        return None, [f"{SHELL_TEST_ALLOWLIST_PATH} at merge_base is not a regular file blob"]
     try:
         raw_text = run_git(repo, ["show", f"{merge_base}:{SHELL_TEST_ALLOWLIST_PATH}"])
     except RuntimeError as exc:
@@ -2483,10 +2511,24 @@ def main() -> int:
 
     # 2. Shell test default-deny allowlist check (read strictly from merge_base)
     allowlist_modified = SHELL_TEST_ALLOWLIST_PATH in changed_files
+    allowlist_removed = any(
+        old_path == SHELL_TEST_ALLOWLIST_PATH
+        and (status == "D" or (status.startswith("R") and new_path != SHELL_TEST_ALLOWLIST_PATH))
+        for status, old_path, new_path in changes
+    )
     new_shell_tests = sorted(
         {new_path for status, old_path, new_path in changes if is_new_shell_test_change(status, old_path, new_path)}
     )
     allowlist_entries, allowlist_errors = load_base_shell_test_allowlist(repo, merge_base)
+    if allowlist_removed:
+        violations.append({
+            "rule": "shell_test_allowlist_removed",
+            "files": SHELL_TEST_ALLOWLIST_PATH,
+            "detail": (
+                f"Removing or renaming away {SHELL_TEST_ALLOWLIST_PATH} is forbidden "
+                f"because it bypasses the shell test default-deny policy. Policy: {SHELL_TEST_POLICY_DOC}"
+            ),
+        })
     if allowlist_errors:
         violations.append({
             "rule": "shell_test_allowlist_unreadable",
@@ -2514,7 +2556,7 @@ def main() -> int:
                 "files": test_path,
                 "detail": _shell_test_rejection_detail(
                     test_path,
-                    "New shell test rejected because the merge_base allowlist is missing or invalid (fail-closed).",
+                    "New shell test rejected because the merge_base allowlist is unreadable or invalid (fail-closed).",
                 ),
             })
             continue
