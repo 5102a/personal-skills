@@ -61,6 +61,23 @@ class SkillsCliTest(unittest.TestCase):
     def add_role(self, role):
         return self.add_skills(*skill_profiles.PROFILES[role])
 
+    def synthetic_source(self, name="synthetic-source"):
+        source = self.tmp / name
+        (source / "scripts").mkdir(parents=True, exist_ok=True)
+        (source / "scripts/skill-names.tsv").write_text("", encoding="utf-8")
+        return source
+
+    def add_synthetic_skill(self, source, name):
+        skill_dir = Path(source) / "skills" / "quality" / name
+        if skill_dir.exists():
+            return skill_dir
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Synthetic {name} test skill\n---\n\n# {name}\n",
+            encoding="utf-8",
+        )
+        return skill_dir
+
     def device(self, name="dev-a", clients=("agents", "claude"), projects=()):
         root = self.tmp / name
         for client in clients:
@@ -771,6 +788,121 @@ class SkillsCliTest(unittest.TestCase):
         self.assertFalse((dev2 / old_rel).exists())
         self.assertTrue((dev2 / new_rel / "SKILL.md").is_file())
 
+    def test_retirement_failure_repeated_connect_preserves_old_and_recovers(self):
+        source = self.synthetic_source("retire-source")
+        self.add_synthetic_skill(source, "alpha")
+        beta_src = self.add_synthetic_skill(source, "beta")
+        beta_md = beta_src / "SKILL.md"
+        dev_a = self.device("retire-dev-a", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev_a, "--source", source,
+            "--client", "agents", "--global", "alpha",
+            "--mode", "copy", "--apply", expect=0,
+        )
+        old_rel = "clients/agents/skills/alpha"
+        new_rel = "clients/agents/skills/beta"
+        old_entry = dev_a / old_rel
+        old_before = snapshot(old_entry)
+        self.append(beta_md, "\n[missing](references/does-not-exist.md)\n")
+
+        def assert_preserved(payload):
+            self.assertEqual(snapshot(old_entry), old_before)
+            self.assertFalse(payload["ok"])
+            old_actions = [a for a in payload["actions"] if a["target"] == old_rel]
+            self.assertEqual(len(old_actions), 1)
+            self.assertEqual(old_actions[0]["action"], "remove_retired")
+            self.assertFalse(old_actions[0]["applied"])
+            self.assertTrue(old_actions[0].get("skipped"))
+            self.assertTrue(old_actions[0].get("preserved"))
+            self.assertEqual([f["reason"] for f in payload["failures"]], ["broken_reference"])
+            self.assertFalse((dev_a / new_rel).exists())
+
+        retire_args = [
+            "connect", "--device", dev_a, "--source", source,
+            "--client", "agents", "--global", "alpha", "--mode", "copy", "--apply",
+            "--retire-skill", "alpha", "--replacement", "beta",
+        ]
+        first_failed = self.cli_json(*retire_args, expect=1)
+        assert_preserved(first_failed)
+
+        dev_b = self.tmp / "retire-dev-b"
+        shutil.copytree(dev_a, dev_b)
+        repeated_retire = self.cli_json(*retire_args, expect=1)
+        assert_preserved(repeated_retire)
+
+        no_retire_dev_a = [
+            "connect", "--device", dev_a, "--source", source,
+            "--mode", "copy", "--apply",
+        ]
+        repeated_plain = self.cli_json(*no_retire_dev_a, expect=1)
+        assert_preserved(repeated_plain)
+
+        text = beta_md.read_text(encoding="utf-8").replace(
+            "\n[missing](references/does-not-exist.md)\n", "\n"
+        )
+        beta_md.write_text(text, encoding="utf-8")
+
+        recovered_plain = self.cli_json(*no_retire_dev_a, expect=0)
+        install_idx = next(
+            i for i, a in enumerate(recovered_plain["actions"])
+            if a["target"] == new_rel and a["action"] == "install"
+        )
+        old_indices = [
+            i for i, a in enumerate(recovered_plain["actions"])
+            if a["target"] == old_rel
+        ]
+        self.assertEqual(len(old_indices), 1)
+        self.assertLess(install_idx, old_indices[0])
+        self.assertEqual(recovered_plain["actions"][old_indices[0]]["action"], "remove_retired")
+        self.assertTrue(recovered_plain["actions"][old_indices[0]]["applied"])
+        self.assertFalse(old_entry.exists())
+        self.assertTrue((dev_a / new_rel / "SKILL.md").is_file())
+        self.assertEqual(self.cli_json(
+            "load", "--device", dev_a, "--source", source,
+            "--client", "agents", "--skill", "beta", expect=0,
+        )["state"], "effective")
+
+        dev_b_retire_args = [
+            "connect", "--device", dev_b, "--source", source,
+            "--client", "agents", "--global", "alpha", "--mode", "copy", "--apply",
+            "--retire-skill", "alpha", "--replacement", "beta",
+        ]
+        recovered_retire = self.cli_json(*dev_b_retire_args, expect=0)
+        install_idx = next(
+            i for i, a in enumerate(recovered_retire["actions"])
+            if a["target"] == new_rel and a["action"] == "install"
+        )
+        old_indices = [
+            i for i, a in enumerate(recovered_retire["actions"])
+            if a["target"] == old_rel
+        ]
+        self.assertEqual(len(old_indices), 1)
+        self.assertLess(install_idx, old_indices[0])
+        self.assertEqual(recovered_retire["actions"][old_indices[0]]["action"], "remove_retired")
+        self.assertTrue(recovered_retire["actions"][old_indices[0]]["applied"])
+        self.assertFalse((dev_b / old_rel).exists())
+        self.assertTrue((dev_b / new_rel / "SKILL.md").is_file())
+
+    def test_main_filesystem_error_is_structured_json(self):
+        source = self.synthetic_source("fs-error-source")
+        self.add_synthetic_skill(source, "synthetic-fs")
+        device_file = self.tmp / "device-file"
+        device_file.write_text("blocked\n", encoding="utf-8")
+        payload, proc = self.cli(
+            "connect", "--device", device_file, "--source", source,
+            "--client", "agents", "--global", "synthetic-fs",
+            "--mode", "copy", "--apply", "--json", expect=1,
+        )
+        self.assertEqual(proc.stderr, "")
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["schema"], 1)
+        self.assertEqual(payload["command"], "connect")
+        self.assertEqual(payload["reason"], "filesystem_error")
+        self.assertIn("filesystem operation failed", payload["error"])
+        self.assertIn("message", payload["details"])
+        self.assertEqual(device_file.read_text(encoding="utf-8"), "blocked\n")
+
     def test_staging_blocked_returns_structured_json_and_recovers(self):
         self.add_skills("workplace-writer")
         dev = self.device("dev-a", clients=("agents",))
@@ -831,23 +963,25 @@ class SkillsCliTest(unittest.TestCase):
         self.assertEqual(single["state"], "conflict")
 
     def test_repeat_connect_after_sync_keeps_state_bytes(self):
-        self.add_skills("workplace-writer")
+        source = self.synthetic_source("state-source")
+        skill_src = self.add_synthetic_skill(source, "synthetic-state")
         dev = self.device("dev-a", clients=("agents",))
         args = [
-            "connect", "--device", dev, "--source", self.source,
-            "--client", "agents", "--global", "workplace-writer", "--mode", "copy",
+            "connect", "--device", dev, "--source", source,
+            "--client", "agents", "--global", "synthetic-state", "--mode", "copy",
         ]
         self.cli_json(*args, "--apply", expect=0)
-        source_dir = self.source / CATALOG["workplace-writer"]["source"]
-        self.append(source_dir / "SKILL.md", "\nSTATE-BYTE-V1\n")
+        self.append(skill_src / "SKILL.md", "\nSTATE-BYTE-V1\n")
         synced = self.cli_json(
-            "sync", "--device", dev, "--source", self.source, "--apply", expect=0,
+            "sync", "--device", dev, "--source", source, "--apply", expect=0,
         )
         self.assertTrue(synced["changed"])
         before = snapshot(dev)
         state_before = (dev / ".skills-cli/state.json").read_bytes()
         again = self.cli_json(*args, "--apply", expect=0)
         self.assertFalse(again["changed"])
+        self.assertIsNone(again["operation_id"])
+        self.assertIsNone(again["operation"])
         self.assertTrue(all(
             a["action"] in ("noop", "noop_duplicate") for a in again["actions"]
         ))

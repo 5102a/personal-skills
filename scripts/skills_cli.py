@@ -980,7 +980,6 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
     for role in revoke_roles:
         targets.pop(target_rel("role", role), None)
 
-    retire_keys = []
     if retire_skill:
         for key in sorted(list(targets)):
             skills = targets[key]["skills"]
@@ -991,21 +990,10 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     if candidate not in replaced:
                         replaced.append(candidate)
                 targets[key]["skills"] = replaced
-                retire_keys.append(key)
 
-    retire_cleanup = {}
-    for key in retire_keys:
-        info = targets[key]
-        old_rel = f"{key}/{retire_skill}"
-        retire_cleanup[old_rel] = {
-            "target": old_rel,
-            "target_root": key,
-            "skill": retire_skill,
-            "scope": info["scope"],
-            "name": info["name"],
-            "replacement": replacement,
-            "reason": f"retired_to:{replacement}",
-        }
+    effective_retired = dict(state.get("retired", {}))
+    if retire_skill:
+        effective_retired[retire_skill] = replacement
 
     primary_actions = []
     cleanup_actions = []
@@ -1023,8 +1011,12 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             skill = rel.rsplit("/", 1)[-1]
             if skill in desired_set:
                 continue
-            if rel in retire_cleanup:
-                continue
+            retired_replacement = effective_retired.get(skill)
+            use_retired_cleanup = (
+                retired_replacement is not None
+                and retired_replacement != skill
+                and retired_replacement in desired_set
+            )
             entry_path = device / rel
             if not (entry_path.exists() or is_link(entry_path)):
                 add_cleanup_action(cleanup_actions, cleanup_by_target, {
@@ -1041,22 +1033,38 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 continue
             kind = managed_entry_kind(entry_path, source)
             if kind:
-                add_cleanup_action(cleanup_actions, cleanup_by_target, {
-                    "target": rel,
-                    "target_root": key,
-                    "skill": skill,
-                    "scope": info["scope"],
-                    "name": info["name"],
-                    "action": "remove",
-                    "writes": True,
-                    "applied": False,
-                    "reason": "not_assigned",
-                })
+                if use_retired_cleanup:
+                    action = {
+                        "target": rel,
+                        "target_root": key,
+                        "skill": skill,
+                        "scope": info["scope"],
+                        "name": info["name"],
+                        "action": "remove_retired",
+                        "writes": True,
+                        "applied": False,
+                        "reason": f"retired_to:{retired_replacement}",
+                        "replacement": retired_replacement,
+                    }
+                else:
+                    action = {
+                        "target": rel,
+                        "target_root": key,
+                        "skill": skill,
+                        "scope": info["scope"],
+                        "name": info["name"],
+                        "action": "remove",
+                        "writes": True,
+                        "applied": False,
+                        "reason": "not_assigned",
+                    }
+                add_cleanup_action(cleanup_actions, cleanup_by_target, action)
             else:
+                reason = "unowned_retired" if use_retired_cleanup else "unowned_dropped"
                 conflict = {
                     "target": rel,
                     "skill": skill,
-                    "reason": "unowned_dropped",
+                    "reason": reason,
                     "preserved": True,
                 }
                 conflicts.append(conflict)
@@ -1069,7 +1077,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     "action": "preserve",
                     "writes": False,
                     "applied": False,
-                    "reason": "unowned_dropped",
+                    "reason": reason,
                     "preserved": True,
                 })
         for skill in sorted(desired):
@@ -1116,8 +1124,12 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     conflict["diff"] = diff
                 conflicts.append(conflict)
             primary_actions.append(base)
-        if retire_skill and key in retire_keys:
-            old_rel = f"{key}/{retire_skill}"
+        for old_skill, old_replacement in sorted(effective_retired.items()):
+            if old_skill in desired_set or old_replacement not in desired_set:
+                continue
+            old_rel = f"{key}/{old_skill}"
+            if old_rel in cleanup_by_target:
+                continue
             old_path = device / old_rel
             if old_path.exists() or is_link(old_path):
                 kind = managed_entry_kind(old_path, source)
@@ -1125,19 +1137,19 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": old_rel,
                         "target_root": key,
-                        "skill": retire_skill,
+                        "skill": old_skill,
                         "scope": info["scope"],
                         "name": info["name"],
                         "action": "remove_retired",
                         "writes": True,
                         "applied": False,
-                        "reason": f"retired_to:{replacement}",
-                        "replacement": replacement,
+                        "reason": f"retired_to:{old_replacement}",
+                        "replacement": old_replacement,
                     })
                 else:
                     conflict = {
                         "target": old_rel,
-                        "skill": retire_skill,
+                        "skill": old_skill,
                         "reason": "unowned_retired",
                         "preserved": True,
                     }
@@ -1145,7 +1157,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": old_rel,
                         "target_root": key,
-                        "skill": retire_skill,
+                        "skill": old_skill,
                         "scope": info["scope"],
                         "name": info["name"],
                         "action": "preserve",
@@ -1158,7 +1170,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": old_rel,
                     "target_root": key,
-                    "skill": retire_skill,
+                    "skill": old_skill,
                     "scope": info["scope"],
                     "name": info["name"],
                     "action": "forget",
@@ -1387,6 +1399,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 save_state(device, state)
         else:
             operation = None
+            operation_id = None
     else:
         next_steps = []
         if conflicts:

@@ -122,7 +122,7 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
   --apply --retire-skill requirements-clarifier --replacement workplace-writer --json
 ```
 
-撤权或退役后，原入口在新解析中返回 `blocked` / `not_authorized`；替代技能缺失时命令在写入前失败（退出码 2），不删除旧入口。`connect` 与 `sync` 共用统一的变更计划：同一目标路径的动作会去重，替代项的安装与指纹验证排在旧入口清理之前；若替代项验证失败（例如来源引用断裂），旧入口保留并只报告替代项失败，不追加重复的 `replacement_not_verified`；失败后修复来源可用 `sync --apply --resume` 完成迁移。低频不会单独触发删除；只清理显式授权的受管入口，无法判定归属的条目保留并报告冲突。
+撤权或退役后，原入口在新解析中返回 `blocked` / `not_authorized`；替代技能缺失时命令在写入前失败（退出码 2），不删除旧入口。`connect` 与 `sync` 共用统一的变更计划：同一目标路径的动作会去重，替代项的安装与指纹验证排在旧入口清理之前；若替代项验证失败（例如来源引用断裂），旧入口保留并只报告替代项失败，不追加重复的 `replacement_not_verified`。失败后持久化的分配与退役映射仍受替代项验证门控：重复相同的 `connect --retire-skill ... --replacement ... --apply` 或不带 `--retire-*` 的 `connect --apply` 都保留旧入口、返回退出码 1，且旧入口清理动作标记为 `skipped`/`preserved`；修复来源后再次 `connect --apply`（带或不带退役参数）或 `sync --apply --resume` 都会先安装并验证替代项，再唯一一次 `remove_retired` 旧入口。低频不会单独触发删除；只清理显式授权的受管入口，无法判定归属的条目保留并报告冲突。
 
 ## 退出码
 
@@ -140,7 +140,7 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
 ## 机器可读输出与状态文件
 
 - 公共字段：`schema`、`command`、`ok`、`state`、`device`、`device_path`、`source`、`actions`、`conflicts`、`failures`、`next`。
-- `connect` 额外输出 `preview`、`mode`、`effective_mode`、`discovered`、`assignments`、`changed`、`operation_id`、`operation`、`correlation_id`。
+- `connect` 额外输出 `preview`、`mode`、`effective_mode`、`discovered`、`assignments`、`changed`、`operation_id`、`operation`、`correlation_id`；零变更应用未记录操作时 `operation_id` 与 `operation` 同为 `null`。
 - `sync` 额外输出 `offline`、`changed`、`skills`、`last_success`、`last_known`、`operation_id`、`operation`。
 - `status` 额外输出 `connected`、`mode`、`targets`、`skills`、`pending_reload`、`operations`、`unrelated`，查询单个操作时附 `operation`。
 - `load` 额外输出 `context`、`skill`、`source_version`、`distributed_version`、`loaded_version`、`reload_required`、`explicit_only`、`verified`、`reason`、`visible`、`session`、`session_opened`。
@@ -150,7 +150,7 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
 
 ## 已执行的验证与反例
 
-回归测试位于 `tests/test_skills_cli.py`，使用 `tempfile` 合成设备、合成仓库与合成技能，测后清理，不访问真实用户目录；多数用例以临时目录复制仓库内置 Skill 构造兼容场景，新增契约用例使用完全自造的合成 Skill fixture（最小 `SKILL.md`、`references` 与空 `skill-names.tsv`），不依赖仓库真实 Skill 内容。仓库级 `tests/test_*.py` 需单独运行，`scripts/gate.py` 只运行技能内的测试套件。
+回归测试位于 `tests/test_skills_cli.py`，使用 `tempfile` 合成设备、合成仓库与合成技能，测后清理，不访问真实用户目录；新增及迁移的退役恢复、文件系统错误、零变更字节稳定与契约用例使用完全自造的合成 Skill fixture（最小 `SKILL.md`、`references` 与空 `skill-names.tsv`），不依赖仓库真实 Skill 内容；其余既有兼容回归用例仍以临时目录复制仓库内置 Skill 构造场景。仓库级 `tests/test_*.py` 需单独运行，`scripts/gate.py` 只运行技能内的测试套件。
 
 ```bash
 python -B -m unittest discover -s tests -p test_skills_cli.py
@@ -159,13 +159,14 @@ python -B scripts/gate.py --strict --jobs 2 --timings
 git diff --check
 ```
 
-最初 10 个用例的实现前失败基线全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）；实现后通过。复核修复轮扩展到 15 个用例，补充退役顺序与失败保留、staging 阻塞的结构化错误、`load` 列表冲突退出码、`sync` 后重复 `connect` 的字节稳定与完全合成 fixture 契约，当前 15 个用例全部通过（退出码 0）。
+最初 10 个用例的实现前失败基线全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）；实现后通过。复核修复轮扩展到 17 个用例，补充退役失败后重复 `connect`（带/不带退役参数）保留旧入口及修复后恢复、`main()` 文件系统错误的结构化 JSON、staging 阻塞的结构化错误、`load` 列表冲突退出码、`sync` 后重复 `connect` 的字节稳定与完全合成 fixture 契约，当前 17 个用例全部通过（退出码 0）。
 
 反例与预期（均已在测试中覆盖）：
 
-- 预览接入不创建设备目录、不写状态文件；无中间状态变化时重复接入不追加零变更 operation、不重写 `state.json`（含 `sync` 后再次 `connect` 且目标/分配/模式/`last_known` 未变化），设备快照（含 `.skills-cli/state.json`）逐字节不变；若状态本身发生变化则正常保存。
-- 退役动作计划先去重并把替代项 install/update/noop 排在唯一 `remove_retired` 之前，无重复 `remove`；替代源引用断裂时旧入口与指纹保持不变，`failures` 仅含 `broken_reference`；修复后 `sync --apply --resume` 成功安装替代项再清理旧入口。
+- 预览接入不创建设备目录、不写状态文件；无中间状态变化时重复接入不追加零变更 operation、不重写 `state.json`（含 `sync` 后再次 `connect` 且目标/分配/模式/`last_known` 未变化），`operation_id` 与 `operation` 均为 `null`，设备快照（含 `.skills-cli/state.json`）逐字节不变；若状态本身发生变化则正常保存。
+- 退役动作计划先去重并把替代项 install/update/noop 排在唯一 `remove_retired` 之前，无重复 `remove`；替代源引用断裂时旧入口与指纹保持不变，`failures` 仅含 `broken_reference`；退役失败后重复 `connect`（带或不带退役参数）仍保留旧入口且清理动作 `skipped`/`preserved`；修复后 `connect --apply` 或 `sync --apply --resume` 成功安装替代项再唯一一次清理旧入口。
 - staging 路径被普通文件阻塞时 `sync --apply --json` 返回退出码 1、stdout 为可解析 JSON、stderr 无 traceback 且旧版本保留；移除阻塞后 `--resume` 恢复。
+- `--device` 指向普通文件等触发 `main()` 捕获 `OSError`/`FileExistsError` 时返回退出码 1、stdout 为可解析 JSON（`reason: "filesystem_error"`）、stderr 为空且无 traceback。
 - `load` 列表模式与 `--skill` 单技能模式遇冲突均返回退出码 1、`ok:false`、`state:conflict`。
 - 未授权角色/项目请求返回退出码 3；显式限定技能隐式调用返回退出码 4；带 `--explicit` 返回 0。
 - 受管副本本地改动：`status` 退出码 1，`sync --apply` 退出码 1，保留本地文件且不写入新内容。
