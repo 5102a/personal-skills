@@ -311,6 +311,40 @@ def load_ledger(path):
 
 
 def validate_ledger_report(report, label):
+    require(
+        isinstance(report.get("mode"), str) and report["mode"] in ("plan", "apply"),
+        f"invalid store ledger report mode: {label}",
+    )
+    require(isinstance(report.get("ok"), bool), f"invalid store ledger report ok: {label}")
+    require(
+        isinstance(report.get("batch_sha256"), str) and report["batch_sha256"] != "",
+        f"invalid store ledger report batch_sha256: {label}",
+    )
+    require(
+        isinstance(report.get("state_sha256"), str) and report["state_sha256"] != "",
+        f"invalid store ledger report state_sha256: {label}",
+    )
+    marker_digests = report.get("marker_digests")
+    require(
+        isinstance(marker_digests, list)
+        and all(isinstance(item, str) for item in marker_digests),
+        f"invalid store ledger report marker_digests: {label}",
+    )
+    decisions = report.get("decisions")
+    require(isinstance(decisions, list), f"invalid store ledger report decisions: {label}")
+    for item in decisions:
+        require(
+            isinstance(item, dict)
+            and isinstance(item.get("candidate_id"), str)
+            and item["candidate_id"] != ""
+            and isinstance(item.get("decision"), str)
+            and item["decision"] != ""
+            and (
+                item.get("target") is None
+                or (isinstance(item.get("target"), str) and item["target"] != "")
+            ),
+            f"invalid store ledger report decision: {label}",
+        )
     conflicts = report.get("conflicts")
     require(
         isinstance(conflicts, list),
@@ -331,6 +365,11 @@ def validate_ledger_report(report, label):
             type(value) is int and value >= 0,
             f"invalid store ledger report reuse.{key}: {label}",
         )
+    duplicate_rate = reuse.get("duplicate_rate")
+    require(
+        type(duplicate_rate) in (int, float) and duplicate_rate >= 0,
+        f"invalid store ledger report reuse.duplicate_rate: {label}",
+    )
     exit_code = report.get("exit_code")
     require(
         type(exit_code) is int and exit_code in (0, 1),

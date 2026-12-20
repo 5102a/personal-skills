@@ -778,24 +778,52 @@ class SkillsDedupTest(unittest.TestCase):
         ledger_path = self.store / "ledger.json"
         valid_ledger = read_json(ledger_path)
         batch_key = next(iter(valid_ledger["batches"]))
+        marker = read_json(FIXTURES / "markers.json")[0]
+
+        def report_of(ledger):
+            return ledger["batches"][batch_key]["report"]
 
         def conflicts_string(ledger):
-            ledger["batches"][batch_key]["report"]["conflicts"] = "broken"
+            report_of(ledger)["conflicts"] = f"broken-{marker}"
 
         def conflicts_int_item(ledger):
-            ledger["batches"][batch_key]["report"]["conflicts"] = [123]
+            report_of(ledger)["conflicts"] = [123]
 
         def conflict_missing_candidate(ledger):
-            ledger["batches"][batch_key]["report"]["conflicts"] = [{"target": "log-analyzer"}]
+            report_of(ledger)["conflicts"] = [{"target": "log-analyzer"}]
 
         def reuse_candidates_string(ledger):
-            ledger["batches"][batch_key]["report"]["reuse"]["candidates"] = "x"
+            report_of(ledger)["reuse"]["candidates"] = "x"
 
         def reuse_missing_key(ledger):
-            del ledger["batches"][batch_key]["report"]["reuse"]["merged"]
+            del report_of(ledger)["reuse"]["merged"]
 
         def missing_batch_field(ledger):
             del ledger["batches"][batch_key]["marker_digests"]
+
+        def batch_marker_digests_string(ledger):
+            ledger["batches"][batch_key]["marker_digests"] = f"broken-{marker}"
+
+        def batch_marker_digests_int_item(ledger):
+            ledger["batches"][batch_key]["marker_digests"] = [123]
+
+        def batch_marker_digests_none_item(ledger):
+            ledger["batches"][batch_key]["marker_digests"] = [None]
+
+        def report_marker_digests_string(ledger):
+            report_of(ledger)["marker_digests"] = f"broken-{marker}"
+
+        def report_marker_digests_int_item(ledger):
+            report_of(ledger)["marker_digests"] = [123]
+
+        def report_marker_digests_missing(ledger):
+            del report_of(ledger)["marker_digests"]
+
+        def report_decisions_missing(ledger):
+            del report_of(ledger)["decisions"]
+
+        def report_decisions_string(ledger):
+            report_of(ledger)["decisions"] = f"broken-{marker}"
 
         cases = {
             "conflicts_string": conflicts_string,
@@ -804,31 +832,47 @@ class SkillsDedupTest(unittest.TestCase):
             "reuse_candidates_string": reuse_candidates_string,
             "reuse_missing_key": reuse_missing_key,
             "missing_batch_field": missing_batch_field,
+            "batch_marker_digests_string": batch_marker_digests_string,
+            "batch_marker_digests_int_item": batch_marker_digests_int_item,
+            "batch_marker_digests_none_item": batch_marker_digests_none_item,
+            "report_marker_digests_string": report_marker_digests_string,
+            "report_marker_digests_int_item": report_marker_digests_int_item,
+            "report_marker_digests_missing": report_marker_digests_missing,
+            "report_decisions_missing": report_decisions_missing,
+            "report_decisions_string": report_decisions_string,
+        }
+        routes = {
+            "status_json": ("status", "--store", self.store, "--json"),
+            "apply_json": (
+                "apply", "--store", self.store,
+                "--input", FIXTURES / "seed_manifest.json", "--json",
+            ),
+            "apply_human": (
+                "apply", "--store", self.store,
+                "--input", FIXTURES / "seed_manifest.json",
+            ),
         }
         for label, mutate in cases.items():
-            with self.subTest(case=label):
-                ledger = copy.deepcopy(valid_ledger)
-                mutate(ledger)
-                write_json(ledger_path, ledger)
-                before = snapshot_tree(self.store)
-                result = self.cli("status", "--store", self.store, "--json")
-                self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
-                payload = json.loads(result.stdout)
-                self.assertFalse(payload["ok"])
-                self.assertEqual(payload["error"]["code"], 2)
-                self.assertIn("invalid store ledger", payload["error"]["message"])
-                self.assertTrue(result.stderr.startswith("error:"))
-                self.assertNotIn("Traceback", result.stderr + result.stdout)
-                self.assertEqual(snapshot_tree(self.store), before)
-
-        ledger = copy.deepcopy(valid_ledger)
-        conflicts_string(ledger)
-        write_json(ledger_path, ledger)
-        human = self.cli("status", "--store", self.store)
-        self.assertEqual(human.returncode, 2, human.stderr or human.stdout)
-        self.assertEqual(human.stdout, "")
-        self.assertTrue(human.stderr.startswith("error:"))
-        self.assertNotIn("Traceback", human.stderr)
+            ledger = copy.deepcopy(valid_ledger)
+            mutate(ledger)
+            write_json(ledger_path, ledger)
+            before = snapshot_tree(self.store)
+            for route_label, args in routes.items():
+                with self.subTest(case=label, route=route_label):
+                    result = self.cli(*args)
+                    self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                    if route_label.endswith("_json"):
+                        payload = json.loads(result.stdout)
+                        self.assertFalse(payload["ok"])
+                        self.assertEqual(payload["error"]["code"], 2)
+                        self.assertIn("invalid store ledger", payload["error"]["message"])
+                    else:
+                        self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith("error:"))
+                    self.assertIn("invalid store ledger", result.stderr)
+                    self.assertNotIn("Traceback", result.stderr + result.stdout)
+                    self.assertNotIn(marker, (result.stdout + result.stderr).lower())
+                    self.assertEqual(snapshot_tree(self.store), before)
 
         write_json(ledger_path, valid_ledger)
         restored, _ = self.run_json(["status", "--store", self.store], 0)

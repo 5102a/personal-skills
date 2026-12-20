@@ -115,7 +115,7 @@ python -B scripts/skills_dedup.py scan --dir DIR --markers-file MARKERS --json
 
 `status --json` 顶层字段：`schema`、`ok`、`entries`、`conflicts`（附 `batch_sha256`）、`reuse`、`state_sha256`、`ledger_sha256`。
 
-`status`/`apply` 读取 `ledger.json` 时会校验批次字段与报告内部形状：`conflicts` 必须为含非空字符串 `candidate_id` 的对象数组，`reuse` 的 8 个计数必须为非负整数，`exit_code` 必须为 `0` 或 `1`，`marker_digests` 必须为字符串数组；任一形状损坏均按损坏 store 返回结构化退出码 `2`（stderr 以 `error:` 开头，`--json` 输出 `{schema,ok:false,error:{code:2,message}}`，无 traceback、无写入），不会抛出未捕获异常。
+`status`/`apply` 读取 `ledger.json` 时会校验批次字段与报告内部形状：批次字段 `marker_digests` 与报告级 `marker_digests` 必须为字符串数组；报告 `mode` 必须为 `plan`/`apply`，`ok` 必须为布尔值，`batch_sha256`/`state_sha256` 必须为非空字符串，`decisions` 必须为对象数组（每项含非空字符串 `candidate_id`、非空字符串 `decision` 与字符串或 `null` 的 `target`），`conflicts` 必须为含非空字符串 `candidate_id` 的对象数组，`reuse` 的 8 个计数必须为非负整数且 `duplicate_rate` 必须为非负数，`exit_code` 必须为 `0` 或 `1`。任一已校验字段形状损坏均按损坏 store 返回结构化退出码 `2`（stderr 以 `error:` 开头，`--json` 输出 `{schema,ok:false,error:{code:2,message}}`，无 traceback、无写入、错误消息不回显字段值或敏感标记），`status`、`apply --json` 与人读 `apply` 重放行为一致。诚实边界：报告内的 `rejections`、`catalog_diff` 与 `reuse` 除上述字段外的其余字段只按 JSON 原样重放（`--json` 输出或写入报告文件），不参与形状校验；人读重放格式化所读取的字段均已包含在校验范围内。
 
 `scan --json` 顶层字段：`schema`、`ok`、`clean`、`markers_checked`、`scanned_files`、`matches`（`path`、`marker_sha256`）。
 
