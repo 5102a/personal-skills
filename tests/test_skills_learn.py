@@ -18,6 +18,13 @@ def read_json(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def write_json(path, payload):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
 class SkillsLearnTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -51,6 +58,22 @@ class SkillsLearnTest(unittest.TestCase):
         route = self.run_json(route_args, route_code)
         admit = self.run_json(["admit", "--store", store], admit_code)
         return ingest, route, admit
+
+    def complete_record(self, problem, **overrides):
+        record = {
+            "problem": problem,
+            "use_when": ["合成适用条件"],
+            "avoid_when": ["合成不适用条件"],
+            "steps": ["合成步骤一", "合成步骤二"],
+            "expected_result": "合成可观察结果",
+            "verification": {
+                "method": "合成核对方法",
+                "sample": "synthetic-example-common-1",
+                "authorized": True,
+            },
+        }
+        record.update(overrides)
+        return record
 
     def write_case(self, record, name):
         folder = self.tmp / name
@@ -670,6 +693,26 @@ class SkillsLearnTest(unittest.TestCase):
         self.assertEqual(missing_arg.returncode, 2)
         self.assertTrue(missing_arg.stderr.startswith("error:"), missing_arg.stderr)
 
+        missing_arg_json = self.cli("ingest", "--store", store, "--json")
+        self.assertEqual(missing_arg_json.returncode, 2)
+        self.assertTrue(missing_arg_json.stderr.startswith("error:"), missing_arg_json.stderr)
+        usage_payload = json.loads(missing_arg_json.stdout)
+        self.assertEqual(usage_payload["schema"], 1)
+        self.assertFalse(usage_payload["ok"])
+        self.assertEqual(usage_payload["error"]["code"], 2)
+        self.assertTrue(usage_payload["error"]["message"])
+
+        partial_store = self.tmp / "partial-status"
+        self.run_json(
+            ["ingest", "--store", partial_store, "--input", FIXTURES / "invalid_manifest.json"], 1
+        )
+        partial_status = self.run_json(["status", "--store", partial_store], 0)
+        self.assertEqual(partial_status["command"], "status")
+        self.assertGreaterEqual(partial_status["counts"]["rejected"], 1)
+        partial_human = self.cli("status", "--store", partial_store)
+        self.assertEqual(partial_human.returncode, 0, partial_human.stderr)
+        self.assertIn("candidates:", partial_human.stdout)
+
         valid_manifest = self.write_case(
             {
                 "problem": "合成可读状态用例",
@@ -695,6 +738,469 @@ class SkillsLearnTest(unittest.TestCase):
         human_status = self.cli("status", "--store", human_store)
         self.assertEqual(human_status.returncode, 0, human_status.stderr)
         self.assertIn("admitted", human_status.stdout)
+
+    def test_b1_cross_project_merge_scrubs_source_specific_fields_in_both_orders(self):
+        orders = [
+            ("alpha-first", "project-alpha", "project-beta", "beta-secret-param=42", "beta-attach-99"),
+            ("beta-first", "project-beta", "project-alpha", "alpha-secret-param=77", "alpha-attach-55"),
+        ]
+        for label, first_project, second_project, secret_param, secret_attach in orders:
+            with self.subTest(order=label):
+                folder = self.tmp / f"b1-{label}"
+                folder.mkdir()
+                first = self.complete_record(
+                    "合成跨项目合并通用问题",
+                    use_when=["通用条件一"],
+                    avoid_when=["通用不适用条件"],
+                    attachments=["通用附件说明"],
+                )
+                second = self.complete_record(
+                    "合成跨项目合并通用问题",
+                    use_when=[f"{second_project} 专用条件 {secret_param}"],
+                    avoid_when=["通用不适用条件"],
+                    attachments=[f"{second_project} 专用附件 {secret_attach}"],
+                )
+                write_json(folder / "first.json", {"excerpt_id": "first-excerpt", "records": [first]})
+                write_json(folder / "second.json", {"excerpt_id": "second-excerpt", "records": [second]})
+                manifest = write_json(
+                    folder / "manifest.json",
+                    {
+                        "schema": 1,
+                        "sources": [
+                            {
+                                "id": "source-first",
+                                "kind": "agent_session",
+                                "agent": "agent-first",
+                                "project": first_project,
+                                "authorized": True,
+                                "file": "first.json",
+                            },
+                            {
+                                "id": "source-second",
+                                "kind": "agent_session",
+                                "agent": "agent-second",
+                                "project": second_project,
+                                "authorized": True,
+                                "file": "second.json",
+                            },
+                        ],
+                    },
+                )
+                store = self.tmp / f"store-b1-{label}"
+                ingest = self.run_json(["ingest", "--store", store, "--input", manifest], 0)
+                self.assertEqual(ingest["counts"]["ingested_new"], 1)
+                self.assertEqual(ingest["counts"]["merged_duplicates"], 1)
+                state = self.read_store(store)
+                self.assertEqual(len(state["candidates"]), 1)
+                candidate = next(iter(state["candidates"].values()))
+                self.assertEqual(
+                    candidate["source_projects"], sorted([first_project, second_project])
+                )
+                self.assertEqual(
+                    sorted(source["project"] for source in candidate["sources"]),
+                    sorted([first_project, second_project]),
+                )
+                state_text = (store / "state.json").read_text(encoding="utf-8")
+                self.assertNotIn(secret_param, state_text)
+                self.assertNotIn(secret_attach, state_text)
+                self.assertEqual(candidate["conditions"]["use_when"], ["通用条件一"])
+                self.assertEqual(candidate["attachments"], ["通用附件说明"])
+
+                self.run_json(["route", "--store", store], 0)
+                self.run_json(["admit", "--store", store], 0)
+                out = self.tmp / f"out-b1-{label}"
+                exported = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+                )
+                self.assertTrue(exported["marker_scan"]["clean"])
+                shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(encoding="utf-8")
+                for needle in (
+                    first_project,
+                    second_project,
+                    secret_param,
+                    secret_attach,
+                    "专用条件",
+                    "专用附件",
+                ):
+                    self.assertNotIn(needle, shared_text)
+
+    def test_b1_export_secondary_scan_catches_project_context_leaks(self):
+        manifest = FIXTURES / "routing_manifest.json"
+        store = self.tmp / "store-b1-scan"
+        self.pipeline(
+            store,
+            manifest,
+            ["project-alpha", "project-beta"],
+            ingest_code=0,
+            route_code=0,
+            admit_code=0,
+        )
+        state_path = store / "state.json"
+        state = self.read_store(store)
+        general = next(
+            candidate for candidate in state["candidates"].values()
+            if candidate["problem"].startswith("批处理重跑前先核对")
+        )
+        for label, leaked_value in (
+            ("project-name", "project-beta"),
+            ("project-param", "batch-cursor=checkpoint-v2"),
+        ):
+            with self.subTest(leak=label):
+                tampered = copy.deepcopy(state)
+                tampered["candidates"][general["id"]]["attachments"] = [f"残留 {leaked_value}"]
+                state_path.write_text(
+                    json.dumps(tampered, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                out = self.tmp / f"out-b1-scan-{label}"
+                refused = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 1
+                )
+                self.assertEqual(refused["outcome"], "failed")
+                self.assertFalse(refused["marker_scan"]["clean"])
+                match_paths = {match["path"] for match in refused["marker_scan"]["matches"]}
+                self.assertIn(f"shared/{general['id']}.json", match_paths)
+                self.assertNotIn(leaked_value, json.dumps(refused, ensure_ascii=False))
+                self.assertFalse(out.exists() and any(out.rglob("*")))
+
+    def test_m1_metadata_dict_keys_redaction_and_marker_consistency(self):
+        folder = self.tmp / "m1"
+        folder.mkdir()
+        markers = ["EXCERPT-MARK-EDGE-81", "KEY-MARK-LEAK-66", "leakagent-77"]
+        record = self.complete_record(
+            "合成脱敏元数据用例",
+            scope="mixed",
+            project="project-alpha",
+            project_specific={
+                "KEY-MARK-LEAK-66": "value-1",
+                "config": "alpha-runtime=stable",
+            },
+        )
+        write_json(
+            folder / "records.json",
+            {"excerpt_id": "ref-EXCERPT-MARK-EDGE-81", "records": [record]},
+        )
+        manifest = write_json(
+            folder / "manifest.json",
+            {
+                "schema": 1,
+                "sensitive_markers": markers,
+                "sources": [
+                    {
+                        "id": "source-m1",
+                        "kind": "agent_session",
+                        "agent": "leakagent-77",
+                        "project": "project-alpha",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        store = self.tmp / "store-m1"
+        self.run_json(["ingest", "--store", store, "--input", manifest], 0)
+        state_path = store / "state.json"
+        state_text = state_path.read_text(encoding="utf-8")
+        for marker in markers:
+            self.assertNotIn(marker, state_text)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        source = candidate["sources"][0]
+        self.assertEqual(source["ref"], "ref-[REDACTED]")
+        self.assertEqual(source["agent"], "[REDACTED]")
+        self.assertEqual(source["project"], "project-alpha")
+        self.assertEqual(
+            candidate["parts_input"][0]["data"],
+            {"[REDACTED]": "value-1", "config": "alpha-runtime=stable"},
+        )
+
+        status = self.cli("status", "--store", store, "--json")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        for marker in markers:
+            self.assertNotIn(marker, status.stdout)
+
+        self.run_json(["route", "--store", store, "--project-write", "project-alpha"], 0)
+        self.run_json(["admit", "--store", store], 0)
+        out = self.tmp / "out-m1"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        files = [path for path in sorted(out.rglob("*")) if path.is_file()]
+        self.assertTrue(files)
+        for path in files:
+            text = path.read_text(encoding="utf-8")
+            for marker in markers:
+                self.assertNotIn(marker, text, f"{marker} leaked in {path.relative_to(out)}")
+
+        empty_markers = write_json(folder / "empty_markers.json", [])
+        empty_out = self.tmp / "out-m1-empty"
+        refused = self.run_json(
+            ["export", "--store", store, "--out", empty_out, "--markers-file", empty_markers], 1
+        )
+        self.assertEqual(refused["outcome"], "failed")
+        self.assertFalse(refused["marker_scan"]["clean"])
+        self.assertEqual(refused["marker_scan"]["markers_checked"], 0)
+        self.assertEqual(refused["marker_scan"]["missing_marker_digests"], len(set(markers)))
+        self.assertFalse(empty_out.exists() and any(empty_out.rglob("*")))
+        for marker in markers:
+            self.assertNotIn(marker, json.dumps(refused, ensure_ascii=False))
+
+    def test_m2_rejected_and_candidate_identity_converges(self):
+        identity_problem = "合成重入收敛流程"
+        once_record = self.complete_record(identity_problem, one_time=True)
+        valid_record = self.complete_record(identity_problem)
+        once_manifest = self.write_case(once_record, "m2-once")
+        valid_manifest = self.write_case(valid_record, "m2-valid")
+
+        store_a = self.tmp / "store-m2-a"
+        self.run_json(["ingest", "--store", store_a, "--input", once_manifest], 1)
+        state = self.read_store(store_a)
+        rejected_ids = set(state["rejected"])
+        self.assertEqual(len(rejected_ids), 1)
+        self.assertEqual(state["candidates"], {})
+        candidate_id = next(iter(rejected_ids))
+
+        self.run_json(["ingest", "--store", store_a, "--input", valid_manifest], 0)
+        state = self.read_store(store_a)
+        self.assertIn(candidate_id, state["candidates"])
+        self.assertNotIn(candidate_id, state["rejected"])
+        self.run_json(["route", "--store", store_a], 0)
+        self.run_json(["admit", "--store", store_a], 0)
+        out_a = self.tmp / "out-m2-a"
+        self.run_json(
+            ["export", "--store", store_a, "--out", out_a, "--markers-file", valid_manifest], 0
+        )
+        trace_a = read_json(out_a / "trace.json")["events"]
+        self.assertFalse(
+            any(event["event"] == "rejected" and event["candidate_id"] == candidate_id for event in trace_a)
+        )
+        log_a = read_json(out_a / "public_log.json")["entries"]
+        self.assertEqual(
+            [entry["outcome"] for entry in log_a if entry["candidate_id"] == candidate_id],
+            ["admitted"],
+        )
+
+        store_b = self.tmp / "store-m2-b"
+        self.run_json(["ingest", "--store", store_b, "--input", valid_manifest], 0)
+        self.run_json(["route", "--store", store_b], 0)
+        self.run_json(["admit", "--store", store_b], 0)
+        self.run_json(["ingest", "--store", store_b, "--input", once_manifest], 1)
+        state_b = self.read_store(store_b)
+        self.assertIn(candidate_id, state_b["candidates"])
+        self.assertNotIn(candidate_id, state_b["rejected"])
+        self.run_json(["route", "--store", store_b], 0)
+        self.run_json(["admit", "--store", store_b], 0)
+        out_b = self.tmp / "out-m2-b"
+        self.run_json(
+            ["export", "--store", store_b, "--out", out_b, "--markers-file", valid_manifest], 0
+        )
+        trace_b = read_json(out_b / "trace.json")["events"]
+        self.assertFalse(
+            any(event["event"] == "rejected" and event["candidate_id"] == candidate_id for event in trace_b)
+        )
+
+    def test_m3_authorization_missing_source_and_one_time_source(self):
+        folder = self.tmp / "m3-auth"
+        folder.mkdir()
+        write_json(
+            folder / "default.json",
+            {"excerpt_id": "default-excerpt", "records": [self.complete_record("合成缺省授权来源")]},
+        )
+        manifest = write_json(
+            folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-missing",
+                        "kind": "retrospective",
+                        "file": "default.json",
+                    },
+                    {
+                        "id": "source-false",
+                        "kind": "agent_session",
+                        "authorized": False,
+                        "file": "unauthorized_canary.json",
+                    },
+                ],
+            },
+        )
+        store_default = self.tmp / "store-auth-default"
+        skipped = self.run_json(["ingest", "--store", store_default, "--input", manifest], 0)
+        self.assertEqual(skipped["counts"]["sources_processed"], 0)
+        self.assertEqual(skipped["counts"]["sources_skipped_unauthorized"], 2)
+        self.assertEqual(self.read_store(store_default)["candidates"], {})
+
+        store_false = self.tmp / "store-auth-false"
+        false_attempt = self.run_json(
+            ["ingest", "--store", store_false, "--input", manifest, "--authorize", "source-false"], 0
+        )
+        self.assertEqual(false_attempt["counts"]["sources_processed"], 0)
+        self.assertEqual(false_attempt["counts"]["sources_skipped_unauthorized"], 2)
+        self.assertEqual(self.read_store(store_false)["candidates"], {})
+
+        store_ok = self.tmp / "store-auth-ok"
+        authorized = self.run_json(
+            [
+                "ingest",
+                "--store",
+                store_ok,
+                "--input",
+                manifest,
+                "--authorize",
+                "source-missing",
+                "--authorize",
+                "source-false",
+            ],
+            0,
+        )
+        self.assertEqual(authorized["counts"]["sources_processed"], 1)
+        self.assertEqual(authorized["counts"]["sources_skipped_unauthorized"], 1)
+        state_ok = self.read_store(store_ok)
+        self.assertEqual(len(state_ok["candidates"]), 1)
+        candidate = next(iter(state_ok["candidates"].values()))
+        self.assertEqual(candidate["problem"], "合成缺省授权来源")
+        self.assertEqual([source["source_id"] for source in candidate["sources"]], ["source-missing"])
+
+        once_folder = self.tmp / "m3-once"
+        once_manifest = write_json(
+            once_folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-once",
+                        "kind": "one_time_instruction",
+                        "authorized": True,
+                        "experience": self.complete_record("合成一次性指令来源原文"),
+                    }
+                ],
+            },
+        )
+        once_store = self.tmp / "store-once"
+        once = self.run_json(["ingest", "--store", once_store, "--input", once_manifest], 1)
+        self.assertEqual(once["outcome"], "partial")
+        self.assertEqual(once["counts"]["rejected"], 1)
+        self.assertIn("one_time_instruction", once["rejected"][0]["reasons"])
+        once_state = self.read_store(once_store)
+        self.assertEqual(once_state["candidates"], {})
+        self.assertNotIn(
+            "合成一次性指令来源原文", (once_store / "state.json").read_text(encoding="utf-8")
+        )
+
+    def test_m3_project_specific_handoff_gate_and_route_residual_leak(self):
+        folder = self.tmp / "m3-project"
+        folder.mkdir()
+        write_json(
+            folder / "records.json",
+            {
+                "excerpt_id": "project-gate-excerpt",
+                "records": [
+                    self.complete_record(
+                        "合成项目专属配置重建",
+                        scope="project_specific",
+                        project="project-beta",
+                        project_specific={"config": "beta-node-config=stable"},
+                    )
+                ],
+            },
+        )
+        manifest = write_json(
+            folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-project",
+                        "kind": "retrospective",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        store = self.tmp / "store-m3-project"
+        self.run_json(["ingest", "--store", store, "--input", manifest], 0)
+        route = self.run_json(["route", "--store", store], 1)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        self.assertEqual(candidate["route"]["classification"], "project_specific")
+        self.assertEqual(candidate["status"], "pending_handoff")
+        self.assertEqual(candidate["route"]["destination"], "handoff")
+        self.assertIn("missing_project_write_permission", candidate["route"]["reasons"])
+        self.assertEqual(route["routes"][0]["status"], "pending_handoff")
+        admit = self.run_json(["admit", "--store", store], 1)
+        self.assertEqual(admit["results"][0]["blocked_step"], "route")
+        handoff_out = self.tmp / "out-m3-handoff"
+        self.run_json(
+            ["export", "--store", store, "--out", handoff_out, "--markers-file", manifest], 1
+        )
+        handoff = read_json(handoff_out / "handoff" / f"{candidate['id']}.json")
+        self.assertEqual(handoff["project"], "project-beta")
+        self.assertEqual(handoff["project_data"]["config"], "beta-node-config=stable")
+
+        self.run_json(["route", "--store", store, "--project-write", "project-beta"], 0)
+        self.run_json(["admit", "--store", store], 0)
+        project_out = self.tmp / "out-m3-project"
+        self.run_json(
+            ["export", "--store", store, "--out", project_out, "--markers-file", manifest], 0
+        )
+        exported_project = read_json(
+            project_out / "projects" / "project-beta" / f"{candidate['id']}.json"
+        )
+        self.assertEqual(exported_project["project_data"]["config"], "beta-node-config=stable")
+
+        leak_folder = self.tmp / "m3-leak"
+        leak_folder.mkdir()
+        write_json(
+            leak_folder / "records.json",
+            {
+                "excerpt_id": "ref-alpha-secret-param=77",
+                "records": [
+                    self.complete_record(
+                        "合成路由残余泄漏用例",
+                        scope="mixed",
+                        project="project-alpha",
+                        project_specific={
+                            "config": "alpha-secret-param=77",
+                            "node": "alpha-node",
+                        },
+                    )
+                ],
+            },
+        )
+        leak_manifest = write_json(
+            leak_folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-leak",
+                        "kind": "agent_session",
+                        "agent": "agent-leak",
+                        "project": "project-alpha",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        leak_store = self.tmp / "store-m3-leak"
+        self.run_json(["ingest", "--store", leak_store, "--input", leak_manifest], 0)
+        rejected_ingest = self.read_store(leak_store)
+        leaked_id = next(iter(rejected_ingest["candidates"]))
+        leak_route = self.run_json(["route", "--store", leak_store], 1)
+        self.assertEqual(leak_route["outcome"], "partial")
+        self.assertEqual(leak_route["routes"], [])
+        self.assertEqual(leak_route["rejected"][0]["candidate_id"], leaked_id)
+        self.assertEqual(leak_route["rejected"][0]["stage"], "route")
+        self.assertIn("privacy_scan_failed", leak_route["rejected"][0]["reasons"])
+        leak_state = self.read_store(leak_store)
+        self.assertEqual(leak_state["candidates"], {})
+        self.assertIn(leaked_id, leak_state["rejected"])
+        leak_state_text = (leak_store / "state.json").read_text(encoding="utf-8")
+        self.assertNotIn("alpha-secret-param=77", leak_state_text)
 
     def test_determinism_and_manifest_hashes(self):
         snapshots = []

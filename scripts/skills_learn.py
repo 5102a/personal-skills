@@ -356,10 +356,11 @@ def sanitize_value(value, markers: list[str]):
     if isinstance(value, dict):
         result = {}
         total = 0
-        for key in value:
-            clean_value, count = sanitize_value(value[key], markers)
-            result[key] = clean_value
-            total += count
+        for key, item in value.items():
+            clean_key, key_count = sanitize_value(key, markers)
+            clean_value, value_count = sanitize_value(item, markers)
+            result[clean_key] = clean_value
+            total += key_count + value_count
         return result, total
     return value, 0
 
@@ -388,10 +389,11 @@ def scrub_structure(value, forbidden: list[str]):
     if isinstance(value, dict):
         result = {}
         total = 0
-        for key in value:
-            clean, count = scrub_structure(value[key], forbidden)
-            result[key] = clean
-            total += count
+        for key, item in value.items():
+            clean_key, key_count = scrub_structure(key, forbidden)
+            clean_value, value_count = scrub_structure(item, forbidden)
+            result[clean_key] = clean_value
+            total += key_count + value_count
         return result, total
     return value, 0
 
@@ -565,7 +567,8 @@ def record_rejection(state: dict, candidate_id: str, stage: str, reasons: list[s
         "reasons": sorted(set(reasons)),
         "blocked_step": blocked_step,
     }
-    state["rejected"][candidate_id] = decision
+    if candidate_id not in state["candidates"]:
+        state["rejected"][candidate_id] = decision
     return decision
 
 
@@ -634,21 +637,28 @@ def ingest_entry(state: dict, source: dict, entry: dict, markers: list[str]) -> 
         "kind": source["kind"],
         "ref": entry["ref"],
     }
+    if origin_project:
+        source_entry["project"] = origin_project
     if entry.get("agent"):
         source_entry["agent"] = entry["agent"]
     if entry.get("skill"):
         source_entry["skill_name"] = entry["skill"]["skill_name"]
         source_entry["skill_version"] = entry["skill"]["skill_version"]
-    skill_version = (entry.get("skill") or {}).get("skill_version", "")
-    source_key = "|".join([source["id"], entry["ref"], skill_version])
+    source_entry, metadata_redactions = sanitize_value(source_entry, markers)
+    redaction_count += metadata_redactions
+    skill_version = source_entry.get("skill_version", "")
+    source_key = "|".join([source_entry["source_id"], source_entry["ref"], skill_version])
 
     existing = state["candidates"].get(candidate_id)
     if existing is None:
+        state["rejected"].pop(candidate_id, None)
+        source_projects = [origin_project] if origin_project else []
         candidate = {
             "id": candidate_id,
             "status": "ingested",
             "base_classification": base_classification,
             "origin_project": origin_project,
+            "source_projects": source_projects,
             "problem": record["problem"],
             "conditions": {
                 "use_when": list(record["use_when"]),
@@ -679,28 +689,34 @@ def ingest_entry(state: dict, source: dict, entry: dict, markers: list[str]) -> 
         if source_entry not in existing["sources"]:
             existing["sources"].append(source_entry)
             existing["sources"].sort(key=canonical_json)
-        existing["conditions"]["use_when"] = sorted(
-            set(existing["conditions"]["use_when"]) | set(record["use_when"])
-        )
-        existing["conditions"]["avoid_when"] = sorted(
-            set(existing["conditions"]["avoid_when"]) | set(record["avoid_when"])
-        )
-        existing["attachments"] = sorted(set(existing["attachments"]) | set(record["attachments"]))
-        existing["evidence_conflict"] = sorted(
-            set(existing["evidence_conflict"]) | set(record["evidence_conflict"])
-        )
-        current_verification = existing["verification"]
-        incoming_verification = record["verification"]
-        if current_verification is None or (
-            not current_verification.get("authorized")
-            and incoming_verification
-            and incoming_verification.get("authorized")
-        ):
-            existing["verification"] = incoming_verification
-        if not existing["failure_counterexample"] and record["failure_counterexample"]:
-            existing["failure_counterexample"] = record["failure_counterexample"]
-        if not existing["success_condition"] and record["success_condition"]:
-            existing["success_condition"] = record["success_condition"]
+        source_projects = set(candidate_source_projects(existing))
+        if origin_project:
+            source_projects.add(origin_project)
+        existing["source_projects"] = sorted(source_projects)
+        cross_project = bool(origin_project) and origin_project != existing.get("origin_project")
+        if not cross_project:
+            existing["conditions"]["use_when"] = sorted(
+                set(existing["conditions"]["use_when"]) | set(record["use_when"])
+            )
+            existing["conditions"]["avoid_when"] = sorted(
+                set(existing["conditions"]["avoid_when"]) | set(record["avoid_when"])
+            )
+            existing["attachments"] = sorted(set(existing["attachments"]) | set(record["attachments"]))
+            existing["evidence_conflict"] = sorted(
+                set(existing["evidence_conflict"]) | set(record["evidence_conflict"])
+            )
+            current_verification = existing["verification"]
+            incoming_verification = record["verification"]
+            if current_verification is None or (
+                not current_verification.get("authorized")
+                and incoming_verification
+                and incoming_verification.get("authorized")
+            ):
+                existing["verification"] = incoming_verification
+            if not existing["failure_counterexample"] and record["failure_counterexample"]:
+                existing["failure_counterexample"] = record["failure_counterexample"]
+            if not existing["success_condition"] and record["success_condition"]:
+                existing["success_condition"] = record["success_condition"]
         if base_classification == "mixed" and parts_input:
             known = {canonical_json(item) for item in existing["parts_input"]}
             for item in parts_input:
@@ -716,7 +732,9 @@ def ingest_entry(state: dict, source: dict, entry: dict, markers: list[str]) -> 
         existing["status"] = "ingested"
         existing["route"] = None
         existing["admission"] = None
+        state["rejected"].pop(candidate_id, None)
         return {"action": "merged", "id": candidate_id}
+    state["rejected"].pop(candidate_id, None)
     return {"action": "merged", "id": candidate_id}
 
 
@@ -792,16 +810,55 @@ def public_sources(candidate: dict) -> list[dict]:
     return result
 
 
-def shared_forbidden_values(origin_project, parts_input, markers=()):
-    forbidden = {marker for marker in markers if marker}
-    if origin_project:
-        forbidden.add(origin_project)
+def candidate_source_projects(candidate: dict) -> list[str]:
+    projects = set()
+    for project in candidate.get("source_projects") or []:
+        if isinstance(project, str) and project:
+            projects.add(project)
+    if candidate.get("origin_project"):
+        projects.add(candidate["origin_project"])
+    for source in candidate.get("sources", []):
+        project = source.get("project")
+        if isinstance(project, str) and project:
+            projects.add(project)
+    for part_input in candidate.get("parts_input") or []:
+        project = part_input.get("project")
+        if isinstance(project, str) and project:
+            projects.add(project)
+    return sorted(projects)
+
+
+def shared_forbidden_values(source_projects, parts_input, markers=()):
+    forbidden = {marker for marker in markers if marker and marker != "[REDACTED]"}
+    for project in source_projects or []:
+        if project:
+            forbidden.add(project)
     for part_input in parts_input or []:
         project = part_input.get("project")
         if project:
             forbidden.add(project)
-        forbidden.update(collect_leaf_strings(part_input.get("data")))
-    return sorted(forbidden, key=lambda item: (-len(item), item))
+        forbidden.update(
+            value for value in collect_leaf_strings(part_input.get("data"))
+            if value != "[REDACTED]"
+        )
+    return sorted(
+        {item for item in forbidden if item != "[REDACTED]"},
+        key=lambda item: (-len(item), item),
+    )
+
+
+def shared_export_forbidden_values(state: dict) -> list[str]:
+    forbidden = set()
+    for candidate in state.get("candidates", {}).values():
+        forbidden.update(candidate_source_projects(candidate))
+        for part_input in candidate.get("parts_input") or []:
+            forbidden.update(collect_leaf_strings(part_input.get("data")))
+        if candidate.get("project_data") is not None:
+            forbidden.update(collect_leaf_strings(candidate["project_data"]))
+    return sorted(
+        {item for item in forbidden if item and item != "[REDACTED]"},
+        key=lambda item: (-len(item), item),
+    )
 
 
 def scrub_shared_candidate(candidate: dict, forbidden: list[str]) -> int:
@@ -964,7 +1021,9 @@ def route_command(store, project_write_args) -> dict:
                 parts_input,
                 key=lambda item: ((item.get("project") or ""), canonical_json(item.get("data"))),
             )
-            forbidden = shared_forbidden_values(origin_project, parts_input)
+            forbidden = shared_forbidden_values(
+                candidate_source_projects(candidate), parts_input
+            )
             scrub_shared_candidate(candidate, forbidden)
             body_text = candidate_shared_body(candidate)
             leak = next((item for item in forbidden if item and item in body_text), None)
@@ -1415,6 +1474,24 @@ def export_command(store, out_dir, markers_file):
         if any(out.iterdir()):
             raise LearnError("output directory must be empty")
 
+    recorded_digests = set(state.get("marker_digests", []))
+    provided_digests = {sha256_text(marker) for marker in markers}
+    missing_digests = sorted(recorded_digests - provided_digests)
+    if missing_digests:
+        return {
+            "command": "export",
+            "schema": SCHEMA,
+            "outcome": "failed",
+            "marker_scan": {
+                "clean": False,
+                "scanned_files": 0,
+                "markers_checked": len(markers),
+                "recorded_marker_digests": len(recorded_digests),
+                "missing_marker_digests": len(missing_digests),
+                "matches": [],
+            },
+        }, 1
+
     artifacts = {}
     candidates = state["candidates"]
     for cid in sorted(candidates):
@@ -1479,14 +1556,16 @@ def export_command(store, out_dir, markers_file):
     texts = {rel: artifacts[rel]["content"] for rel in artifacts}
     texts["manifest.json"] = manifest_text(True)
     matches = scan_texts(texts, markers)
-    origin_projects = sorted(
-        {candidate.get("origin_project") for candidate in candidates.values() if candidate.get("origin_project")}
-    )
+    shared_forbidden = shared_export_forbidden_values(state)
+    seen_matches = {(match["path"], match["marker_sha256"]) for match in matches}
     for rel, text in sorted(texts.items()):
         if rel.startswith("shared/"):
-            for project in origin_projects:
-                if project in text:
-                    matches.append({"path": rel, "marker_sha256": sha256_text(project)[:12]})
+            for value in shared_forbidden:
+                if value in text:
+                    key = (rel, sha256_text(value)[:12])
+                    if key not in seen_matches:
+                        seen_matches.add(key)
+                        matches.append({"path": rel, "marker_sha256": key[1]})
     if matches:
         return {
             "command": "export",
@@ -1656,8 +1735,18 @@ def print_human(result: dict) -> None:
         )
 
 
+JSON_HINT = False
+
+
 class CliParser(argparse.ArgumentParser):
     def error(self, message):
+        if JSON_HINT:
+            print(
+                pretty_json(
+                    {"schema": SCHEMA, "ok": False, "error": {"code": 2, "message": message}}
+                ),
+                end="",
+            )
         print(f"error: {message}", file=sys.stderr)
         raise SystemExit(2)
 
@@ -1702,8 +1791,11 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    global JSON_HINT
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    JSON_HINT = "--json" in raw_argv
     parser = build_parser()
-    args = parser.parse_args(argv)
+    args = parser.parse_args(raw_argv)
     try:
         if args.command == "ingest":
             result = ingest_command(args.store, args.input, args.authorize)
