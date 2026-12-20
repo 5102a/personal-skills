@@ -194,6 +194,7 @@ personal-skills/
 │   ├── skill-evals.md            # Behavioral evaluation
 │   ├── skills-dedup.md           # Offline ADMIT-02 dedup and reuse kernel
 │   ├── skills-learn.md           # Offline experience admission kernel
+│   ├── skills-lifecycle.md       # Offline lifecycle governance kernel
 │   └── skills-routing.md         # Routing snapshots, blind scoring and fault localization
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
@@ -201,6 +202,7 @@ personal-skills/
 │   ├── skill_profiles.py         # Profiles and installation checks
 │   ├── benchmark.py              # Paired CLI benchmarks
 │   ├── skills_dedup.py           # Offline ADMIT-02 dedup and reuse kernel
+│   ├── skills_lifecycle.py       # Offline lifecycle governance CLI
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
 │   ├── skills_cli.py             # Project connect, sync and status CLI
@@ -244,6 +246,7 @@ The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scri
 - Use `--summary` with the screenshot comparator for a short result and full report fingerprint. The tool still writes the full set of artifacts.
 - For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
 - Use `scripts/skills_dedup.py` offline on synthetic manifests for synonym merge, same-name scope separation and existing-step extension; see [dedup and reuse (Chinese)](docs/skills-dedup.md).
+- [Lifecycle governance (Chinese)](docs/skills-lifecycle.md) covers offline candidate regression blocking, isolated comparisons, distribution status, recurrence handling, and retirement decisions with synthetic data.
 
 ## Platform notes
 

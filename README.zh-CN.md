@@ -194,6 +194,7 @@ personal-skills/
 │   ├── skill-evals.md            # 代表性 Skill 行为评测
 │   ├── skills-dedup.md           # 查重、合并与复用离线内核
 │   ├── skills-learn.md           # 体验采集、分流与准入离线内核
+│   ├── skills-lifecycle.md       # 离线 Skill 生命周期治理内核
 │   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
@@ -201,6 +202,7 @@ personal-skills/
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
 │   ├── skills_dedup.py           # ADMIT-02 查重、合并与更新离线内核
+│   ├── skills_lifecycle.py       # 离线生命周期治理 CLI
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
 │   ├── skills_cli.py             # 项目内接入、同步与状态 CLI
@@ -246,6 +248,7 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 - 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，仍生成全套磁盘产物。
 - 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
 - 使用 `scripts/skills_dedup.py` 在合成清单上离线完成同义合并、同名异义区分与已有步骤扩充，见[查重与复用](docs/skills-dedup.md)。
+- [Skill 生命周期治理](docs/skills-lifecycle.md)覆盖候选回归拦截、隔离对比、分发状态、复发纠正与合并/退役决策，使用离线合成数据。
 
 ## 平台支持矩阵
 
