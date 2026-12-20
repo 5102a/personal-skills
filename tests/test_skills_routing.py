@@ -307,6 +307,107 @@ class SnapshotTests(unittest.TestCase):
             payload = json.loads(result.stderr.decode("utf-8")[len("error: "):])
             self.assertEqual(payload["code"], "input_error")
 
+    def test_non_utf8_skill_file_exits_2_without_traceback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            (catalog / "skills/engineering/beta/SKILL.md").write_bytes(
+                b"---\nname: beta\ndescription: \xff\xfe\n---\n"
+            )
+            target = root / "out.json"
+            result = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                             "--min-cases", "0", "--out", str(target), "--json")
+            self.assertEqual(result.returncode, 2)
+            self.assertFalse(target.exists())
+            self.assertNotIn(b"Traceback", result.stderr)
+            self.assertTrue(result.stderr.startswith(b"error: "), result.stderr)
+            payload = json.loads(result.stderr.decode("utf-8")[len("error: "):])
+            self.assertEqual(payload["code"], "input_error")
+
+    def test_sensitive_manifest_and_status_outputs_are_redacted(self):
+        marker_source = "SECRET_MARKER_ALPHA_01"
+        marker_skill = "TOKEN_MARKER_BETA_02"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root, skills=("alpha", marker_skill))
+            sensitive_cases = root / f"{marker_source}.md"
+            cases.rename(sensitive_cases)
+            pin = root / "pin.json"
+            written = run_cli("snapshot", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                              "--min-cases", "6", "--out", str(pin), "--json")
+            self.assertEqual(written.returncode, 0, written.stderr)
+            pin_text = pin.read_text(encoding="utf-8")
+            for output in (written.stdout.decode("utf-8"), pin_text):
+                self.assertNotIn(marker_source, output)
+                self.assertNotIn(marker_skill, output)
+                self.assertIn("[REDACTED]", output)
+            manifest = json.loads(pin_text)
+            self.assertEqual(manifest["source"], "[REDACTED].md")
+            self.assertIn("[REDACTED]", manifest["skills"])
+            checked = run_cli("snapshot", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                              "--check", str(pin), "--json")
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            checked_text = checked.stdout.decode("utf-8")
+            self.assertNotIn(marker_source, checked_text)
+            self.assertNotIn(marker_skill, checked_text)
+            self.assertIn("[REDACTED]", checked_text)
+            self.assertEqual(decode_json(checked)["drift"], False)
+
+            raw_pin = json.loads(pin_text)
+            raw_pin["source"] = f"{marker_source}.md"
+            raw_pin_path = root / "raw-pin.json"
+            raw_pin_path.write_text(json.dumps(raw_pin), encoding="utf-8")
+            raw_checked = run_cli("snapshot", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                                  "--check", str(raw_pin_path), "--json")
+            self.assertEqual(raw_checked.returncode, 1)
+            raw_text = raw_checked.stdout.decode("utf-8")
+            self.assertNotIn(marker_source, raw_text)
+            self.assertIn("[REDACTED]", raw_text)
+            self.assertTrue(any("source changed" in reason
+                                for reason in decode_json(raw_checked)["reasons"]))
+
+            status = run_cli("status", "--cases", str(sensitive_cases), "--catalog", str(catalog),
+                             "--min-cases", "6", "--json")
+            self.assertEqual(status.returncode, 0, status.stderr)
+            status_text = status.stdout.decode("utf-8")
+            self.assertNotIn(marker_source, status_text)
+            self.assertNotIn(marker_skill, status_text)
+            self.assertIn("[REDACTED]", status_text)
+            self.assertGreater(decode_json(status)["redaction"]["fields"], 0)
+
+    def test_check_detects_source_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            pin = root / "pin.json"
+            self.assertEqual(run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                                     "--min-cases", "6", "--out", str(pin)).returncode, 0)
+            data = json.loads(pin.read_text(encoding="utf-8"))
+            data["source"] = "other-cases.md"
+            pin.write_text(json.dumps(data), encoding="utf-8")
+            checked = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                              "--check", str(pin), "--json")
+            self.assertEqual(checked.returncode, 1)
+            report = decode_json(checked)
+            self.assertFalse(report["ok"])
+            self.assertTrue(any(reason.startswith("source changed:")
+                                for reason in report["reasons"]))
+
+    def test_check_mode_uses_pinned_manifest_and_ignores_min_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            pin = root / "pin.json"
+            self.assertEqual(run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                                     "--min-cases", "6", "--out", str(pin)).returncode, 0)
+            checked = run_cli("snapshot", "--cases", str(cases), "--catalog", str(catalog),
+                              "--min-cases", "999", "--check", str(pin), "--json")
+            self.assertEqual(checked.returncode, 0, checked.stderr)
+            report = decode_json(checked)
+            self.assertTrue(report["ok"])
+            self.assertFalse(report["drift"])
+            self.assertEqual(report["reasons"], [])
+
 
 class ScoreTests(unittest.TestCase):
     def test_all_correct_real_deck_record_passes(self):
@@ -664,6 +765,39 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(summary["added"], 1)
             self.assertEqual(summary["duplicates"], 1)
             self.assertEqual(summary["total"], 2)
+
+    def test_regression_redaction_counts_request_and_note_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases, catalog = write_fixture_repo(root)
+            ledger = root / "ledger.json"
+            records = root / "records.json"
+            payload = {
+                "schema": 1,
+                "cases": [{
+                    "skill": "alpha",
+                    "request": "synthetic SECRET_MARKER_ALPHA_01 request",
+                    "triggered_skill": "alpha",
+                    "source": "real",
+                    "note": "synthetic TOKEN_MARKER_BETA_02 note",
+                }],
+            }
+            records.write_text(json.dumps(payload), encoding="utf-8")
+            result = run_cli("regress", "--cases", str(cases), "--catalog", str(catalog),
+                             "--ledger", str(ledger), "--records", str(records), "--json")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = decode_json(result)
+            self.assertGreaterEqual(report["redaction"]["fields"], 2)
+            output_text = result.stdout.decode("utf-8")
+            for marker in ("SECRET_MARKER_ALPHA_01", "TOKEN_MARKER_BETA_02"):
+                self.assertNotIn(marker, output_text)
+            ledger_text = ledger.read_text(encoding="utf-8")
+            self.assertNotIn("SECRET_MARKER_ALPHA_01", ledger_text)
+            self.assertNotIn("TOKEN_MARKER_BETA_02", ledger_text)
+            self.assertIn("[REDACTED]", ledger_text)
+            entry = json.loads(ledger_text)["entries"][0]
+            self.assertEqual(entry["request"], "synthetic [REDACTED] request")
+            self.assertEqual(entry["note"], "synthetic [REDACTED] note")
 
     def test_regression_validation_error_leaves_ledger_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:

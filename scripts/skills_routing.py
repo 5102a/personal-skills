@@ -258,10 +258,16 @@ def redact_structure(value):
 
 
 def parse_skill_file(path):
-    text = Path(path).read_text(encoding="utf-8")
+    skill_ref = f"skills/{path.parent.parent.name}/{path.parent.name}/SKILL.md"
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputError(f"skill file is not valid UTF-8: {skill_ref}") from exc
+    except OSError as exc:
+        raise InputError(f"cannot read skill file: {skill_ref}") from exc
     match = re.match(r"\A---[ \t]*\n(.*?)^---[ \t]*$", text, re.M | re.S)
     if not match:
-        raise InputError(f"missing frontmatter in skills/{path.parent.parent.name}/{path.parent.name}/SKILL.md")
+        raise InputError(f"missing frontmatter in {skill_ref}")
     meta = {}
     for line in match.group(1).splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
@@ -437,7 +443,9 @@ def build_deck(catalog_root, cases_path, min_cases=0):
 
 
 def build_manifest(deck):
-    return {key: deck[key] for key in MANIFEST_KEYS}
+    manifest = {key: deck[key] for key in MANIFEST_KEYS}
+    redacted, _ = redact_structure(manifest)
+    return redacted
 
 
 def validate_manifest(data):
@@ -483,14 +491,15 @@ def check_snapshot(deck, pinned_manifest):
     pinned = validate_manifest(pinned_manifest)
     current = build_manifest(deck)
     reasons = []
-    for key in ("fingerprint", "cases_sha256", "catalog_sha256", "total", "distribution", "skill_count", "skills"):
+    for key in ("source", "fingerprint", "cases_sha256", "catalog_sha256", "total",
+                "distribution", "skill_count", "skills"):
         if current[key] != pinned[key]:
             left = json.dumps(pinned[key], ensure_ascii=False, sort_keys=True)
             right = json.dumps(current[key], ensure_ascii=False, sort_keys=True)
             reasons.append(f"{key} changed: pinned={left} current={right}")
     if current["total"] < pinned["total"]:
         reasons.append(f"count_decreased: pinned={pinned['total']} current={current['total']}")
-    return {
+    report = {
         "schema": SCHEMA,
         "ok": not reasons,
         "drift": bool(reasons),
@@ -498,6 +507,9 @@ def check_snapshot(deck, pinned_manifest):
         "current": current,
         "pinned": pinned,
     }
+    report, redacted_fields = redact_structure(report)
+    report["redaction"] = {"fields": redacted_fields}
+    return report
 
 
 def require_nonempty_str(value, label):
@@ -1169,6 +1181,7 @@ def register_regressions(deck, new_cases, existing_ledger=None):
     existing_keys = {entry["key"] for entry in entries}
     created = []
     duplicates = []
+    redaction_fields = 0
     allowed_case = {"skill", "request", "triggered_skill", "source", "note"}
     for position, case in enumerate(new_cases, 1):
         if not isinstance(case, dict):
@@ -1205,7 +1218,8 @@ def register_regressions(deck, new_cases, existing_ledger=None):
         if key in existing_keys:
             duplicates.append(entry_id)
             continue
-        redacted_request, _ = redact_text(request)
+        redacted_request, request_fields = redact_text(request)
+        redaction_fields += request_fields
         entry = {
             "id": entry_id,
             "key": key,
@@ -1218,7 +1232,8 @@ def register_regressions(deck, new_cases, existing_ledger=None):
             "snapshot_fingerprint": deck["fingerprint"],
         }
         if note is not None:
-            redacted_note, _ = redact_text(note)
+            redacted_note, note_fields = redact_text(note)
+            redaction_fields += note_fields
             entry["note"] = redacted_note
         entries.append(entry)
         existing_keys.add(key)
@@ -1238,7 +1253,7 @@ def register_regressions(deck, new_cases, existing_ledger=None):
     }
     updated_ledger, ledger_fields = redact_structure(updated_ledger)
     report, report_fields = redact_structure(report)
-    report["redaction"] = {"fields": ledger_fields + report_fields}
+    report["redaction"] = {"fields": redaction_fields + ledger_fields + report_fields}
     return updated_ledger, report
 
 
@@ -1285,7 +1300,7 @@ def build_parser():
     snapshot = subparsers.add_parser("snapshot", help="build or check a fixed question snapshot")
     add_common_deck_options(snapshot)
     snapshot.add_argument("--min-cases", type=int, default=DEFAULT_MIN_CASES,
-                          help="fail closed when fewer questions are parsed (default: 63)")
+                          help="fail closed when fewer questions are generated; ignored by --check (default: 63)")
     snapshot.add_argument("--out", type=Path, help="write the snapshot manifest to this path")
     snapshot.add_argument("--check", type=Path, help="compare the current deck with a pinned manifest")
     add_json_option(snapshot)
@@ -1470,6 +1485,8 @@ def run_command(args):
             },
             "ledger": ledger_info,
         }
+        payload, redacted_fields = redact_structure(payload)
+        payload["redaction"] = {"fields": redacted_fields}
         if args.json:
             emit_json(payload)
         else:

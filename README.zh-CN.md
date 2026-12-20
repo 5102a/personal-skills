@@ -187,7 +187,7 @@ personal-skills/
 │   ├── skill-naming.md           # 规范名与目录约定
 │   ├── install.md                # 固定版本、跨机安装与恢复
 │   ├── admission-gate.md         # 分类与准入规范
-│   ├── control-partition.md       # 治理边界与风险分级
+│   ├── control-partition.md      # 治理边界与风险分级
 │   ├── skill-evals.md            # 代表性 Skill 行为评测
 │   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
