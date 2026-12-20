@@ -19,7 +19,6 @@ from pathlib import Path
 import re
 import runpy
 import shutil
-import subprocess
 import sys
 import tempfile
 import uuid
@@ -600,11 +599,12 @@ def install_entry(device, mode, source_entry, target_abs, fault=None):
         return {"mode": "symlink", "version": source_entry["version"]}
 
     staging_root = state_dir(device) / "staging"
-    staging_root.mkdir(parents=True, exist_ok=True)
-    stage = staging_root / f"stage-{uuid.uuid4().hex}"
-    stage.mkdir(parents=True)
-    new_entry = stage / "entry"
+    stage = None
     try:
+        staging_root.mkdir(parents=True, exist_ok=True)
+        stage = staging_root / f"stage-{uuid.uuid4().hex}"
+        stage.mkdir(parents=True)
+        new_entry = stage / "entry"
         new_entry.mkdir()
         copy_tree_filtered(source_dir, new_entry, fault=fault)
         (new_entry / MARKER_NAME).write_text(
@@ -630,7 +630,8 @@ def install_entry(device, mode, source_entry, target_abs, fault=None):
     except OSError as exc:
         raise InstallFailure("install_failed", f"copy install failed: {exc}")
     finally:
-        remove_quietly(stage)
+        if stage is not None:
+            remove_quietly(stage)
         try:
             staging_root.rmdir()
         except OSError:
@@ -642,6 +643,101 @@ def installed_versions(state):
     return {
         record["skill"]: record["version"]
         for record in state.get("installed", {}).values()
+    }
+
+
+CLEANUP_ACTION_PRIORITY = {
+    "forget": 1,
+    "preserve": 1,
+    "remove": 2,
+    "remove_retired": 3,
+    "removed_legacy": 3,
+}
+
+
+def cleanup_action_priority(action):
+    return CLEANUP_ACTION_PRIORITY.get(action.get("action"), 0)
+
+
+def add_cleanup_action(cleanup_actions, cleanup_by_target, action):
+    target = action["target"]
+    existing = cleanup_by_target.get(target)
+    if existing is None:
+        cleanup_by_target[target] = action
+        cleanup_actions.append(action)
+        return action
+    if cleanup_action_priority(action) > cleanup_action_priority(existing):
+        existing.clear()
+        existing.update(action)
+    return existing
+
+
+def assemble_mutation_actions(primary_actions, cleanup_actions):
+    actions = []
+    seen = {}
+    for action in list(primary_actions) + list(cleanup_actions):
+        target = action["target"]
+        existing = seen.get(target)
+        if existing is None:
+            seen[target] = action
+            actions.append(action)
+            continue
+        if cleanup_action_priority(action) > cleanup_action_priority(existing):
+            existing.clear()
+            existing.update(action)
+    return actions
+
+
+def replacement_verified(device, catalog, target_root, replacement):
+    source_entry = catalog.get(replacement)
+    if source_entry is None:
+        return False
+    entry = Path(device) / target_root / replacement
+    return try_skill_version(entry) == source_entry["version"]
+
+
+def apply_retired_cleanup(device, action, catalog, state, failures, unsuccessful_targets):
+    target_root = action["target_root"]
+    replacement = action.get("replacement")
+    if not replacement_verified(device, catalog, target_root, replacement):
+        action["skipped"] = True
+        action["preserved"] = True
+        action["reason"] = "replacement_not_verified"
+        replacement_rel = f"{target_root}/{replacement}"
+        if replacement_rel not in unsuccessful_targets:
+            action["failed"] = True
+            failures.append({
+                "target": action["target"],
+                "skill": action["skill"],
+                "reason": "replacement_not_verified",
+                "details": {"replacement": replacement},
+                "last_success_version": action.get("installed_version"),
+            })
+        return False, False
+    try:
+        remove_entry(Path(device) / action["target"])
+    except OSError as exc:
+        action["failed"] = True
+        action["reason"] = "remove_failed"
+        failures.append({
+            "target": action["target"],
+            "skill": action["skill"],
+            "reason": "remove_failed",
+            "details": {"message": str(exc)},
+            "last_success_version": action.get("installed_version"),
+        })
+        return False, False
+    action["applied"] = True
+    state.get("installed", {}).pop(action["target"], None)
+    return True, True
+
+
+def initially_unsuccessful_targets(actions):
+    return {
+        action["target"]
+        for action in actions
+        if action.get("failed")
+        or action.get("action") in ("conflict", "failure", "skipped")
     }
 
 
@@ -897,7 +993,23 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 targets[key]["skills"] = replaced
                 retire_keys.append(key)
 
-    actions = []
+    retire_cleanup = {}
+    for key in retire_keys:
+        info = targets[key]
+        old_rel = f"{key}/{retire_skill}"
+        retire_cleanup[old_rel] = {
+            "target": old_rel,
+            "target_root": key,
+            "skill": retire_skill,
+            "scope": info["scope"],
+            "name": info["name"],
+            "replacement": replacement,
+            "reason": f"retired_to:{replacement}",
+        }
+
+    primary_actions = []
+    cleanup_actions = []
+    cleanup_by_target = {}
     conflicts = []
     failures = []
 
@@ -911,9 +1023,11 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             skill = rel.rsplit("/", 1)[-1]
             if skill in desired_set:
                 continue
+            if rel in retire_cleanup:
+                continue
             entry_path = device / rel
             if not (entry_path.exists() or is_link(entry_path)):
-                actions.append({
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -927,7 +1041,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 continue
             kind = managed_entry_kind(entry_path, source)
             if kind:
-                actions.append({
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -946,7 +1060,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     "preserved": True,
                 }
                 conflicts.append(conflict)
-                action = {
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -957,8 +1071,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     "applied": False,
                     "reason": "unowned_dropped",
                     "preserved": True,
-                }
-                actions.append(action)
+                })
         for skill in sorted(desired):
             src = catalog[skill]
             rel = f"{key}/{skill}"
@@ -1002,14 +1115,14 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 if diff is not None:
                     conflict["diff"] = diff
                 conflicts.append(conflict)
-            actions.append(base)
+            primary_actions.append(base)
         if retire_skill and key in retire_keys:
             old_rel = f"{key}/{retire_skill}"
             old_path = device / old_rel
             if old_path.exists() or is_link(old_path):
                 kind = managed_entry_kind(old_path, source)
                 if kind:
-                    actions.append({
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": old_rel,
                         "target_root": key,
                         "skill": retire_skill,
@@ -1019,6 +1132,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                         "writes": True,
                         "applied": False,
                         "reason": f"retired_to:{replacement}",
+                        "replacement": replacement,
                     })
                 else:
                     conflict = {
@@ -1028,7 +1142,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                         "preserved": True,
                     }
                     conflicts.append(conflict)
-                    actions.append({
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": old_rel,
                         "target_root": key,
                         "skill": retire_skill,
@@ -1040,6 +1154,18 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                         "reason": "unowned_retired",
                         "preserved": True,
                     })
+            elif old_rel in state["installed"]:
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
+                    "target": old_rel,
+                    "target_root": key,
+                    "skill": retire_skill,
+                    "scope": info["scope"],
+                    "name": info["name"],
+                    "action": "forget",
+                    "writes": False,
+                    "applied": False,
+                    "reason": "entry_absent",
+                })
 
     for role in revoke_roles:
         key = target_rel("role", role)
@@ -1069,14 +1195,21 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                     "reason": "unowned_entry",
                     "preserved": True,
                 })
-            actions.append(base)
+            add_cleanup_action(cleanup_actions, cleanup_by_target, base)
 
+    actions = assemble_mutation_actions(primary_actions, cleanup_actions)
     changed = False
     operation = None
     operation_id = None
     if apply:
+        previous_assignments = copy.deepcopy(state.get("assignments"))
+        previous_mode = state.get("mode")
+        previous_retired = copy.deepcopy(state.get("retired"))
+        previous_last_known = copy.deepcopy(state.get("last_known"))
+        previous_installed = copy.deepcopy(state.get("installed"))
         cleanup_staging(device)
         abort_remaining = False
+        unsuccessful_targets = initially_unsuccessful_targets(actions)
         for action in actions:
             if abort_remaining:
                 break
@@ -1118,6 +1251,7 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 except InstallFailure as exc:
                     action["failed"] = True
                     action["reason"] = exc.reason
+                    unsuccessful_targets.add(action["target"])
                     failures.append({
                         "target": action["target"],
                         "skill": action["skill"],
@@ -1154,47 +1288,11 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 state["installed"].pop(action["target"], None)
                 changed = True
             elif kind == "remove_retired":
-                target_root = action["target_root"]
-                if replacement not in catalog:
-                    action["failed"] = True
-                    action["reason"] = "replacement_missing"
-                    failures.append({
-                        "target": action["target"],
-                        "skill": action["skill"],
-                        "reason": "replacement_missing",
-                        "details": {"replacement": replacement},
-                        "last_success_version": action.get("installed_version"),
-                    })
-                    continue
-                replacement_entry = device / target_root / replacement
-                expected_version = catalog[replacement]["version"]
-                if try_skill_version(replacement_entry) != expected_version:
-                    action["failed"] = True
-                    action["reason"] = "replacement_not_verified"
-                    failures.append({
-                        "target": action["target"],
-                        "skill": action["skill"],
-                        "reason": "replacement_not_verified",
-                        "details": {"replacement": replacement},
-                        "last_success_version": action.get("installed_version"),
-                    })
-                    continue
-                try:
-                    remove_entry(target_abs)
-                except OSError as exc:
-                    action["failed"] = True
-                    action["reason"] = "remove_failed"
-                    failures.append({
-                        "target": action["target"],
-                        "skill": action["skill"],
-                        "reason": "remove_failed",
-                        "details": {"message": str(exc)},
-                        "last_success_version": action.get("installed_version"),
-                    })
-                    continue
-                action["applied"] = True
-                state["installed"].pop(action["target"], None)
-                changed = True
+                _applied, remove_changed = apply_retired_cleanup(
+                    device, action, catalog, state, failures, unsuccessful_targets
+                )
+                if remove_changed:
+                    changed = True
 
         state["assignments"]["targets"] = targets
         state["mode"] = effective_mode
@@ -1273,9 +1371,22 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             "first_started": now_utc(),
             "last_finished": now_utc(),
         }
-        operation, _ = record_operation(state, record)
-        if state_text(state) != before_text:
-            save_state(device, state)
+        semantic_state_changed = (
+            state.get("assignments") != previous_assignments
+            or state.get("mode") != previous_mode
+            or state.get("retired") != previous_retired
+            or state.get("last_known") != previous_last_known
+            or state.get("installed") != previous_installed
+        )
+        should_record = bool(
+            changed or conflicts or failures or semantic_state_changed
+        )
+        if should_record:
+            operation, _ = record_operation(state, record)
+            if state_text(state) != before_text:
+                save_state(device, state)
+        else:
+            operation = None
     else:
         next_steps = []
         if conflicts:
@@ -1405,7 +1516,10 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
 
     before_text = state_text(state)
     targets = state.get("assignments", {}).get("targets", {})
-    actions = []
+    retired_map = state.get("retired", {})
+    primary_actions = []
+    cleanup_actions = []
+    cleanup_by_target = {}
     conflicts = []
     failures = []
 
@@ -1423,9 +1537,12 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
             skill = rel.rsplit("/", 1)[-1]
             if skill in desired_set:
                 continue
+            retirement_replacement = retired_map.get(skill)
+            if retirement_replacement not in desired_set:
+                retirement_replacement = None
             entry_path = device / rel
             if not (entry_path.exists() or is_link(entry_path)):
-                actions.append({
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -1439,7 +1556,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                 continue
             kind = managed_entry_kind(entry_path, source)
             if kind:
-                actions.append({
+                action = {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -1449,7 +1566,14 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                     "writes": True,
                     "applied": False,
                     "reason": "not_assigned",
-                })
+                }
+                if retirement_replacement:
+                    action.update(
+                        action="remove_retired",
+                        reason=f"retired_to:{retirement_replacement}",
+                        replacement=retirement_replacement,
+                    )
+                add_cleanup_action(cleanup_actions, cleanup_by_target, action)
             else:
                 conflicts.append({
                     "target": rel,
@@ -1457,7 +1581,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                     "reason": "unowned_dropped",
                     "preserved": True,
                 })
-                actions.append({
+                add_cleanup_action(cleanup_actions, cleanup_by_target, {
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -1487,7 +1611,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                     "last_success_version": previous,
                 }
                 failures.append(failure)
-                actions.append({
+                primary_actions.append({
                     "target": rel,
                     "target_root": key,
                     "skill": skill,
@@ -1562,20 +1686,60 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                         reason=exc.reason,
                         failed=True,
                     )
-                    actions.append(base)
+                    primary_actions.append(base)
                     continue
-            actions.append(base)
+            primary_actions.append(base)
 
         for entry in iter_entries(target_dir):
             entry_name = entry.name
             if entry_name in desired_set:
                 continue
             rel = f"{key}/{entry_name}"
+            if (
+                entry_name in retired_map
+                and retired_map[entry_name] in desired_set
+                and rel in state.get("installed", {})
+            ):
+                retirement_replacement = retired_map[entry_name]
+                kind = managed_entry_kind(entry, source)
+                if kind:
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
+                        "target": rel,
+                        "target_root": key,
+                        "skill": entry_name,
+                        "scope": scope,
+                        "name": name,
+                        "action": "remove_retired",
+                        "writes": True,
+                        "applied": False,
+                        "reason": f"retired_to:{retirement_replacement}",
+                        "replacement": retirement_replacement,
+                    })
+                else:
+                    conflicts.append({
+                        "target": rel,
+                        "skill": entry_name,
+                        "reason": "unowned_dropped",
+                        "preserved": True,
+                    })
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
+                        "target": rel,
+                        "target_root": key,
+                        "skill": entry_name,
+                        "scope": scope,
+                        "name": name,
+                        "action": "preserve",
+                        "writes": False,
+                        "applied": False,
+                        "reason": "unowned_dropped",
+                        "preserved": True,
+                    })
+                continue
             if entry_name in catalog:
                 if rel in state.get("installed", {}):
                     kind = managed_entry_kind(entry, source)
                     if kind:
-                        actions.append({
+                        add_cleanup_action(cleanup_actions, cleanup_by_target, {
                             "target": rel,
                             "target_root": key,
                             "skill": entry_name,
@@ -1593,7 +1757,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                             "reason": "unowned_dropped",
                             "preserved": True,
                         })
-                        actions.append({
+                        add_cleanup_action(cleanup_actions, cleanup_by_target, {
                             "target": rel,
                             "target_root": key,
                             "skill": entry_name,
@@ -1606,7 +1770,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                             "preserved": True,
                         })
                 else:
-                    actions.append({
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": rel,
                         "target_root": key,
                         "skill": entry_name,
@@ -1666,12 +1830,12 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                         "preserved": True,
                         "diff": diff,
                     })
-                actions.append(base)
+                add_cleanup_action(cleanup_actions, cleanup_by_target, base)
                 continue
             if scope == "project":
                 private = project_private_info(entry)
                 if private:
-                    actions.append({
+                    add_cleanup_action(cleanup_actions, cleanup_by_target, {
                         "target": rel,
                         "target_root": key,
                         "skill": entry_name,
@@ -1684,7 +1848,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                         "installed_version": private["version"],
                     })
                     continue
-            actions.append({
+            add_cleanup_action(cleanup_actions, cleanup_by_target, {
                 "target": rel,
                 "target_root": key,
                 "skill": entry_name,
@@ -1696,6 +1860,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                 "reason": "no_source_skill",
             })
 
+    actions = assemble_mutation_actions(primary_actions, cleanup_actions)
     changed = False
     operation = None
     operation_id = None
@@ -1703,6 +1868,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
         cleanup_staging(device)
         abort_remaining = False
         fault_used = False
+        unsuccessful_targets = initially_unsuccessful_targets(actions)
         for action in actions:
             if abort_remaining:
                 break
@@ -1747,6 +1913,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                 except InstallFailure as exc:
                     action["failed"] = True
                     action["reason"] = exc.reason
+                    unsuccessful_targets.add(action["target"])
                     previous = action.get("installed_version")
                     if previous is None:
                         previous = (state.get("installed", {}).get(action["target"]) or {}).get("version")
@@ -1770,6 +1937,12 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
                     "version": result["version"],
                 }
                 changed = True
+            elif kind == "remove_retired":
+                _applied, remove_changed = apply_retired_cleanup(
+                    device, action, catalog, state, failures, unsuccessful_targets
+                )
+                if remove_changed:
+                    changed = True
             elif kind == "removed_legacy":
                 src = catalog.get(action["skill"])
                 replacement_entry = device / action["target_root"] / action["skill"]
@@ -2676,7 +2849,7 @@ def execute_load(device_arg, source_arg, args):
             "session_opened": session_opened,
             "next": next_steps,
         }
-        return payload, 0
+        return payload, 0 if not conflicts else 1
 
     entry = resolved.get(requested)
     if entry is None:
@@ -3095,6 +3268,15 @@ def main(argv=None):
     except CliError as error:
         emit_error(command, error, as_json)
         return error.code
+    except OSError as error:
+        cli_error = CliError(
+            f"filesystem operation failed: {error}",
+            code=1,
+            reason="filesystem_error",
+            details={"message": str(error)},
+        )
+        emit_error(command, cli_error, as_json)
+        return cli_error.code
     emit_payload(payload, as_json)
     return code
 

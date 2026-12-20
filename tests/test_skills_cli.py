@@ -686,6 +686,221 @@ class SkillsCliTest(unittest.TestCase):
         self.assertIn("error", bad)
         self.assertEqual(snapshot(dev), before_fail)
 
+    def test_retirement_install_precedes_single_cleanup_and_failure_preserves_old(self):
+        self.add_skills("requirements-clarifier", "workplace-writer")
+        dev = self.device("dev-a", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--client", "agents", "--global", "requirements-clarifier",
+            "--mode", "copy", "--apply", expect=0,
+        )
+        old_entry = dev / "clients/agents/skills/requirements-clarifier"
+        old_before = snapshot(old_entry)
+        writer_src = self.source / CATALOG["workplace-writer"]["source"]
+        self.append(writer_src / "SKILL.md", "\n[missing](references/does-not-exist.md)\n")
+
+        failed = self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--apply",
+            "--retire-skill", "requirements-clarifier", "--replacement", "workplace-writer",
+            expect=1,
+        )
+        old_rel = "clients/agents/skills/requirements-clarifier"
+        new_rel = "clients/agents/skills/workplace-writer"
+        old_actions = [a for a in failed["actions"] if a["target"] == old_rel]
+        self.assertEqual(len(old_actions), 1)
+        self.assertEqual(old_actions[0]["action"], "remove_retired")
+        self.assertFalse(old_actions[0]["applied"])
+        self.assertTrue(old_actions[0].get("skipped"))
+        self.assertTrue(old_actions[0].get("preserved"))
+        self.assertEqual([f["reason"] for f in failed["failures"]], ["broken_reference"])
+        self.assertEqual(snapshot(old_entry), old_before)
+        self.assertFalse((dev / new_rel).exists())
+
+        sync_failed = self.cli_json(
+            "sync", "--device", dev, "--source", self.source, "--apply", expect=1,
+        )
+        sync_old_actions = [a for a in sync_failed["actions"] if a["target"] == old_rel]
+        self.assertEqual(len(sync_old_actions), 1)
+        self.assertEqual(sync_old_actions[0]["action"], "remove_retired")
+        self.assertFalse(sync_old_actions[0]["applied"])
+        self.assertTrue(sync_old_actions[0].get("preserved"))
+        self.assertEqual([f["reason"] for f in sync_failed["failures"]], ["broken_reference"])
+        self.assertEqual(snapshot(old_entry), old_before)
+
+        text = writer_src.joinpath("SKILL.md").read_text(encoding="utf-8").replace(
+            "[missing](references/does-not-exist.md)\n", ""
+        )
+        (writer_src / "SKILL.md").write_text(text, encoding="utf-8")
+        resumed = self.cli_json(
+            "sync", "--device", dev, "--source", self.source, "--apply", "--resume", expect=0,
+        )
+        install_idx = next(
+            i for i, a in enumerate(resumed["actions"])
+            if a["target"] == new_rel and a["action"] == "install"
+        )
+        old_indices = [
+            i for i, a in enumerate(resumed["actions"]) if a["target"] == old_rel
+        ]
+        self.assertEqual(len(old_indices), 1)
+        self.assertLess(install_idx, old_indices[0])
+        self.assertEqual(resumed["actions"][old_indices[0]]["action"], "remove_retired")
+        self.assertTrue(resumed["actions"][old_indices[0]]["applied"])
+        self.assertFalse(old_entry.exists())
+        self.assertTrue((dev / new_rel / "SKILL.md").is_file())
+
+        dev2 = self.device("dev-b", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev2, "--source", self.source,
+            "--client", "agents", "--global", "requirements-clarifier",
+            "--mode", "copy", "--apply", expect=0,
+        )
+        retired = self.cli_json(
+            "connect", "--device", dev2, "--source", self.source, "--apply",
+            "--retire-skill", "requirements-clarifier", "--replacement", "workplace-writer",
+            expect=0,
+        )
+        old_indices = [i for i, a in enumerate(retired["actions"]) if a["target"] == old_rel]
+        self.assertEqual(len(old_indices), 1)
+        install_idx = next(
+            i for i, a in enumerate(retired["actions"])
+            if a["target"] == new_rel and a["action"] == "install"
+        )
+        self.assertLess(install_idx, old_indices[0])
+        self.assertEqual(retired["actions"][old_indices[0]]["action"], "remove_retired")
+        self.assertTrue(retired["actions"][old_indices[0]]["applied"])
+        self.assertFalse((dev2 / old_rel).exists())
+        self.assertTrue((dev2 / new_rel / "SKILL.md").is_file())
+
+    def test_staging_blocked_returns_structured_json_and_recovers(self):
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-a", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--client", "agents", "--global", "workplace-writer",
+            "--mode", "copy", "--apply", expect=0,
+        )
+        source_dir = self.source / CATALOG["workplace-writer"]["source"]
+        entry = dev / "clients/agents/skills/workplace-writer"
+        v0 = SKILL_VERSION(entry)[1]
+        self.append(source_dir / "SKILL.md", "\nSTAGING-BLOCKED-V1\n")
+        v1 = SKILL_VERSION(source_dir)[1]
+        blocker = dev / ".skills-cli/staging"
+        blocker.write_text("blocked\n", encoding="utf-8")
+        failed_payload, failed_proc = self.cli(
+            "sync", "--device", dev, "--source", self.source, "--apply", "--json",
+            expect=1,
+        )
+        self.assertNotIn("Traceback", failed_proc.stderr)
+        self.assertEqual(failed_proc.stderr, "")
+        self.assertEqual(failed_payload["command"], "sync")
+        self.assertFalse(failed_payload["ok"])
+        self.assertTrue(any(
+            f["reason"] == "install_failed" for f in failed_payload["failures"]
+        ))
+        self.assertEqual(SKILL_VERSION(entry)[1], v0)
+        blocker.unlink()
+        recovered = self.cli_json(
+            "sync", "--device", dev, "--source", self.source, "--apply", "--resume", expect=0,
+        )
+        self.assertTrue(recovered["changed"])
+        self.assertEqual(SKILL_VERSION(entry)[1], v1)
+
+    def test_load_list_conflict_returns_exit_code_one(self):
+        self.add_role("personal")
+        dev = self.device("dev-a", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--client", "agents", "--global", "workplace-writer",
+            "--role", "personal", "--mode", "copy", "--apply", expect=0,
+        )
+        self.append(
+            dev / "clients/agents/skills/workplace-writer/SKILL.md",
+            "\nLOCAL-CONFLICT\n",
+        )
+        listing = self.cli_json(
+            "load", "--device", dev, "--source", self.source,
+            "--client", "agents", "--role", "personal", expect=1,
+        )
+        self.assertEqual(listing["state"], "conflict")
+        self.assertFalse(listing["ok"])
+        single = self.cli_json(
+            "load", "--device", dev, "--source", self.source,
+            "--client", "agents", "--role", "personal",
+            "--skill", "workplace-writer", expect=1,
+        )
+        self.assertEqual(single["state"], "conflict")
+
+    def test_repeat_connect_after_sync_keeps_state_bytes(self):
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-a", clients=("agents",))
+        args = [
+            "connect", "--device", dev, "--source", self.source,
+            "--client", "agents", "--global", "workplace-writer", "--mode", "copy",
+        ]
+        self.cli_json(*args, "--apply", expect=0)
+        source_dir = self.source / CATALOG["workplace-writer"]["source"]
+        self.append(source_dir / "SKILL.md", "\nSTATE-BYTE-V1\n")
+        synced = self.cli_json(
+            "sync", "--device", dev, "--source", self.source, "--apply", expect=0,
+        )
+        self.assertTrue(synced["changed"])
+        before = snapshot(dev)
+        state_before = (dev / ".skills-cli/state.json").read_bytes()
+        again = self.cli_json(*args, "--apply", expect=0)
+        self.assertFalse(again["changed"])
+        self.assertTrue(all(
+            a["action"] in ("noop", "noop_duplicate") for a in again["actions"]
+        ))
+        self.assertEqual((dev / ".skills-cli/state.json").read_bytes(), state_before)
+        self.assertEqual(snapshot(dev), before)
+
+    def test_fully_synthetic_skill_fixture_contract(self):
+        synthetic_source = self.tmp / "synthetic-source"
+        skill_dir = synthetic_source / "skills" / "quality" / "synthetic-contract"
+        (skill_dir / "references").mkdir(parents=True)
+        (synthetic_source / "scripts").mkdir(parents=True)
+        (synthetic_source / "scripts/skill-names.tsv").write_text("", encoding="utf-8")
+        (skill_dir / "references/guide.md").write_text("# Guide\n", encoding="utf-8")
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text(
+            "---\nname: synthetic-contract\n"
+            "description: Synthetic contract test skill\n"
+            "---\n\n# Synthetic contract\n\n"
+            "[guide](references/guide.md)\n",
+            encoding="utf-8",
+        )
+        dev = self.tmp / "synthetic-device"
+        (dev / "clients/agents/skills").mkdir(parents=True)
+        result = self.cli_json(
+            "connect", "--device", dev, "--source", synthetic_source,
+            "--client", "agents", "--global", "synthetic-contract",
+            "--mode", "copy", "--apply", expect=0,
+        )
+        entry = dev / "clients/agents/skills/synthetic-contract"
+        self.assertTrue(result["changed"])
+        self.assertEqual(
+            sorted(p.name for p in (dev / "clients/agents/skills").iterdir()),
+            ["synthetic-contract"],
+        )
+        self.assertTrue((entry / "references/guide.md").is_file())
+        loaded = self.cli_json(
+            "load", "--device", dev, "--source", synthetic_source,
+            "--client", "agents", "--skill", "synthetic-contract", expect=0,
+        )
+        self.assertEqual(loaded["state"], "effective")
+        self.assertEqual(SKILL_VERSION(entry)[1], SKILL_VERSION(skill_dir)[1])
+        self.append(skill_md, "\nSynthetic update.\n")
+        updated = self.cli_json(
+            "sync", "--device", dev, "--source", synthetic_source,
+            "--apply", expect=0,
+        )
+        self.assertTrue(updated["changed"])
+        self.assertEqual(SKILL_VERSION(entry)[1], SKILL_VERSION(skill_dir)[1])
+        self.assertIn(
+            "Synthetic update.",
+            (entry / "SKILL.md").read_text(encoding="utf-8"),
+        )
+
     def test_clean_environment_help_status_and_single_run_loop(self):
         self.add_role("personal")
         fresh = self.tmp / "fresh-device"

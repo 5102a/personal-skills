@@ -122,7 +122,7 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
   --apply --retire-skill requirements-clarifier --replacement workplace-writer --json
 ```
 
-撤权或退役后，原入口在新解析中返回 `blocked` / `not_authorized`；替代技能缺失时命令在写入前失败（退出码 2），不删除旧入口。低频不会单独触发删除；只清理显式授权的受管入口，无法判定归属的条目保留并报告冲突。
+撤权或退役后，原入口在新解析中返回 `blocked` / `not_authorized`；替代技能缺失时命令在写入前失败（退出码 2），不删除旧入口。`connect` 与 `sync` 共用统一的变更计划：同一目标路径的动作会去重，替代项的安装与指纹验证排在旧入口清理之前；若替代项验证失败（例如来源引用断裂），旧入口保留并只报告替代项失败，不追加重复的 `replacement_not_verified`；失败后修复来源可用 `sync --apply --resume` 完成迁移。低频不会单独触发删除；只清理显式授权的受管入口，无法判定归属的条目保留并报告冲突。
 
 ## 退出码
 
@@ -135,6 +135,8 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
 | 4 | 加载被阻止：显式调用限定技能未提供 `--explicit` |
 | 5 | 加载版本落后：`out_of_date` 或 `pending_reload` |
 
+`load` 列表模式与 `--skill` 单技能模式在存在冲突条目时都返回退出码 1。staging 路径被阻塞或权限等文件系统失败返回退出码 1，并在 `--json` 下输出结构化错误/失败项而非 traceback；目标保留旧版本，移除阻塞后可重试恢复。
+
 ## 机器可读输出与状态文件
 
 - 公共字段：`schema`、`command`、`ok`、`state`、`device`、`device_path`、`source`、`actions`、`conflicts`、`failures`、`next`。
@@ -142,13 +144,13 @@ python -I -B scripts/skills_cli.py connect --device /tmp/synthetic-device --sour
 - `sync` 额外输出 `offline`、`changed`、`skills`、`last_success`、`last_known`、`operation_id`、`operation`。
 - `status` 额外输出 `connected`、`mode`、`targets`、`skills`、`pending_reload`、`operations`、`unrelated`，查询单个操作时附 `operation`。
 - `load` 额外输出 `context`、`skill`、`source_version`、`distributed_version`、`loaded_version`、`reload_required`、`explicit_only`、`verified`、`reason`、`visible`、`session`、`session_opened`。
-- 错误输出：`{"schema":1,"command":...,"ok":false,"error":...,"reason":...}`（带 `--json` 时写到标准输出）。
+- 错误输出：`{"schema":1,"command":...,"ok":false,"error":...,"reason":...}`（带 `--json` 时写到标准输出）。`install_entry` 的 staging/复制错误包装为 `install_failed` 失败项；`main()` 还捕获其它 `OSError`/`FileExistsError` 映射为 `reason: "filesystem_error"` 的结构化错误（退出码 1，不输出 traceback）。
 - 状态文件位于显式 `--device` 下的 `.skills-cli/state.json`，写入使用临时文件加 `os.replace` 原子替换；暂存目录位于 `.skills-cli/staging/`，中断后的残留会在下次应用前清理。
 - 操作记录字段：`id`、`command`、`correlation_id`、`status`（`succeeded`/`partial`/`failed`）、`attempts`、`changes`、`conflicts`、`failures`、`next`、`input`、`first_started`、`last_finished`。
 
 ## 已执行的验证与反例
 
-回归测试位于 `tests/test_skills_cli.py`，使用 `tempfile` 合成设备、合成仓库与合成技能，测后清理，不访问真实用户目录。仓库级 `tests/test_*.py` 需单独运行，`scripts/gate.py` 只运行技能内的测试套件。
+回归测试位于 `tests/test_skills_cli.py`，使用 `tempfile` 合成设备、合成仓库与合成技能，测后清理，不访问真实用户目录；多数用例以临时目录复制仓库内置 Skill 构造兼容场景，新增契约用例使用完全自造的合成 Skill fixture（最小 `SKILL.md`、`references` 与空 `skill-names.tsv`），不依赖仓库真实 Skill 内容。仓库级 `tests/test_*.py` 需单独运行，`scripts/gate.py` 只运行技能内的测试套件。
 
 ```bash
 python -B -m unittest discover -s tests -p test_skills_cli.py
@@ -157,17 +159,21 @@ python -B scripts/gate.py --strict --jobs 2 --timings
 git diff --check
 ```
 
-实现前记录到的失败基线：`test_skills_cli.py` 10 个用例全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）。实现后同一命令 10 个用例通过（退出码 0）。
+最初 10 个用例的实现前失败基线全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）；实现后通过。复核修复轮扩展到 15 个用例，补充退役顺序与失败保留、staging 阻塞的结构化错误、`load` 列表冲突退出码、`sync` 后重复 `connect` 的字节稳定与完全合成 fixture 契约，当前 15 个用例全部通过（退出码 0）。
 
 反例与预期（均已在测试中覆盖）：
 
-- 预览接入不创建设备目录、不写状态文件；重复接入后设备快照逐字节不变。
+- 预览接入不创建设备目录、不写状态文件；无中间状态变化时重复接入不追加零变更 operation、不重写 `state.json`（含 `sync` 后再次 `connect` 且目标/分配/模式/`last_known` 未变化），设备快照（含 `.skills-cli/state.json`）逐字节不变；若状态本身发生变化则正常保存。
+- 退役动作计划先去重并把替代项 install/update/noop 排在唯一 `remove_retired` 之前，无重复 `remove`；替代源引用断裂时旧入口与指纹保持不变，`failures` 仅含 `broken_reference`；修复后 `sync --apply --resume` 成功安装替代项再清理旧入口。
+- staging 路径被普通文件阻塞时 `sync --apply --json` 返回退出码 1、stdout 为可解析 JSON、stderr 无 traceback 且旧版本保留；移除阻塞后 `--resume` 恢复。
+- `load` 列表模式与 `--skill` 单技能模式遇冲突均返回退出码 1、`ok:false`、`state:conflict`。
 - 未授权角色/项目请求返回退出码 3；显式限定技能隐式调用返回退出码 4；带 `--explicit` 返回 0。
 - 受管副本本地改动：`status` 退出码 1，`sync --apply` 退出码 1，保留本地文件且不写入新内容。
 - 旧名副本与新技能同源时先验证新入口再移除旧入口；有独有修改的旧副本保留并报告冲突。
 - 离线设备显示最后已知版本；重连后直接对齐最新版本；重复同步退出码 0 且 `changed: false`。
 - 中断、指纹错误、断裂资源引用均返回退出码 1，旧版本保持可加载；`--resume` 复用原操作标识并最终成功；替代技能缺失时在写入前返回退出码 2。
 - 撤权后未授权角色加载返回 3；退役后旧入口被移除且来源原件保留，其他角色不受影响。
+- 完全自造合成 Skill fixture 的接入、加载与来源更新契约用例不复制仓库真实 Skill 目录或映射文件。
 
 ## 缺口与边界
 
