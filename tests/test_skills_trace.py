@@ -735,6 +735,13 @@ class SkillsTraceTests(unittest.TestCase):
         validate = self.run_cli("validate", str(FIXTURE), "--json")
         self.assertEqual(validate.returncode, 0, validate.stderr)
         self.assertEqual(json.loads(validate.stdout)["valid"], True)
+        human_validate = self.run_cli("validate", str(FIXTURE))
+        self.assertEqual(human_validate.returncode, 0, human_validate.stderr)
+        self.assertEqual(
+            human_validate.stdout.strip(),
+            "valid: records_read=9 events=4 duplicate_events=1 entries=2 "
+            "improvement_rows=2 improvements=2 task_skill_pairs=3",
+        )
         empty = self.run_cli("summary", "--json")
         self.assertEqual(empty.returncode, 2)
         with tempfile.TemporaryDirectory() as directory:

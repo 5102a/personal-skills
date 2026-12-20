@@ -145,7 +145,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 | `auto_hit_rate` 自动命中率 | 具备条件且自动选中并加载 ÷ 可判定的自动候选任务 | `auto_eligible_total`、`explicit_invoked`、`manual_only`、`excluded_explicit`、`excluded_unobservable` |
 | `misuse_rate` 误用率 | 可判定不适用但实际使用 ÷ 可判定不适用 | `not_applicable_total`、`wrong_selection_not_executed`、`not_applicable_unused`、`unobservable_not_applicable` |
 | `version_effectiveness` 版本生效率 | 最新入口状态为 `effective` ÷ 入口总数 | `reasons`：`offline`、`pending_reload`、`unobservable`、`outdated` 保留在分母并单列；`not_applicable_filters` 列出入口无法关联的过滤维度 |
-| `first_pass_acceptance` 一次验收通过率 | 非 `scope_changed` 任务中首次尝试 `acceptance=pass` ÷ 非 `scope_changed` 且首次尝试验收非 `unknown` | `failed`、`unknown`、`needs_rework`、`scope_changed` |
+| `first_pass_acceptance` 一次验收通过率 | 非 `scope_changed` 任务中最小 `attempt` 序号尝试的 `acceptance=pass` ÷ 非 `scope_changed` 且该尝试验收非 `unknown` | `failed`、`unknown`、`needs_rework`、`scope_changed` |
 | `rework_and_cost` 返工与成本 | 非比率指标；按任务单元聚合 | `units`、`unique_tasks`、`attempts`、`retry_attempts`、`failed_attempts`、`totals`、`retry_totals`、`per_task_average`、`by_version`、`per_task` |
 | `closure_recurrence` 闭环与复发 | `passed` ÷ 非 `not_applicable` 的改进数 | `failed`、`pending`、`pending_reasons`、`not_tracked`、`recurrence_total`、`observation_hours_total`、`recurrences`、`not_applicable_filters` |
 
@@ -155,7 +155,7 @@ python -B scripts/skills_trace.py summary tests/fixtures/skills_trace/example.js
 - `misuse_rate` 的分母只包含可观测的不适用任务；不可观测的不适用任务单列 `unobservable_not_applicable`。
 - 自动命中率中，点名调用与只允许手动的任务单列，不混入自动分母；不可观测的自动候选单列 `excluded_unobservable`。
 - 版本生效率先按窗口与适用过滤筛选入口记录，再按入口逻辑键取最新检查；`offline`、`pending_reload`、`unobservable`、`outdated` 均保留在分母。过滤包含 `project` 或 `task` 时入口无法关联，指标为 `no_sample` 并在 `not_applicable_filters` 标注。
-- 一次验收通过率按任务最小 `acceptance` 的尝试判定；`scope_changed=true` 的任务不计入分子、分母、`failed`、`unknown` 与 `needs_rework`，单独计入 `scope_changed` 伴随量。返工与成本中的 `failed_attempts` 也不计入 `scope_changed=true` 的尝试；原始成本汇总仍保留全部尝试，便于核对实际开销。
+- 一次验收通过率按任务最小 `attempt` 序号的尝试的 `acceptance` 判定；`scope_changed=true` 的任务不计入分子、分母、`failed`、`unknown` 与 `needs_rework`，单独计入 `scope_changed` 伴随量。返工与成本中的 `failed_attempts` 也不计入 `scope_changed=true` 的尝试；原始成本汇总仍保留全部尝试，便于核对实际开销。
 - 返工与成本同时给出总成本、重试尝试成本、每任务平均、按版本分组与逐任务明细；`retry_attempts` 为非首尝试的尝试数。
 - 闭环与复发先按窗口与适用过滤筛选改进记录，再按 `improvement_id` 取最新；`pending_reason` 统计待跟进原因，`recurrences` 只列 `recurrence_count > 0` 的跟踪项，观察时间按跟踪项 `observation_hours` 汇总。过滤包含 `device`、`client`、`role`、`project` 或 `task` 时改进记录无法关联，指标为 `no_sample` 并在 `not_applicable_filters` 标注。
 - 不可观测事件缺省 `unobservable_reason` 规范化为 `unspecified`，因此缺省记录与显式 `unspecified` 在时间线输出和重复事件判定中一致。

@@ -1435,8 +1435,9 @@ def render_classify(report):
 
 def render_validate(result):
     return (
-        f"valid: events={result['events']} duplicate_events={result['duplicate_events']} "
-        f"entries={result['entries']} improvements={result['improvements']} "
+        f"valid: records_read={result['records_read']} events={result['events']} "
+        f"duplicate_events={result['duplicate_events']} entries={result['entries']} "
+        f"improvement_rows={result['improvement_rows']} improvements={result['improvements']} "
         f"task_skill_pairs={result['task_skill_pairs']}"
     )
 
