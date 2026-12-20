@@ -159,7 +159,7 @@ python -B scripts/gate.py --strict --jobs 2 --timings
 git diff --check
 ```
 
-最初 10 个用例的实现前失败基线全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）；实现后通过。复核修复轮扩展到 17 个用例，补充退役失败后重复 `connect`（带/不带退役参数）保留旧入口及修复后恢复、`main()` 文件系统错误的结构化 JSON、staging 阻塞的结构化错误、`load` 列表冲突退出码、`sync` 后重复 `connect` 的字节稳定与完全合成 fixture 契约，当前 17 个用例全部通过（退出码 0）。
+最初 10 个用例的实现前失败基线全部因缺少 `scripts/skills_cli.py` 失败（退出码 1）；实现后通过。复核修复轮扩展到 17 个用例，补充退役失败后重复 `connect`（带/不带退役参数）保留旧入口及修复后恢复、`main()` 文件系统错误的结构化 JSON、staging 阻塞的结构化错误、`load` 列表冲突退出码、`sync` 后重复 `connect` 的字节稳定与完全合成 fixture 契约；后续补充清除 UTF-8 环境的 UTF-8 stdio 回归与 Windows junction/symlink 入口识别及清理回归，当前 20 个用例全部通过（退出码 0）。
 
 反例与预期（均已在测试中覆盖）：
 
@@ -179,7 +179,7 @@ git diff --check
 ## 缺口与边界
 
 - 不控制真实客户端进程，不能证明真实热加载、真实自动触发或跨机网络传输；`load --session` 基于 CLI 记录的合成会话快照，无法证明运行版本的场景明确标为 `unknown`。
-- Windows 无创建符号链接权限时 `--mode auto` 回退到受管拷贝（copy）并写来源标记；显式 `--mode symlink` 在此环境会以退出码 1 明确报错。回归测试仅在支持创建符号链接的环境覆盖 `--mode auto` 选择 symlink 及入口解析一致；显式 `--mode symlink` 的成功/拒绝及 symlink 条目的更新、清理、退役与冲突判定尚未直接覆盖。
+- Windows 无创建符号链接权限时 `--mode auto` 回退到受管拷贝（copy）并写来源标记；显式 `--mode symlink` 在此环境会以退出码 1 明确报错。回归测试仅在支持创建符号链接的环境覆盖 `--mode auto` 选择 symlink 及入口解析一致，并在 Windows（junction）/POSIX（symlink）条件测试中覆盖入口识别（`entry_status`、`managed_entry_kind`）与 `remove_entry` 清理；显式 `--mode symlink` 的成功/拒绝及 symlink 条目的更新、退役与冲突判定尚未直接覆盖。
 - 项目私有技能要求 `SKILL.md` frontmatter 名称与目录名一致；不合法项目技能在解析中保持未知/不可加载，不做修复。
 - 旧名清理依赖 `scripts/skill-names.tsv` 映射，并且只处理已配置目标范围内的旧副本；范围外或无法判定归属的同名/旧名目录保留并报告。
 - 退役只迁移已接入目标内的旧入口与分配；不会改写设备外引用、任意文本文件或来源仓库中的历史说明。

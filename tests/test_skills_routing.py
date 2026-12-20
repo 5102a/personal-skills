@@ -258,6 +258,36 @@ class SnapshotTests(unittest.TestCase):
             self.assertTrue(any("cases_sha256" in reason for reason in report["reasons"]))
 
     def test_cases_sha256_is_stable_across_lf_and_crlf(self):
+        # Read the repo attribute file directly so local git config cannot mask
+        # a missing LF pin for docs/skill-evals.md.
+        rules = []
+        for raw_line in (ROOT / ".gitattributes").read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            fields = line.split()
+            if fields[0] == "docs/skill-evals.md":
+                rules.append(fields[1:])
+        attrs = {}
+        for tokens in rules:
+            for token in tokens:
+                if token.startswith("!"):
+                    attrs.pop(token[1:], None)
+                elif token.startswith("-"):
+                    attrs[token[1:]] = False
+                elif "=" in token:
+                    key, value = token.split("=", 1)
+                    attrs[key] = value
+                else:
+                    attrs[token] = True
+        self.assertEqual(attrs.get("eol"), "lf")
+        self.assertIs(attrs.get("text"), True)
+        deck_bytes = (ROOT / "docs/skill-evals.md").read_bytes()
+        self.assertNotIn(b"\r\n", deck_bytes)
+        deck_manifest = decode_json(run_cli("snapshot", "--json"))
+        # scripts/skill_eval.py hashes checked-out bytes directly; on a normal LF
+        # checkout that must agree with routing's LF-normalized cases_sha256.
+        self.assertEqual(deck_manifest["cases_sha256"], hashlib.sha256(deck_bytes).hexdigest())
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cases, catalog = write_fixture_repo(root)

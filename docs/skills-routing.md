@@ -9,7 +9,7 @@
 - 从 `skills/<category>/<skill>/SKILL.md` 读取 `name`、`description` 与 `disable-model-invocation`（`true` 视为 `explicit_only`），目录名必须与 `name` 一致。
 - 从 `docs/skill-evals.md` 读取每个 Skill 的正例、近邻反例、边界例；缺少题目或解析为空时按输入错误处理。
 - 快照 manifest 固定包含九个字段：`schema`、`source`、`cases_sha256`、`catalog_sha256`、`fingerprint`、`total`、`skill_count`、`distribution`、`skills`。输出与 `--out` 写入前对 manifest 的字符串值统一脱敏（例如含敏感标记的题包文件名与技能名替换为 `[REDACTED]`），为保持固定 schema 不追加 `redaction` 字段。若脱敏后 `skills` 出现重复（两个不同技能名折叠为同一 `[REDACTED]`），在写出前 fail-closed：退出码 2、结构化输入错误、零写出，不生成无法被自身 `--check` 校验的 manifest。
-- `fingerprint` 覆盖全部 Skill 元数据以及全部题目的 `id`、`skill`、`kind`、`request`、`criteria`，按排序紧凑 JSON 计算 SHA-256；`cases_sha256` 覆盖题包经 LF 换行归一后的字节（`\r\n`/`\r` 统一为 `\n`，仓库通过 `.gitattributes` 固定 `docs/skill-evals.md` 以 LF 检出），`catalog_sha256` 覆盖 Skill 元数据。
+- `fingerprint` 覆盖全部 Skill 元数据以及全部题目的 `id`、`skill`、`kind`、`request`、`criteria`，按排序紧凑 JSON 计算 SHA-256；`cases_sha256` 覆盖题包经 LF 换行归一后的字节（`\r\n`/`\r` 统一为 `\n`，仓库通过 `.gitattributes` 固定 `docs/skill-evals.md` 以 LF 检出），`catalog_sha256` 覆盖 Skill 元数据。在正常 Git 检出（LF）下，`scripts/skill_eval.py` 对题包原始字节计算的 `cases_sha256` 与本脚本归一哈希一致；非 Git 的 CRLF 副本上 `scripts/skill_eval.py` 仍按原始字节校验，可能与归一哈希分歧。
 - 默认 `--min-cases 63`：生成快照与 `status` 在当前仓库题包少于 63 题时 fail-closed（退出码 1，`failures` 包含 `count_below_min`）；`--check` 模式以固定清单为准，不使用 `--min-cases` 门槛（该行为由测试钉住），题包完全无法解析时仍按输入错误退出 2。
 - `--check <manifest>` 逐字段比较当前题包与固定清单（`schema` 固定校验为 1，比较 `source`、`fingerprint`、`cases_sha256`、`catalog_sha256`、`total`、`distribution`、`skill_count`、`skills`）；任何题包、目录描述、`source`、题数或分布漂移都返回退出码 1，并在 `reasons` 中以字段名加状态给出差异（如 `source changed`、`distribution changed`，不内联 pinned/current 原值），题数减少时额外给出 `count_decreased`（含整数计数）。比较报告中的 `pinned`、`current` 经统一脱敏，`reasons` 不含原始值；比较模式不写文件。
 - `--out <path>` 采用同目录临时文件加原子替换；输入校验失败时不会写出目标文件。生成快照时标准输出与 `--out` 字节一致；含敏感标记的 `source`/`skills` 在输出和写入中均为 `[REDACTED]`，`--check` 对当前与固定清单应用相同规则。
@@ -201,12 +201,12 @@ EXIT=1
 
 ```text
 $ python -B -m unittest discover -s tests -p 'test_skills_routing.py'
-Ran 29 tests in ...s
+Ran 30 tests in ...s
 OK
 EXIT=0
 ```
 
-测试覆盖（共 29 个）：真实 63 题快照与分布、合成夹具确定性、固定清单漂移与题数减少 fail-closed、非 UTF-8 `SKILL.md` 结构化输入错误（退出 2、无 traceback、零写出）、敏感题包文件名/技能名在 `snapshot` 输出与 `--out`/`--check`/`status` 中的统一脱敏、脱敏后两个敏感技能名折叠冲突在写出前退出 2 且零写出、含敏感 `source` 的 `--check` 的 reasons 仅输出可区分的字段名与状态且不泄漏原标记、`source` 漂移比较、`--check` 忽略 `--min-cases` 的钉住行为、输入错误零写出、真实题包全对记录通过、正例/近邻阈值整数边界、未盲评与缺记录、边界书面规则一致性与缺失、显式调用技能不得自动选中、非法记录退出 2、六类故障分类与置信边界、证据不足/冲突为未知、同根因合并跟踪项、脱敏、输入错误零写出、假触发登记幂等与题包关联、`regress` 脱敏计数字段、台账校验失败不改文件、状态汇总、结构化错误与 GBK 环境下的 UTF-8 输出。
+测试覆盖（共 30 个）：真实 63 题快照与分布、合成夹具确定性、固定清单漂移与题数减少 fail-closed、非 UTF-8 `SKILL.md` 结构化输入错误（退出 2、无 traceback、零写出）、敏感题包文件名/技能名在 `snapshot` 输出与 `--out`/`--check`/`status` 中的统一脱敏、脱敏后两个敏感技能名折叠冲突在写出前退出 2 且零写出、含敏感 `source` 的 `--check` 的 reasons 仅输出可区分的字段名与状态且不泄漏原标记、`source` 漂移比较、`--check` 忽略 `--min-cases` 的钉住行为、输入错误零写出、真实题包全对记录通过、正例/近邻阈值整数边界、未盲评与缺记录、边界书面规则一致性与缺失、显式调用技能不得自动选中、非法记录退出 2、六类故障分类与置信边界、证据不足/冲突为未知、同根因合并跟踪项、脱敏、输入错误零写出、假触发登记幂等与题包关联、`regress` 脱敏计数字段、台账校验失败不改文件、状态汇总、结构化错误与 GBK 环境下的 UTF-8 输出、LF/CRLF 题包字节的 `cases_sha256` 稳定性与 `--check` 不漂移、`.gitattributes` 固定 `docs/skill-evals.md` 为 LF 且正常检出下原始字节哈希与归一哈希一致。
 
 ## 诚实缺口与未闭环项
 
