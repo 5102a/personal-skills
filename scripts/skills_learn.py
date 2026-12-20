@@ -55,6 +55,56 @@ VERIFICATION_FIELDS = {"method", "sample", "authorized"}
 TEXT_FIELDS = ("problem", "expected_result", "failure_counterexample", "success_condition")
 LIST_FIELDS = ("steps", "attachments", "evidence_conflict")
 CONDITION_FIELDS = ("use_when", "avoid_when")
+MIN_CONTEXT_VALUE_LENGTH = 3
+GENERIC_CONTEXT_VALUES = frozenset(
+    {
+        "authorized",
+        "admission",
+        "attachments",
+        "avoid_when",
+        "classification",
+        "clean",
+        "config",
+        "conditions",
+        "data",
+        "description",
+        "destination",
+        "error",
+        "evidence_conflict",
+        "expected_result",
+        "failure_counterexample",
+        "false",
+        "id",
+        "kind",
+        "message",
+        "method",
+        "name",
+        "no",
+        "none",
+        "null",
+        "off",
+        "ok",
+        "on",
+        "problem",
+        "project",
+        "references",
+        "result",
+        "route",
+        "sample",
+        "schema",
+        "scope",
+        "source",
+        "sources",
+        "status",
+        "steps",
+        "success_condition",
+        "title",
+        "true",
+        "use_when",
+        "verification",
+        "yes",
+    }
+)
 
 
 class LearnError(Exception):
@@ -336,6 +386,15 @@ def normalize_record(raw, label: str, source_project: str | None = None) -> dict
     }
 
 
+def unique_key_name(clean_key: str, existing: dict, reserved=()) -> str:
+    if clean_key not in existing and clean_key not in reserved:
+        return clean_key
+    suffix = 2
+    while f"{clean_key}_{suffix}" in existing or f"{clean_key}_{suffix}" in reserved:
+        suffix += 1
+    return f"{clean_key}_{suffix}"
+
+
 def sanitize_value(value, markers: list[str]):
     if isinstance(value, str):
         count = 0
@@ -359,30 +418,110 @@ def sanitize_value(value, markers: list[str]):
         for key, item in value.items():
             clean_key, key_count = sanitize_value(key, markers)
             clean_value, value_count = sanitize_value(item, markers)
+            clean_key = unique_key_name(clean_key, result)
             result[clean_key] = clean_value
             total += key_count + value_count
         return result, total
     return value, 0
 
 
+def is_meaningful_context_value(value) -> bool:
+    if not isinstance(value, str):
+        return False
+    stripped = value.strip()
+    if len(stripped) < MIN_CONTEXT_VALUE_LENGTH:
+        return False
+    if stripped == "[REDACTED]":
+        return False
+    return stripped.lower() not in GENERIC_CONTEXT_VALUES
+
+
+def _is_context_word_char(char: str) -> bool:
+    return bool(char) and char.isascii() and (char.isalnum() or char == "_")
+
+
+def context_boundaries_ok(text: str, index: int, needle: str) -> bool:
+    if _is_context_word_char(needle[0]) and index > 0:
+        if _is_context_word_char(text[index - 1]):
+            return False
+    end = index + len(needle)
+    if _is_context_word_char(needle[-1]) and end < len(text):
+        if _is_context_word_char(text[end]):
+            return False
+    return True
+
+
+def context_uses_substring(value: str) -> bool:
+    stripped = value.strip()
+    return len(stripped) >= 8 and any(char in "-_=/:.@" for char in stripped)
+
+
+def contains_context_value(text: str, value: str) -> bool:
+    if not is_meaningful_context_value(value) or not isinstance(text, str):
+        return False
+    needle = value.strip()
+    if context_uses_substring(needle):
+        return needle in text
+    start = 0
+    while True:
+        index = text.find(needle, start)
+        if index == -1:
+            return False
+        if context_boundaries_ok(text, index, needle):
+            return True
+        start = index + 1
+
+
+def replace_bounded_value(text: str, value: str):
+    if not is_meaningful_context_value(value):
+        return text, 0
+    needle = value.strip()
+    if context_uses_substring(needle):
+        occurrences = text.count(needle)
+        if occurrences == 0:
+            return text, 0
+        return text.replace(needle, "[REDACTED]"), occurrences
+    parts = []
+    start = 0
+    count = 0
+    while True:
+        index = text.find(needle, start)
+        if index == -1:
+            break
+        if context_boundaries_ok(text, index, needle):
+            parts.append(text[start:index])
+            parts.append("[REDACTED]")
+            start = index + len(needle)
+            count += 1
+        else:
+            parts.append(text[start : index + 1])
+            start = index + 1
+    if count == 0:
+        return text, 0
+    parts.append(text[start:])
+    return "".join(parts), count
+
+
 def replace_all(text: str, forbidden: list[str]):
     count = 0
     result = text
     for item in forbidden:
-        if item and item in result:
-            count += result.count(item)
-            result = result.replace(item, "[REDACTED]")
+        if not is_meaningful_context_value(item):
+            continue
+        result, found = replace_bounded_value(result, item)
+        count += found
     return result, count
 
 
-def scrub_structure(value, forbidden: list[str]):
+def scrub_structure(value, forbidden: list[str], protected_keys=()):
+    protected = set(protected_keys)
     if isinstance(value, str):
         return replace_all(value, forbidden)
     if isinstance(value, list):
         result = []
         total = 0
         for item in value:
-            clean, count = scrub_structure(item, forbidden)
+            clean, count = scrub_structure(item, forbidden, protected)
             result.append(clean)
             total += count
         return result, total
@@ -390,8 +529,14 @@ def scrub_structure(value, forbidden: list[str]):
         result = {}
         total = 0
         for key, item in value.items():
-            clean_key, key_count = scrub_structure(key, forbidden)
-            clean_value, value_count = scrub_structure(item, forbidden)
+            if key in protected:
+                clean_key, key_count = key, 0
+            else:
+                clean_key, key_count = scrub_structure(key, forbidden, protected)
+                clean_key = unique_key_name(clean_key, result, protected)
+            clean_value, value_count = scrub_structure(item, forbidden, protected)
+            if key in protected and clean_key in result:
+                clean_key = unique_key_name(clean_key, result, protected)
             result[clean_key] = clean_value
             total += key_count + value_count
         return result, total
@@ -829,20 +974,21 @@ def candidate_source_projects(candidate: dict) -> list[str]:
 
 
 def shared_forbidden_values(source_projects, parts_input, markers=()):
-    forbidden = {marker for marker in markers if marker and marker != "[REDACTED]"}
+    forbidden = {marker for marker in markers if is_meaningful_context_value(marker)}
     for project in source_projects or []:
-        if project:
-            forbidden.add(project)
+        if is_meaningful_context_value(project):
+            forbidden.add(project.strip())
     for part_input in parts_input or []:
         project = part_input.get("project")
-        if project:
-            forbidden.add(project)
+        if is_meaningful_context_value(project):
+            forbidden.add(project.strip())
         forbidden.update(
-            value for value in collect_leaf_strings(part_input.get("data"))
-            if value != "[REDACTED]"
+            value.strip()
+            for value in collect_leaf_strings(part_input.get("data"))
+            if is_meaningful_context_value(value)
         )
     return sorted(
-        {item for item in forbidden if item != "[REDACTED]"},
+        {item for item in forbidden if is_meaningful_context_value(item)},
         key=lambda item: (-len(item), item),
     )
 
@@ -850,15 +996,46 @@ def shared_forbidden_values(source_projects, parts_input, markers=()):
 def shared_export_forbidden_values(state: dict) -> list[str]:
     forbidden = set()
     for candidate in state.get("candidates", {}).values():
-        forbidden.update(candidate_source_projects(candidate))
+        forbidden.update(
+            project.strip()
+            for project in candidate_source_projects(candidate)
+            if is_meaningful_context_value(project)
+        )
         for part_input in candidate.get("parts_input") or []:
-            forbidden.update(collect_leaf_strings(part_input.get("data")))
+            forbidden.update(
+                value.strip()
+                for value in collect_leaf_strings(part_input.get("data"))
+                if is_meaningful_context_value(value)
+            )
         if candidate.get("project_data") is not None:
-            forbidden.update(collect_leaf_strings(candidate["project_data"]))
+            forbidden.update(
+                value.strip()
+                for value in collect_leaf_strings(candidate["project_data"])
+                if is_meaningful_context_value(value)
+            )
     return sorted(
-        {item for item in forbidden if item and item != "[REDACTED]"},
+        {item for item in forbidden if is_meaningful_context_value(item)},
         key=lambda item: (-len(item), item),
     )
+
+
+def iter_structured_string_values(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from iter_structured_string_values(item)
+    elif isinstance(value, dict):
+        for key in sorted(value):
+            yield from iter_structured_string_values(value[key])
+
+
+def structured_leak_match(value, forbidden: list[str]) -> str | None:
+    for text_value in iter_structured_string_values(value):
+        for item in forbidden:
+            if contains_context_value(text_value, item):
+                return item.strip()
+    return None
 
 
 def scrub_shared_candidate(candidate: dict, forbidden: list[str]) -> int:
@@ -877,15 +1054,17 @@ def scrub_shared_candidate(candidate: dict, forbidden: list[str]) -> int:
         candidate[key] = clean
         total += count
     if isinstance(candidate.get("verification"), dict):
-        clean, count = scrub_structure(candidate["verification"], forbidden)
+        clean, count = scrub_structure(
+            candidate["verification"], forbidden, protected_keys=VERIFICATION_FIELDS
+        )
         candidate["verification"] = clean
         total += count
     candidate["redactions"] = candidate.get("redactions", 0) + total
     return total
 
 
-def candidate_shared_body(candidate: dict) -> str:
-    body = {
+def candidate_shared_body(candidate: dict) -> dict:
+    return {
         "problem": candidate.get("problem", ""),
         "conditions": candidate.get("conditions", {}),
         "steps": candidate.get("steps", []),
@@ -897,7 +1076,6 @@ def candidate_shared_body(candidate: dict) -> str:
         "evidence_conflict": candidate.get("evidence_conflict", []),
         "sources": public_sources(candidate),
     }
-    return canonical_json(body)
 
 
 def build_mixed_part(base: dict, general_id: str, part_input: dict) -> dict:
@@ -1025,8 +1203,8 @@ def route_command(store, project_write_args) -> dict:
                 candidate_source_projects(candidate), parts_input
             )
             scrub_shared_candidate(candidate, forbidden)
-            body_text = candidate_shared_body(candidate)
-            leak = next((item for item in forbidden if item and item in body_text), None)
+            body = candidate_shared_body(candidate)
+            leak = structured_leak_match(body, forbidden)
             if leak is not None:
                 candidates.pop(cid, None)
                 record_rejection(state, cid, "route", ["privacy_scan_failed"], "route")
@@ -1560,12 +1738,13 @@ def export_command(store, out_dir, markers_file):
     seen_matches = {(match["path"], match["marker_sha256"]) for match in matches}
     for rel, text in sorted(texts.items()):
         if rel.startswith("shared/"):
-            for value in shared_forbidden:
-                if value in text:
-                    key = (rel, sha256_text(value)[:12])
-                    if key not in seen_matches:
-                        seen_matches.add(key)
-                        matches.append({"path": rel, "marker_sha256": key[1]})
+            payload = json.loads(text)
+            leaked = structured_leak_match(payload, shared_forbidden)
+            if leaked is not None:
+                key = (rel, sha256_text(leaked)[:12])
+                if key not in seen_matches:
+                    seen_matches.add(key)
+                    matches.append({"path": rel, "marker_sha256": key[1]})
     if matches:
         return {
             "command": "export",

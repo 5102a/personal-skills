@@ -1,5 +1,6 @@
 import copy
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -1201,6 +1202,251 @@ class SkillsLearnTest(unittest.TestCase):
         self.assertIn(leaked_id, leak_state["rejected"])
         leak_state_text = (leak_store / "state.json").read_text(encoding="utf-8")
         self.assertNotIn("alpha-secret-param=77", leak_state_text)
+
+    def test_major1_short_values_and_aliases_do_not_false_reject(self):
+        for short_value in ("true", "1", "x", "on"):
+            with self.subTest(short_value=short_value):
+                record = self.complete_record(
+                    f"合成短值混合用例-{short_value}",
+                    scope="mixed",
+                    project="project-alpha",
+                    project_specific={"config": short_value},
+                    steps=["调用项目端点 project-alpha 的合成流程", "记录合成结果"],
+                )
+                manifest = self.write_case(record, f"major1-short-{short_value}")
+                store = self.tmp / f"store-major1-short-{short_value}"
+                self.pipeline(store, manifest, ["project-alpha"], 0, 0, 0)
+                state = self.read_store(store)
+                candidate = next(
+                    item for item in state["candidates"].values()
+                    if item["problem"] == f"合成短值混合用例-{short_value}"
+                    and (item.get("route") or {}).get("part") == "general"
+                )
+                self.assertEqual(candidate["status"], "admitted")
+                self.assertEqual(candidate["route"]["destination"], "shared")
+                self.assertIn("[REDACTED]", candidate["steps"][0])
+                self.assertNotIn("project-alpha", candidate["steps"][0])
+
+                out = self.tmp / f"out-major1-short-{short_value}"
+                exported = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+                )
+                self.assertTrue(exported["marker_scan"]["clean"])
+                shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(encoding="utf-8")
+                self.assertNotIn("project-alpha", shared_text)
+
+        for alias in ("id", "problem", "result", "source", "method"):
+            with self.subTest(alias=alias):
+                record = self.complete_record(
+                    f"合成通用别名用例-{alias}",
+                    project=alias,
+                    verification={
+                        "method": "合成核对方法",
+                        "sample": "synthetic-alias-sample-1",
+                        "authorized": True,
+                    },
+                )
+                manifest = self.write_case(record, f"major1-alias-{alias}")
+                store = self.tmp / f"store-major1-alias-{alias}"
+                self.pipeline(store, manifest, [], 0, 0, 0)
+                state = self.read_store(store)
+                candidate = next(
+                    item for item in state["candidates"].values()
+                    if item["problem"] == f"合成通用别名用例-{alias}"
+                )
+                self.assertEqual(candidate["status"], "admitted")
+                self.assertEqual(candidate["route"]["destination"], "shared")
+                self.assertEqual(candidate["admission"]["missing"], [])
+                self.assertEqual(
+                    candidate["verification"]["method"], "合成核对方法"
+                )
+                out = self.tmp / f"out-major1-alias-{alias}"
+                exported = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+                )
+                self.assertTrue(exported["marker_scan"]["clean"])
+                shared = read_json(out / "shared" / f"{candidate['id']}.json")
+                self.assertEqual(
+                    sorted(shared["verification"].keys()),
+                    ["authorized", "method", "sample"],
+                )
+                self.assertEqual(shared["verification"]["method"], "合成核对方法")
+
+    def test_major1_export_not_blocked_by_unrelated_short_values_and_real_leaks_rejected(self):
+        general_manifest = self.write_case(
+            self.complete_record("合成无关短值导出通用用例", project="project-alpha"),
+            "major1-export-general",
+        )
+        project_manifest = self.write_case(
+            self.complete_record(
+                "合成无关短值导出项目用例",
+                scope="project_specific",
+                project="project-beta",
+                project_specific={
+                    "config": "true",
+                    "flag": "1",
+                    "mode": "x",
+                    "switch": "on",
+                },
+            ),
+            "major1-export-project",
+        )
+        store = self.tmp / "store-major1-export"
+        self.run_json(["ingest", "--store", store, "--input", general_manifest], 0)
+        self.run_json(["ingest", "--store", store, "--input", project_manifest], 0)
+        self.run_json(
+            ["route", "--store", store, "--project-write", "project-alpha", "--project-write", "project-beta"],
+            0,
+        )
+        self.run_json(["admit", "--store", store], 0)
+        out = self.tmp / "out-major1-export"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", general_manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        state = self.read_store(store)
+        general = next(
+            item for item in state["candidates"].values()
+            if item["problem"] == "合成无关短值导出通用用例"
+        )
+        self.assertTrue((out / "shared" / f"{general['id']}.json").is_file())
+        self.assertTrue(
+            any((out / "projects" / "project-beta").glob("*.json"))
+        )
+
+        leak_folder = self.tmp / "major1-real-leak"
+        leak_folder.mkdir()
+        write_json(
+            leak_folder / "records.json",
+            {
+                "excerpt_id": "ref-project-alpha",
+                "records": [self.complete_record("合成真实项目名泄漏用例", project="project-alpha")],
+            },
+        )
+        leak_manifest = write_json(
+            leak_folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-real-leak",
+                        "kind": "agent_session",
+                        "project": "project-alpha",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        leak_store = self.tmp / "store-major1-real-leak"
+        self.run_json(["ingest", "--store", leak_store, "--input", leak_manifest], 0)
+        leak_route = self.run_json(["route", "--store", leak_store], 1)
+        self.assertEqual(leak_route["rejected"][0]["stage"], "route")
+        self.assertIn("privacy_scan_failed", leak_route["rejected"][0]["reasons"])
+
+    def test_minor1_sanitize_dict_key_collision_preserves_fields(self):
+        folder = self.tmp / "minor1-collision"
+        folder.mkdir()
+        write_json(
+            folder / "records.json",
+            {
+                "excerpt_id": "collision-excerpt",
+                "records": [
+                    self.complete_record(
+                        "合成字典键碰撞用例",
+                        scope="mixed",
+                        project="project-alpha",
+                        project_specific={
+                            "KEY-MARK-44": "value-1",
+                            "[REDACTED]": "value-2",
+                            "config": "alpha-keep=1",
+                        },
+                    )
+                ],
+            },
+        )
+        manifest = write_json(
+            folder / "manifest.json",
+            {
+                "schema": 1,
+                "sensitive_markers": ["KEY-MARK-44"],
+                "sources": [
+                    {
+                        "id": "source-collision",
+                        "kind": "agent_session",
+                        "project": "project-alpha",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        store = self.tmp / "store-minor1"
+        self.run_json(["ingest", "--store", store, "--input", manifest], 0)
+        state_text = (store / "state.json").read_text(encoding="utf-8")
+        self.assertNotIn("KEY-MARK-44", state_text)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        data = candidate["parts_input"][0]["data"]
+        self.assertEqual(
+            sorted(data.keys()), ["[REDACTED]", "[REDACTED]_2", "config"]
+        )
+        self.assertEqual(
+            set(data.values()), {"value-1", "value-2", "alpha-keep=1"}
+        )
+        self.run_json(["route", "--store", store, "--project-write", "project-alpha"], 0)
+        self.run_json(["admit", "--store", store], 0)
+        out = self.tmp / "out-minor1"
+        self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        part_files = list((out / "projects" / "project-alpha").glob("*.json"))
+        self.assertEqual(len(part_files), 1)
+        part = read_json(part_files[0])
+        self.assertEqual(
+            set(part["project_data"].values()), {"value-1", "value-2", "alpha-keep=1"}
+        )
+
+    def test_minor2_scrub_structure_dict_keys_and_protected_fixed_keys(self):
+        spec = importlib.util.spec_from_file_location("skills_learn_minor2", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        cleaned, count = module.scrub_structure(
+            {
+                "project-alpha-key": {
+                    "project-alpha-child": "project-alpha value",
+                },
+                "method": "project-alpha sample",
+            },
+            ["project-alpha"],
+            protected_keys={"method"},
+        )
+        self.assertEqual(
+            cleaned,
+            {
+                "[REDACTED]-key": {"[REDACTED]-child": "[REDACTED] value"},
+                "method": "[REDACTED] sample",
+            },
+        )
+        self.assertEqual(count, 4)
+        collision, _ = module.scrub_structure(
+            {
+                "project-alpha-key": "first",
+                "[REDACTED]-key": "second",
+            },
+            ["project-alpha"],
+        )
+        self.assertEqual(
+            collision,
+            {"[REDACTED]-key": "first", "[REDACTED]-key_2": "second"},
+        )
+        protected, protected_count = module.scrub_structure(
+            {"project-alpha": "project-alpha value"},
+            ["project-alpha"],
+            protected_keys={"project-alpha"},
+        )
+        self.assertEqual(protected, {"project-alpha": "[REDACTED] value"})
+        self.assertEqual(protected_count, 1)
 
     def test_determinism_and_manifest_hashes(self):
         snapshots = []
