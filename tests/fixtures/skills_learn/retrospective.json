@@ -1,0 +1,28 @@
+{
+  "report_id": "retro-2026-12",
+  "records": [
+    {
+      "occurrences": 1,
+      "problem": "发布前只核对本地测试，忽略跨平台换行差异",
+      "use_when": [
+        "脚本将分发到 Windows 与 Linux"
+      ],
+      "avoid_when": [
+        "仅在本机一次性运行且不分发"
+      ],
+      "steps": [
+        "在仓库固定 .gitattributes 行尾策略",
+        "在 Linux 与 Windows 各跑一次语法检查和关键测试",
+        "记录两端提交号与结果"
+      ],
+      "expected_result": "同一提交在两端行为一致，无 CRLF 导致的失败",
+      "verification": {
+        "method": "合成双平台导出比对字节哈希",
+        "sample": "synthetic-example-retro-1",
+        "authorized": true
+      },
+      "failure_counterexample": "旧流程只在单端运行测试，CRLF 在另一端触发解释器错误",
+      "success_condition": "两端使用同一提交并通过相同检查"
+    }
+  ]
+}

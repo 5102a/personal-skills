@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "admit-alpha",
+      "kind": "agent_session",
+      "agent": "agent-alpha",
+      "project": "project-alpha",
+      "authorized": true,
+      "file": "admission_alpha.json"
+    },
+    {
+      "id": "admit-beta",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "admission_beta.json"
+    },
+    {
+      "id": "admit-negative",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "admission_negative.json"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "route-general",
+      "kind": "agent_session",
+      "agent": "agent-general",
+      "authorized": true,
+      "file": "routing_general.json"
+    },
+    {
+      "id": "route-project",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "routing_project.json"
+    },
+    {
+      "id": "route-mixed",
+      "kind": "agent_session",
+      "agent": "agent-mixed",
+      "authorized": true,
+      "file": "routing_mixed.json"
+    }
+  ]
+}

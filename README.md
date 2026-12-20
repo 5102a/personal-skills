@@ -191,7 +191,8 @@ personal-skills/
 │   ├── admission-gate.md         # Admission requirements
 │   ├── control-partition.md      # Protected paths and risk levels
 │   ├── connect-sync.md           # Connect, sync and status CLI
-│   └── skill-evals.md            # Behavioral evaluation
+│   ├── skill-evals.md            # Behavioral evaluation
+│   └── skills-learn.md           # Offline experience admission kernel
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
 │   ├── skill_profiles.py         # Profiles and installation checks
@@ -199,6 +200,7 @@ personal-skills/
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
 │   ├── skills_cli.py             # Project connect, sync and status CLI
+│   ├── skills_learn.py           # Offline experience capture, routing and admission
 │   └── install.sh                # Link all skills, a category, or a selection
 ├── tests/                       # Gate and installer regression tests
 ├── .github/workflows/
@@ -224,6 +226,8 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 The strict gate checks structure, sensitive patterns, script syntax, CLI smoke tests, and Python and Node.js tests inside skills. CI records timings with two workers. Repository tests, installer tests, and skill Bash tests run separately. For a PR, check the diff with the **base revision** of the meta-gate before running candidate code, and verify the merge preview. [Local setup (Chinese)](docs/admission-gate.md#三本地运行门禁) · [Base check (Chinese)](docs/admission-gate.md#pr-基线复验) · [Tested revision (Chinese)](docs/admission-gate.md#核对实际测试版本) · [Full checks (Chinese)](docs/admission-gate.md#完整质量检查)
 
 For private patterns, add one regular expression per line to the ignored file `.gate-denylist.local.txt` at the repository root. The gate reads it locally.
+
+The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scripts/skills_learn.py`) covers synthetic capture, deduplication, general/project routing, handoff, five-criterion admission, marker redaction and export scanning. Run its regression tests with `python3 -B -m unittest discover -s tests -p 'test_skills_learn.py'`. It reads only explicit manifests and never scans real sessions, clients or installations; real-session acceptance remains open.
 
 ## Evaluate behavior
 

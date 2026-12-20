@@ -191,7 +191,8 @@ personal-skills/
 │   ├── admission-gate.md         # 分类与准入规范
 │   ├── control-partition.md      # 治理边界与风险分级
 │   ├── connect-sync.md           # 接入、同步与状态命令
-│   └── skill-evals.md            # 代表性 Skill 行为评测
+│   ├── skill-evals.md            # 代表性 Skill 行为评测
+│   └── skills-learn.md           # 体验采集、分流与准入离线内核
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
@@ -199,6 +200,7 @@ personal-skills/
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
 │   ├── skills_cli.py             # 项目内接入、同步与状态 CLI
+│   ├── skills_learn.py           # 体验采集、分流、准入与导出扫描
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
 ├── tests/                       # 门禁与安装器回归测试
 ├── .github/workflows/
@@ -226,6 +228,8 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 严格门禁覆盖结构、敏感内容特征、脚本语法、关键 CLI 和 Skill 内 Python、Node.js 测试。CI 在同一运行器上用 `--jobs 2 --timings` 记录套件耗时。仓库级回归、安装器与 Bash 测试单独运行。行为验收见[行为评测](docs/skill-evals.md)。
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
+
+离线[体验采集与准入内核](docs/skills-learn.md)（`scripts/skills_learn.py`）覆盖合成样例的采集、去重、通用/项目分流、待移交、五项准入、敏感标记脱敏与导出扫描。回归测试命令：`python -B -m unittest discover -s tests -p 'test_skills_learn.py'`。它只读取显式 manifest，不扫描真实会话、客户端或安装目录；真实会话验收仍待完成。
 
 ## 验证实际收益
 

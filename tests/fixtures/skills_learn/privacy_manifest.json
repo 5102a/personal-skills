@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "sensitive_markers": [
+    "SYNTH-MARK-ALPHA-7f3a",
+    "project-alpha-node-7f3a",
+    "SYNTH-TEMP-AUTH-42"
+  ],
+  "sources": [
+    {
+      "id": "privacy-general",
+      "kind": "agent_session",
+      "agent": "agent-privacy",
+      "project": "project-alpha",
+      "authorized": true,
+      "file": "privacy_general.json"
+    },
+    {
+      "id": "privacy-project",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "privacy_project.json"
+    },
+    {
+      "id": "privacy-temp",
+      "kind": "agent_session",
+      "agent": "agent-temp",
+      "authorized": true,
+      "file": "privacy_temp.json"
+    },
+    {
+      "id": "unauthorized-privacy",
+      "kind": "agent_session",
+      "agent": "agent-hidden",
+      "authorized": false,
+      "file": "unauthorized_canary.json"
+    }
+  ]
+}
