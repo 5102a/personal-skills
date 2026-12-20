@@ -32,6 +32,12 @@ from pathlib import Path
 # The portable creator and this gate enforce the same Skill contract.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from meta_gate import (
+    SHELL_TEST_ALLOWLIST_PATH,
+    SHELL_TEST_POLICY_DOC,
+    is_policy_shell_test_script,
+    validate_shell_test_allowlist,
+)
 from skill_contracts import check_local
 sys.path.pop(0)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/meta/custom-skill-creator/scripts"))
@@ -318,6 +324,50 @@ def check_indexes(repo: Path, discovered: list[dict[str, str]], errors: list[str
             errors.append(f"L1 [{filename}]: unexpected or duplicate catalog entry for {entry}")
 
 
+def check_shell_test_allowlist(repo: Path, errors: list[str]) -> None:
+    """Validate repository-wide consistency of the shell test allowlist."""
+    allowlist_file = repo / SHELL_TEST_ALLOWLIST_PATH
+    if not allowlist_file.is_file():
+        errors.append(
+            f"L1 [{SHELL_TEST_ALLOWLIST_PATH}]: missing shell test allowlist (policy: {SHELL_TEST_POLICY_DOC})"
+        )
+        return
+    try:
+        raw_text = allowlist_file.read_text(encoding="utf-8")
+    except OSError as exc:
+        errors.append(f"L1 [{SHELL_TEST_ALLOWLIST_PATH}]: unable to read allowlist: {exc}")
+        return
+    entries, schema_errors = validate_shell_test_allowlist(raw_text)
+    if schema_errors:
+        for issue in schema_errors:
+            errors.append(
+                f"L1 [{SHELL_TEST_ALLOWLIST_PATH}]: {issue} (policy: {SHELL_TEST_POLICY_DOC})"
+            )
+        return
+
+    skip_dirs = FORBIDDEN_NAMES | {".git"}
+    discovered_shell_tests: set[str] = set()
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = sorted(d for d in dirs if d not in skip_dirs)
+        root_path = Path(root)
+        for filename in sorted(files):
+            rel_posix = (root_path / filename).relative_to(repo).as_posix()
+            if is_policy_shell_test_script(rel_posix):
+                discovered_shell_tests.add(rel_posix)
+
+    for rel_posix in sorted(discovered_shell_tests):
+        if rel_posix not in entries:
+            errors.append(
+                f"L1 [{rel_posix}]: unlisted shell test script; migrate to Python tests "
+                f"or request maintainer allowlist approval (policy: {SHELL_TEST_POLICY_DOC})"
+            )
+    for rel_posix, entry in sorted(entries.items()):
+        if entry["state"] == "approved" and not (repo / rel_posix).is_file():
+            errors.append(
+                f"L1 [{SHELL_TEST_ALLOWLIST_PATH}]: approved entry file does not exist: {rel_posix}"
+            )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run admission quality gate on personal-skills.")
     parser.add_argument("--repo", default=str(Path(__file__).resolve().parent.parent), help="Repository root")
@@ -527,6 +577,7 @@ def main() -> int:
                 check_javascript_syntax(script_file, rel_posix)
 
     check_indexes(repo, discovered, errors)
+    check_shell_test_allowlist(repo, errors)
     for issue in check_local(repo):
         errors.append(f"L1 [.harness/skills.json]: {issue}")
 

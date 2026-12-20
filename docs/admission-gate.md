@@ -85,6 +85,24 @@ CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检�
 - 仓库现有真实 shell 测试继续保留（如 `tests/test_install.sh` 与各 Skill 下的 `tests/test_*.sh`）。要取得硬保证需另立政策切片：默认拒绝新增 `test_*.sh`，或迁移为 Python 测试，或由维护者显式放行并承担审查责任。该政策不在本提交内实施。
 - 维护者验收 shell 测试改动时，在真实 Git worktree 中运行 `python -B -m unittest discover -s tests`、`python -B scripts/gate.py --strict --jobs 2 --timings`、`python -I -B scripts/skill_contracts.py impact .`、目标版本的 `meta_gate.py` 与 `git diff --check`，并对新增或修改的 shell 测试做人工语义审查与隔离探针（临时目录、隔离 `HOME`），不能只看 lint 绿灯。
 
+### shell 测试准入政策
+
+本政策仅约束 `personal-skills` 仓库自身门禁，不跨仓库生效；不修改 `skills/**`、不改变下游 `.harness/skills.json` pin、不改变共享 PR 评审代理行为。
+
+1. **默认拒绝与精确匹配**：[`scripts/meta_gate.py`](../scripts/meta_gate.py) 对新增或重命名/复制进入的 `test_*.sh`（精确文件名正则 `^test_.*\.sh$`，大小写不敏感，覆盖 `tests/**`、`skills/**/tests/**` 及仓库内其他目录）默认判违规 `new_shell_test`。不误伤 `scripts/install.sh`、`agent-collab-test-preflight` 等生产脚本，也不误伤 `tests/` 下的非 `test_` 辅助脚本。
+2. **单一真源与两阶段例外通道**：放行清单位于受保护治理路径 [`.harness/shell-test-allowlist.json`](../.harness/shell-test-allowlist.json)（CODEOWNERS `@5102a`；按仓内 `CODEOWNERS` 与 `meta_gate.py` 受保护路径 1:1 对齐约定，未额外添加 `**/test_*.sh` glob，既有 `/tests/` 仍受 CODEOWNERS 保护，而任何目录新增 `test_*.sh` 均由 `meta_gate.py` 与 `gate.py` 默认拒绝并要求先改清单）。优先改写为 Python 测试（`tests/test_*.py` 或 `skills/<category>/<skill>/tests/test_*.py`）；确需 shell 专有语义时走两阶段放行：
+   - **治理 PR 1（`chore(harness):`）**：在清单新增 `state: "pending"` 条目，必须填写 `@owner` 句柄的 `reviewer`、理由 `reason`、审查责任声明 `review`、`review_ref`、ISO 日期 `added` 及未过期且距 `added` 与当日均不超过 **30 天** 的 `expires`（不得无限续期）。
+   - **测试 PR 2**：仅提交新增的 `test_*.sh`，**不得**同时修改放行清单。`meta_gate.py` 仅从 `merge_base` 读取清单；同 PR 既改清单又新增测试触发 `shell_test_allowlist_modified_with_new_test`（禁止自批）。
+   - **治理 PR 3（`chore(harness):`）**：在 `expires` 到期前将 `pending` 转为 `approved`（`expires: null`），或删除并迁移为 Python 测试。
+3. **Fail-closed、首次引入与防绕过**：
+   - `meta_gate.py` 仅读取 `merge_base` 上的放行清单：
+     - **首次引入（bootstrap）**：若 `merge_base` 上尚不存在放行清单文件，视为空集合继续执行其余规则（不触发 `shell_test_allowlist_unreadable`），使存量测试与引入清单的治理 PR 可正常通过；但任何新增 `test_*.sh` 仍触发 `new_shell_test`，同 PR 既加清单又加测试仍触发 `shell_test_allowlist_modified_with_new_test`（不豁免自批）。
+     - **损坏/不可读**：若 `merge_base` 上已存在该路径但非普通文件、无法读取、JSON 非法或 schema 不合法（未知/缺失字段、非法路径、重复路径、非法日期或 `pending` 窗口超过 30 天），一律报 `shell_test_allowlist_unreadable` 并拒绝新增 `test_*.sh`。`pending` 条目过期后不得再授权新增 `test_*.sh`。
+     - **删除/移走清单**：PR 删除或重命名移走放行清单触发 `shell_test_allowlist_removed`（即使带治理前缀也被拒）。
+   - [`scripts/gate.py`](../scripts/gate.py) 执行全树一致性校验（不受 `--skip-tests` 影响）：清单必须存在且 schema 合法、全树每个 `test_*.sh` 均已登记、`approved` 条目文件必须存在、`pending` 条目必须带未过期且 ≤30 天的 `expires`。
+4. **30 天过渡期与存量放行**：仓库既有 3 个真实 shell 测试全部保留并在初始清单中显式登记为 `approved`（清单内容以 `.harness/shell-test-allowlist.json` 为唯一真源，文档不复制条目）。跨项目通告与迁移评估不在本政策执行范围。
+5. **与 M4-A 可判定边界的关系**：本政策是针对**新增** `test_*.sh` 的准入硬保证层，与上一节 M4-A 的语法级 anti-gaming lint 互补，用于降低新增 shell 测试的攻击面。它**不构成** Bash 语义安全性证明，也不声称闭合上一节已登记的 R1–R4 / T1–T8 边界；同样，非 `.sh` 脚本扩展名（如 `.bash`、`.ps1`）、`tests/` 下非 `test_` 辅助脚本、以及 Python 测试调用外部脚本等形态均属于本政策明确文档化的边界之外。
+
 ### Layer 4：人工准入评审与生命周期治理（Review Checklist）
 新增或重大修改 Skill 前，必须全部满足以下 5 项：
 1. **复用性门槛**：说明能复用的实际场景、已知频率和影响。只有一次反馈时，注明能否独立复现及其他可复用场景。

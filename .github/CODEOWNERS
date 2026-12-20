@@ -16,6 +16,7 @@
 /.github/scripts/ @5102a
 /.github/CODEOWNERS @5102a
 /.harness/skills.json @5102a
+/.harness/shell-test-allowlist.json @5102a
 /docs/admission-gate.md @5102a
 /docs/control-partition.md @5102a
 /docs/skill-evals.md @5102a

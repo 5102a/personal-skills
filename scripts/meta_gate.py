@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from datetime import date
 import json
 import math
 import os
@@ -30,10 +31,24 @@ GOVERNANCE_EXACT_PATHS = {
     "LICENSE",
     "SECURITY.md",
     ".github/CODEOWNERS",
+    ".harness/shell-test-allowlist.json",
     "docs/control-partition.md",
     "docs/admission-gate.md",
 }
 GOVERNANCE_PREFIXES = (".github/workflows/", "tests/")
+
+SHELL_TEST_ALLOWLIST_PATH = ".harness/shell-test-allowlist.json"
+SHELL_TEST_POLICY_DOC = "docs/admission-gate.md#shell-测试准入政策"
+SHELL_TEST_ALLOWLIST_SCHEMA = 1
+SHELL_TEST_ALLOWLIST_TOP_KEYS = frozenset({"schema", "entries"})
+SHELL_TEST_ALLOWLIST_ENTRY_KEYS = frozenset(
+    {"path", "state", "reviewer", "reason", "review", "review_ref", "added", "expires"}
+)
+SHELL_TEST_ALLOWLIST_STATES = frozenset({"approved", "pending"})
+SHELL_TEST_MAX_PENDING_DAYS = 30
+SHELL_TEST_SCRIPT_NAME_RE = re.compile(r"^test_.*\.sh$", re.IGNORECASE)
+SHELL_TEST_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+SHELL_TEST_REVIEWER_RE = re.compile(r"^@[A-Za-z0-9][A-Za-z0-9-]*$")
 
 # Evaluation/contract artifacts are owner-reviewed and must not ride along in
 # an ordinary skill PR or silently change evaluation semantics in governance.
@@ -171,6 +186,200 @@ def is_shell_test_script(rel_path: str) -> bool:
     if parts[0] == "tests":
         return True
     return parts[0] == "skills" and "tests" in parts[1:-1]
+
+
+def is_policy_shell_test_script(rel_path: str) -> bool:
+    """Match test_*.sh precisely without matching production scripts or non-test helpers."""
+    norm = rel_path.replace("\\", "/")
+    parts = norm.split("/")
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        return False
+    if ":" in parts[0]:
+        return False
+    return bool(SHELL_TEST_SCRIPT_NAME_RE.fullmatch(parts[-1]))
+
+
+def is_new_shell_test_change(status: str, old_path: str, new_path: str) -> bool:
+    """Return True when a diff entry introduces or renames into a test_*.sh path."""
+    if not is_policy_shell_test_script(new_path):
+        return False
+    return status == "A" or (status.startswith(("R", "C")) and new_path != old_path)
+
+
+def _parse_iso_date(value: object) -> date | None:
+    if not isinstance(value, str) or not SHELL_TEST_ISO_DATE_RE.fullmatch(value):
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _is_valid_allowlist_path(value: object) -> bool:
+    if not isinstance(value, str) or not value or value.strip() != value:
+        return False
+    if "\\" in value or value.startswith("/") or "//" in value:
+        return False
+    parts = value.split("/")
+    if any(part in {"", ".", ".."} for part in parts) or ":" in parts[0]:
+        return False
+    return is_policy_shell_test_script(value)
+
+
+def validate_shell_test_allowlist(
+    raw_text: str,
+    today: date | None = None,
+    *,
+    check_expiry: bool = True,
+) -> tuple[dict[str, dict[str, object]], list[str]]:
+    """Validate shell test allowlist JSON strictly; returns ({}, errors) on any failure."""
+    reference_day = today or date.today()
+    errors: list[str] = []
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        return {}, [f"invalid JSON at line {exc.lineno} column {exc.colno}: {exc.msg}"]
+    if not isinstance(data, dict):
+        return {}, ["top-level value must be a JSON object"]
+    extra_top = sorted(set(data.keys()) - SHELL_TEST_ALLOWLIST_TOP_KEYS)
+    missing_top = sorted(SHELL_TEST_ALLOWLIST_TOP_KEYS - set(data.keys()))
+    if missing_top:
+        errors.append(f"missing top-level field(s): {', '.join(missing_top)}")
+    if extra_top:
+        errors.append(f"unknown top-level field(s): {', '.join(extra_top)}")
+    schema_version = data.get("schema")
+    if type(schema_version) is not int or schema_version != SHELL_TEST_ALLOWLIST_SCHEMA:
+        errors.append(f"schema must be integer {SHELL_TEST_ALLOWLIST_SCHEMA}")
+    raw_entries = data.get("entries")
+    if not isinstance(raw_entries, list):
+        errors.append("entries must be a JSON array")
+        return {}, errors
+
+    entries_by_path: dict[str, dict[str, object]] = {}
+    for index, entry in enumerate(raw_entries):
+        prefix = f"entries[{index}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{prefix} must be a JSON object")
+            continue
+        missing = sorted(SHELL_TEST_ALLOWLIST_ENTRY_KEYS - set(entry.keys()))
+        extra = sorted(set(entry.keys()) - SHELL_TEST_ALLOWLIST_ENTRY_KEYS)
+        if missing:
+            errors.append(f"{prefix} missing required field(s): {', '.join(missing)}")
+        if extra:
+            errors.append(f"{prefix} contains unknown field(s): {', '.join(extra)}")
+
+        path_value = entry.get("path")
+        if not _is_valid_allowlist_path(path_value):
+            errors.append(f"{prefix}.path must be a normalized relative test_*.sh path")
+        elif path_value in entries_by_path:
+            errors.append(f"{prefix}.path duplicates an earlier entry: {path_value}")
+
+        state = entry.get("state")
+        if state not in SHELL_TEST_ALLOWLIST_STATES:
+            errors.append(f"{prefix}.state must be one of: approved, pending")
+
+        reviewer = entry.get("reviewer")
+        if not isinstance(reviewer, str) or not SHELL_TEST_REVIEWER_RE.fullmatch(reviewer):
+            errors.append(f"{prefix}.reviewer must be an @owner handle")
+
+        for text_field in ("reason", "review", "review_ref"):
+            field_val = entry.get(text_field)
+            if not isinstance(field_val, str) or not field_val.strip():
+                errors.append(f"{prefix}.{text_field} must be a non-empty string")
+
+        added_raw = entry.get("added")
+        added_day = _parse_iso_date(added_raw)
+        if added_day is None:
+            errors.append(f"{prefix}.added must be a valid ISO date YYYY-MM-DD")
+
+        expires_raw = entry.get("expires")
+        if state == "approved":
+            if expires_raw is not None:
+                errors.append(f"{prefix}.expires must be null when state is approved")
+        elif state == "pending":
+            expires_day = _parse_iso_date(expires_raw)
+            if expires_day is None:
+                errors.append(f"{prefix}.expires must be a valid ISO date YYYY-MM-DD when state is pending")
+            elif added_day is not None:
+                span = (expires_day - added_day).days
+                if span < 0:
+                    errors.append(f"{prefix}.expires cannot precede added date")
+                elif span > SHELL_TEST_MAX_PENDING_DAYS:
+                    errors.append(
+                        f"{prefix}.expires exceeds max pending window of {SHELL_TEST_MAX_PENDING_DAYS} days"
+                    )
+            if expires_day is not None and check_expiry:
+                if expires_day < reference_day:
+                    errors.append(
+                        f"{prefix}.expires ({expires_raw}) is expired; promote to approved or migrate to Python"
+                    )
+                elif (expires_day - reference_day).days > SHELL_TEST_MAX_PENDING_DAYS:
+                    errors.append(
+                        f"{prefix}.expires ({expires_raw}) exceeds {SHELL_TEST_MAX_PENDING_DAYS} days from today"
+                    )
+
+        if isinstance(path_value, str) and path_value not in entries_by_path:
+            entries_by_path[path_value] = entry
+
+    if errors:
+        return {}, errors
+    return entries_by_path, []
+
+
+def _shell_test_rejection_detail(path: str, reason: str) -> str:
+    return (
+        f"{reason} Rejected path: {path}. "
+        "Option A: rewrite as a Python test (tests/test_*.py or skills/<category>/<skill>/tests/test_*.py). "
+        f"Option B: open a governance PR adding a pending entry (expires <= {SHELL_TEST_MAX_PENDING_DAYS} days) "
+        f"to {SHELL_TEST_ALLOWLIST_PATH}, then open a separate PR with only the test file, "
+        "then promote pending to approved in a follow-up governance PR. "
+        "The allowlist is read only from merge_base (changes in this PR do not take effect), "
+        "and modifying the allowlist in the same PR as a new shell test is forbidden. "
+        f"Policy: {SHELL_TEST_POLICY_DOC}"
+    )
+
+
+def load_base_shell_test_allowlist(
+    repo: Path,
+    merge_base: str,
+) -> tuple[dict[str, dict[str, object]] | None, list[str]]:
+    """Load and strictly validate the allowlist exclusively from merge_base.
+
+    When the allowlist does not exist at merge_base (initial bootstrap), returns
+    an empty mapping with no errors so existing tests remain unaffected while
+    any new shell test is still denied by default. When the path exists at
+    merge_base and is unreadable, non-regular, or fails schema validation,
+    returns (None, errors) to fail closed.
+    """
+    try:
+        listing = run_git(
+            repo,
+            ["--literal-pathspecs", "ls-tree", "-z", merge_base, "--", SHELL_TEST_ALLOWLIST_PATH],
+        )
+    except RuntimeError as exc:
+        return None, [f"unable to inspect {SHELL_TEST_ALLOWLIST_PATH} at merge_base: {exc}"]
+    if not listing:
+        return {}, []
+    records = [item for item in listing.split("\0") if item]
+    if len(records) != 1:
+        return None, [f"unexpected ls-tree result for {SHELL_TEST_ALLOWLIST_PATH} at merge_base"]
+    meta, _, entry_path = records[0].partition("\t")
+    parts = meta.split()
+    if (
+        entry_path != SHELL_TEST_ALLOWLIST_PATH
+        or len(parts) != 3
+        or parts[1] != "blob"
+        or parts[0] not in {"100644", "100755"}
+    ):
+        return None, [f"{SHELL_TEST_ALLOWLIST_PATH} at merge_base is not a regular file blob"]
+    try:
+        raw_text = run_git(repo, ["show", f"{merge_base}:{SHELL_TEST_ALLOWLIST_PATH}"])
+    except RuntimeError as exc:
+        return None, [f"unable to read {SHELL_TEST_ALLOWLIST_PATH} from merge_base: {exc}"]
+    entries, errors = validate_shell_test_allowlist(raw_text, check_expiry=False)
+    if errors:
+        return None, errors
+    return entries, []
 
 
 def discovered_test_runner(rel_path: str) -> str | None:
@@ -2299,6 +2508,89 @@ def main() -> int:
             "files": ", ".join(mixed_paths),
             "detail": "Submit governance, evaluation/contract, and skill changes separately.",
         })
+
+    # 2. Shell test default-deny allowlist check (read strictly from merge_base)
+    allowlist_modified = SHELL_TEST_ALLOWLIST_PATH in changed_files
+    allowlist_removed = any(
+        old_path == SHELL_TEST_ALLOWLIST_PATH
+        and (status == "D" or (status.startswith("R") and new_path != SHELL_TEST_ALLOWLIST_PATH))
+        for status, old_path, new_path in changes
+    )
+    new_shell_tests = sorted(
+        {new_path for status, old_path, new_path in changes if is_new_shell_test_change(status, old_path, new_path)}
+    )
+    allowlist_entries, allowlist_errors = load_base_shell_test_allowlist(repo, merge_base)
+    if allowlist_removed:
+        violations.append({
+            "rule": "shell_test_allowlist_removed",
+            "files": SHELL_TEST_ALLOWLIST_PATH,
+            "detail": (
+                f"Removing or renaming away {SHELL_TEST_ALLOWLIST_PATH} is forbidden "
+                f"because it bypasses the shell test default-deny policy. Policy: {SHELL_TEST_POLICY_DOC}"
+            ),
+        })
+    if allowlist_errors:
+        violations.append({
+            "rule": "shell_test_allowlist_unreadable",
+            "files": SHELL_TEST_ALLOWLIST_PATH,
+            "detail": (
+                f"Fail-closed: {'; '.join(allowlist_errors)}. "
+                f"Allowlist is read only from merge_base. Policy: {SHELL_TEST_POLICY_DOC}"
+            ),
+        })
+    if allowlist_modified and new_shell_tests:
+        violations.append({
+            "rule": "shell_test_allowlist_modified_with_new_test",
+            "files": ", ".join([SHELL_TEST_ALLOWLIST_PATH, *new_shell_tests]),
+            "detail": (
+                f"Modifying {SHELL_TEST_ALLOWLIST_PATH} and adding new shell test(s) in the same PR "
+                "is forbidden (no self-approval). Land the pending allowlist entry in a separate "
+                f"governance PR first; allowlist changes in this PR do not take effect. Policy: {SHELL_TEST_POLICY_DOC}"
+            ),
+        })
+    today = date.today()
+    for test_path in new_shell_tests:
+        if allowlist_entries is None:
+            violations.append({
+                "rule": "new_shell_test",
+                "files": test_path,
+                "detail": _shell_test_rejection_detail(
+                    test_path,
+                    "New shell test rejected because the merge_base allowlist is unreadable or invalid (fail-closed).",
+                ),
+            })
+            continue
+        entry = allowlist_entries.get(test_path)
+        if entry is None:
+            violations.append({
+                "rule": "new_shell_test",
+                "files": test_path,
+                "detail": _shell_test_rejection_detail(
+                    test_path,
+                    "New shell test is not pre-authorized in the merge_base allowlist.",
+                ),
+            })
+            continue
+        if entry["state"] == "pending":
+            expires_day = _parse_iso_date(entry["expires"])
+            if expires_day is None or expires_day < today:
+                violations.append({
+                    "rule": "new_shell_test",
+                    "files": test_path,
+                    "detail": _shell_test_rejection_detail(
+                        test_path,
+                        f"Pending allowlist entry expired on {entry['expires']} and cannot authorize a new shell test.",
+                    ),
+                })
+            elif (expires_day - today).days > SHELL_TEST_MAX_PENDING_DAYS:
+                violations.append({
+                    "rule": "new_shell_test",
+                    "files": test_path,
+                    "detail": _shell_test_rejection_detail(
+                        test_path,
+                        f"Pending allowlist entry expires ({entry['expires']}) exceeds {SHELL_TEST_MAX_PENDING_DAYS} days from today.",
+                    ),
+                })
 
     for status, old_path, new_path in changes:
         old_runner = discovered_test_runner(old_path)

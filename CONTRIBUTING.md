@@ -46,7 +46,7 @@ git switch --no-track -c docs/contributor-workflow origin/main
 
 - 按[对象与职责](docs/skill-naming.md#一眼看懂职责)命名，目录与 YAML 的 `name` 一致。把触发条件和排除场景写进 `description`，例如 `bug-diagnostician` 处理故障排查，单纯评审方案另选。入口保留操作顺序，细节用相对路径链接到本技能的 `references/`。
 - Python 函数用 `snake_case`，参数解析和退出处理留在 `main()`。例如 [分组核验](scripts/skill_profiles.py) 的 `report()` 返回数据或抛出异常，CLI 成功时输出 JSON，非法选择或指纹不符时向标准错误报告并退出 2。核验时不执行客户端副本中的代码。
-- Bash 引用路径变量时加双引号，失败时保留非零状态。按[安装器](scripts/install.sh)的实际行为验收，未知目标返回 1，遇到同名冲突可输出 `[preserve]` 并返回 0。测试还要核对链接目标和原文件内容。
+- Bash 引用路径变量时加双引号，失败时保留非零状态。按[安装器](scripts/install.sh)的实际行为验收，未知目标返回 1，遇到同名冲突可输出 `[preserve]` 并返回 0。测试还要核对链接目标和原文件内容。新增 `test_*.sh` 默认拒绝，请优先编写 Python 测试或按[shell 测试准入政策](docs/admission-gate.md#shell-测试准入政策)走两阶段放行。
 - 依赖变动同步对应清单和已有锁文件。用合成输入、临时目录和隔离的 `HOME` 测试写入，用 `TemporaryDirectory` 或 `trap` 清理自己创建的资源。日志只留脱敏复现信息，不提交 `__pycache__/`、`*.pyc`、`.DS_Store` 或临时产物。
 
 ## 3. 本地验证

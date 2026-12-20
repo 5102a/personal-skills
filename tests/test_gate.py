@@ -1,4 +1,5 @@
 import contextlib
+from datetime import date, timedelta
 import io
 import json
 from pathlib import Path
@@ -28,6 +29,10 @@ class AdmissionGateTest(unittest.TestCase):
         contract = (Path(__file__).resolve().parents[1] / ".harness/skills.json").read_bytes()
         (self.repo / ".harness").mkdir()
         (self.repo / ".harness/skills.json").write_bytes(contract)
+        (self.repo / ".harness/shell-test-allowlist.json").write_text(
+            json.dumps({"schema": 1, "entries": []}, indent=2) + "\n",
+            encoding="utf-8",
+        )
         (self.repo / "AGENTS.md").write_text("[guide](.harness/skills.json)", encoding="utf-8")
         (self.repo / "scripts").mkdir()
         (self.repo / "scripts/gate.py").write_text("# check", encoding="utf-8")
@@ -370,3 +375,133 @@ class AdmissionGateTest(unittest.TestCase):
             "skills/git-workflow/git-dirty-worktree-bucketing/",
         )
         self.assertFalse(any(rel.startswith(stale_prefixes) for rel in paths))
+
+    def _allowlist_entry(self, path, state="approved", added=None, expires="AUTO", **overrides):
+        today = date.today()
+        entry = {
+            "path": path,
+            "state": state,
+            "reviewer": "@5102a",
+            "reason": "Requires bash-specific test semantics.",
+            "review": "Maintainer semantic review with isolated temp probe and red check.",
+            "review_ref": "fixture-review",
+            "added": added if added is not None else today.isoformat(),
+            "expires": (
+                ((today + timedelta(days=15)).isoformat() if state == "pending" else None)
+                if expires == "AUTO"
+                else expires
+            ),
+        }
+        entry.update(overrides)
+        return entry
+
+    def _write_allowlist(self, payload):
+        text = payload if isinstance(payload, str) else json.dumps(payload, indent=2) + "\n"
+        (self.repo / ".harness/shell-test-allowlist.json").write_text(text, encoding="utf-8")
+
+    def test_shell_test_allowlist_missing_or_invalid_schema_fails(self):
+        (self.repo / ".harness/shell-test-allowlist.json").unlink()
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("shell-test-allowlist.json", str(report["errors"]))
+
+        today = date.today()
+        bad_payloads = (
+            "{bad-json",
+            {"schema": 2, "entries": []},
+            {"schema": 1, "entries": [], "extra": True},
+            {"schema": 1, "entries": [self._allowlist_entry("tests/test_a.sh", extra="x")]},
+            {"schema": 1, "entries": [self._allowlist_entry("../test_a.sh")]},
+            {"schema": 1, "entries": [self._allowlist_entry("skills/engineering/sample/scripts/agent-collab-test-preflight")]},
+            {"schema": 1, "entries": [self._allowlist_entry("tests/test_a.sh"), self._allowlist_entry("tests/test_a.sh")]},
+            {"schema": 1, "entries": [self._allowlist_entry("tests/test_a.sh", state="approved", expires=today.isoformat())]},
+            {"schema": 1, "entries": [self._allowlist_entry("tests/test_a.sh", state="pending", expires=None)]},
+            {"schema": 1, "entries": [self._allowlist_entry("tests/test_a.sh", state="pending", added=today.isoformat(), expires=(today + timedelta(days=31)).isoformat())]},
+        )
+        for index, payload in enumerate(bad_payloads):
+            with self.subTest(index=index):
+                self._write_allowlist(payload)
+                rc, report = self.run_gate("--skip-tests")
+                self.assertEqual(rc, 1)
+                self.assertIn("shell-test-allowlist.json", str(report["errors"]))
+
+    def test_shell_test_allowlist_approved_must_exist_and_unlisted_fails(self):
+        self._write_allowlist({"schema": 1, "entries": [self._allowlist_entry("tests/test_missing.sh", state="approved")]})
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("approved entry file does not exist: tests/test_missing.sh", str(report["errors"]))
+
+        tests_dir = self.repo / "tests"
+        tests_dir.mkdir(exist_ok=True)
+        (tests_dir / "test_extra.sh").write_text("#!/usr/bin/env bash\necho ok\n", encoding="utf-8")
+        self._write_allowlist({"schema": 1, "entries": []})
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("unlisted shell test script", str(report["errors"]))
+
+        self._write_allowlist({"schema": 1, "entries": [self._allowlist_entry("tests/test_extra.sh", state="approved")]})
+        (self.skill / "tests").mkdir(exist_ok=True)
+        empty_suffix = self.skill / "tests/test_.sh"
+        empty_suffix.write_text("#!/usr/bin/env bash\necho empty\n", encoding="utf-8")
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("skills/engineering/sample/tests/test_.sh", str(report["errors"]))
+        empty_suffix.unlink()
+        (self.skill / "tests/helper.sh").write_text("#!/usr/bin/env bash\necho helper\n", encoding="utf-8")
+        (self.skill / "scripts").mkdir(exist_ok=True)
+        (self.skill / "scripts/agent-collab-test-preflight").write_text("#!/usr/bin/env bash\necho preflight\n", encoding="utf-8")
+        self.assertEqual(self.run_gate("--skip-tests")[0], 0)
+
+    def test_shell_test_allowlist_pending_expiry_and_skip_tests_cannot_bypass(self):
+        today = date.today()
+        pending_path = "skills/engineering/sample/tests/test_pending.sh"
+        self._write_allowlist({
+            "schema": 1,
+            "entries": [
+                self._allowlist_entry(
+                    pending_path,
+                    state="pending",
+                    added=today.isoformat(),
+                    expires=(today + timedelta(days=30)).isoformat(),
+                )
+            ],
+        })
+        self.assertEqual(self.run_gate("--skip-tests")[0], 0)
+
+        target = self.repo / pending_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("#!/usr/bin/env bash\necho pending\n", encoding="utf-8")
+        self.assertEqual(self.run_gate("--skip-tests")[0], 0)
+
+        self._write_allowlist({
+            "schema": 1,
+            "entries": [
+                self._allowlist_entry(
+                    pending_path,
+                    state="pending",
+                    added=(today - timedelta(days=20)).isoformat(),
+                    expires=(today - timedelta(days=1)).isoformat(),
+                )
+            ],
+        })
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("expired", str(report["errors"]))
+
+    def test_shell_test_allowlist_repo_entries_match_actual_tree(self):
+        root = Path(__file__).resolve().parents[1]
+        raw = (root / ".harness/shell-test-allowlist.json").read_text(encoding="utf-8")
+        entries, errors = gate.validate_shell_test_allowlist(raw)
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            set(entries.keys()),
+            {
+                "tests/test_install.sh",
+                "skills/engineering/session-coordinator/tests/test_session.sh",
+                "skills/engineering/worktree-coordinator/tests/test_entrypoints.sh",
+            },
+        )
+        for path, entry in entries.items():
+            self.assertEqual(entry["state"], "approved")
+            self.assertIsNone(entry["expires"])
+            self.assertTrue((root / path).is_file(), path)
