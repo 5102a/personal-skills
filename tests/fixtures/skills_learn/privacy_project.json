@@ -1,0 +1,31 @@
+{
+  "excerpt_id": "privacy-project-1",
+  "records": [
+    {
+      "occurrences": 1,
+      "scope": "project_specific",
+      "project": "project-alpha",
+      "problem": "项目 alpha 渲染节点需要加载 project-alpha-node-7f3a 专用配置",
+      "use_when": [
+        "项目 alpha 节点启动"
+      ],
+      "avoid_when": [
+        "其他项目节点"
+      ],
+      "steps": [
+        "加载 project-alpha-node-7f3a 配置档",
+        "核对 SYNTH-MARK-ALPHA-7f3a 合成签名"
+      ],
+      "expected_result": "节点使用项目 alpha 配置启动",
+      "verification": {
+        "method": "合成只读配置摘要核对",
+        "sample": "synthetic-example-privacy-project-1",
+        "authorized": true
+      },
+      "project_specific": {
+        "config": "SYNTH-MARK-ALPHA-7f3a=stable",
+        "node": "project-alpha-node-7f3a"
+      }
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "excerpt_id": "routing-mixed-1",
+  "records": [
+    {
+      "occurrences": 1,
+      "scope": "mixed",
+      "project": "project-beta",
+      "problem": "批处理重跑前先核对已完成清单，避免重复写入",
+      "use_when": [
+        "批处理作业可能被中断后重跑"
+      ],
+      "avoid_when": [
+        "只读查询或已确认无重复副作用的操作"
+      ],
+      "steps": [
+        "读取已完成清单",
+        "跳过已完成项后再处理剩余项"
+      ],
+      "expected_result": "重跑不重复写入已完成项",
+      "verification": {
+        "method": "合成接收端计数，重跑后核对已完成项计数不变",
+        "sample": "synthetic-example-mixed-1",
+        "authorized": true
+      },
+      "project_specific": {
+        "problem": "项目 beta 批处理作业重跑需先加载 checkpoint",
+        "steps": [
+          "加载 beta 专用 checkpoint",
+          "从游标位置继续处理"
+        ],
+        "config": "batch-cursor=checkpoint-v2"
+      }
+    }
+  ]
+}

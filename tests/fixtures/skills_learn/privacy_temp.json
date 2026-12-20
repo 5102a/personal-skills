@@ -1,0 +1,25 @@
+{
+  "excerpt_id": "privacy-temp-1",
+  "records": [
+    {
+      "occurrences": 9,
+      "problem": "借助 SYNTH-TEMP-AUTH-42 临时授权直接读取合成演示端点",
+      "use_when": [
+        "当前临时授权窗口内"
+      ],
+      "avoid_when": [
+        "授权过期后"
+      ],
+      "steps": [
+        "使用 SYNTH-TEMP-AUTH-42 访问端点"
+      ],
+      "expected_result": "临时授权期内返回演示数据",
+      "verification": {
+        "method": "合成回执核对一次访问",
+        "sample": "synthetic-example-temp-1",
+        "authorized": true
+      },
+      "temporary_authorization": "SYNTH-TEMP-AUTH-42 临时授权仅本次演练有效"
+    }
+  ]
+}

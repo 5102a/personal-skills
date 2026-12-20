@@ -1,0 +1,31 @@
+{
+  "excerpt_id": "admission-beta-1",
+  "records": [
+    {
+      "occurrences": 2,
+      "scope": "project_specific",
+      "project": "project-beta",
+      "problem": "项目 beta 数据节点断线后先核对写入偏移再恢复同步",
+      "use_when": [
+        "项目 beta 数据节点断线重连"
+      ],
+      "avoid_when": [
+        "只读副本同步或未获写入权限"
+      ],
+      "steps": [
+        "读取项目 beta 写入偏移检查点",
+        "核对目标端已提交偏移",
+        "仅补同步缺失区间"
+      ],
+      "expected_result": "项目 beta 同步恢复且无重复写入",
+      "verification": {
+        "method": "合成偏移检查点核对补齐范围",
+        "sample": "synthetic-example-admit-2",
+        "authorized": true
+      },
+      "project_specific": {
+        "config": "offset-store=checkpoint-v3"
+      }
+    }
+  ]
+}

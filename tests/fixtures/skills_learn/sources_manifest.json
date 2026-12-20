@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "session-a",
+      "kind": "agent_session",
+      "agent": "agent-alpha",
+      "project": "project-alpha",
+      "authorized": true,
+      "file": "session_a.json"
+    },
+    {
+      "id": "session-b",
+      "kind": "agent_session",
+      "agent": "agent-beta",
+      "project": "project-beta",
+      "authorized": true,
+      "file": "session_b.json"
+    },
+    {
+      "id": "existing-evaluator",
+      "kind": "existing_skill",
+      "authorized": true,
+      "skill_dir": "synthetic-skill",
+      "experience": {
+        "occurrences": 1,
+        "problem": "复杂改动前先用最小失败样例锁定行为",
+        "use_when": [
+          "重构公共函数且已有可复现缺陷"
+        ],
+        "avoid_when": [
+          "只补文档或注释，无行为变化"
+        ],
+        "steps": [
+          "先写一个最小失败用例",
+          "做最小实现使用例通过",
+          "再补边界用例回归"
+        ],
+        "expected_result": "每次改动都有先失败后通过的回归证据",
+        "verification": {
+          "method": "在隔离目录运行 unittest 观察先失败后通过",
+          "sample": "synthetic-example-skill-1",
+          "authorized": true
+        }
+      }
+    },
+    {
+      "id": "retro-1",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "retrospective.json"
+    },
+    {
+      "id": "unauthorized-session",
+      "kind": "agent_session",
+      "agent": "agent-hidden",
+      "project": "project-hidden",
+      "authorized": false,
+      "file": "unauthorized_canary.json"
+    }
+  ]
+}

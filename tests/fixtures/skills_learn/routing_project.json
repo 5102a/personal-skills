@@ -1,0 +1,32 @@
+{
+  "excerpt_id": "routing-project-1",
+  "records": [
+    {
+      "occurrences": 1,
+      "scope": "project_specific",
+      "project": "project-alpha",
+      "problem": "设备节点断连后需要重建本地帧缓冲配置",
+      "use_when": [
+        "项目 alpha 的渲染节点重启且帧缓冲丢失"
+      ],
+      "avoid_when": [
+        "只读渲染请求或未获节点操作授权"
+      ],
+      "steps": [
+        "停止该节点任务",
+        "按项目配置重建帧缓冲目录",
+        "重启节点并核对状态"
+      ],
+      "expected_result": "节点恢复出图且配置与项目基线一致",
+      "verification": {
+        "method": "合成节点状态检查只读核对配置摘要",
+        "sample": "synthetic-example-device-1",
+        "authorized": true
+      },
+      "project_specific": {
+        "config": "node-buffer-profile=stable",
+        "path": "runtime-config/node"
+      }
+    }
+  ]
+}

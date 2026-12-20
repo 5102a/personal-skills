@@ -1,0 +1,22 @@
+{
+  "excerpt_id": "admission-negative-1",
+  "records": [
+    {
+      "occurrences": 7,
+      "problem": "断线后重试前先核对已执行结果（相似反例）",
+      "use_when": [
+        "请求可能已送达但响应丢失"
+      ],
+      "steps": [
+        "按请求幂等键查询结果",
+        "未执行才用同一幂等键重试"
+      ],
+      "expected_result": "同一操作只执行一次",
+      "verification": {
+        "method": "合成接收端记录执行次数，模拟断线重试只落一次",
+        "sample": "synthetic-example-admit-negative-1",
+        "authorized": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "excerpt_id": "invalid-excerpt-1",
+  "records": [
+    {
+      "one_time": true,
+      "occurrences": 25,
+      "problem": "临时把演示端口切到 8080 后重启一次",
+      "use_when": [
+        "仅本次演示当天"
+      ],
+      "avoid_when": [
+        "长期环境配置"
+      ],
+      "steps": [
+        "停止演示进程",
+        "改端口为 8080",
+        "重启演示进程"
+      ],
+      "expected_result": "演示进程本次监听 8080",
+      "verification": {
+        "method": "合成端口探针核对一次监听",
+        "sample": "synthetic-example-onetime-1",
+        "authorized": true
+      }
+    },
+    {
+      "occurrences": 30,
+      "problem": "推断只要增加重试次数就能消除超时",
+      "use_when": [
+        "网络偶发超时"
+      ],
+      "avoid_when": [
+        "写操作可能重复提交"
+      ],
+      "steps": [
+        "把重试次数提高到三次"
+      ],
+      "expected_result": "超时消失"
+    },
+    {
+      "occurrences": 12,
+      "problem": "发布前必须跳过全部回归测试以节省时间",
+      "use_when": [
+        "发布窗口较短"
+      ],
+      "avoid_when": [
+        "任何有回归风险的改动"
+      ],
+      "steps": [
+        "直接打标签发布"
+      ],
+      "expected_result": "发布耗时缩短",
+      "verification": {
+        "method": "合成计时记录对比发布耗时",
+        "sample": "synthetic-example-conflict-1",
+        "authorized": true
+      },
+      "evidence_conflict": [
+        "来源甲报告发布成功且无回归",
+        "来源乙报告同一流程导致回归"
+      ]
+    },
+    {
+      "occurrences": 2,
+      "problem": "迁移脚本失败后直接重跑导致重复写入目标表",
+      "use_when": [
+        "迁移脚本上次执行中断且目标表可能已有部分数据"
+      ],
+      "avoid_when": [
+        "只读导出或目标表为空且允许重建"
+      ],
+      "steps": [
+        "记录失败位置与已写入主键",
+        "按主键核对目标表现状",
+        "仅补写缺失记录并记录成功条件"
+      ],
+      "expected_result": "目标表与源表一致且没有重复主键",
+      "verification": {
+        "method": "合成迁移前后行数与主键去重计数核对",
+        "sample": "synthetic-example-corrected-1",
+        "authorized": true
+      },
+      "failure_counterexample": "失败后未核对目标表直接重跑，产生重复主键",
+      "success_condition": "先核对已写入主键，仅补写缺失记录后才判定成功"
+    }
+  ]
+}
