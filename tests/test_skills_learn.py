@@ -2,6 +2,7 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "skills_learn.py"
 FIXTURES = ROOT / "tests" / "fixtures" / "skills_learn"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def child_env(**overrides):
+    env = os.environ.copy()
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    env.update(overrides)
+    return env
 
 
 def read_json(path):
@@ -36,7 +45,7 @@ class SkillsLearnTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
 
-    def cli(self, *args):
+    def cli(self, *args, env=None):
         return subprocess.run(
             [sys.executable, "-B", str(SCRIPT), *[str(arg) for arg in args]],
             cwd=ROOT,
@@ -45,6 +54,7 @@ class SkillsLearnTest(unittest.TestCase):
             encoding="utf-8",
             timeout=30,
             creationflags=NO_WINDOW,
+            env=env if env is not None else None,
         )
 
     def run_json(self, args, code):
@@ -1762,6 +1772,34 @@ class SkillsLearnTest(unittest.TestCase):
             self.assertTrue(module.contains_context_value(text, value), (text, value))
         self.assertFalse(module.contains_context_value("使用 true 配置", "true"))
         self.assertFalse(module.contains_context_value("使用 rapid 流程", "api"))
+
+    def test_cli_output_is_utf8_without_utf8_environment(self):
+        manifest = FIXTURES / "sources_manifest.json"
+        environments = {
+            "cleared": child_env(),
+            "gbk": child_env(PYTHONIOENCODING="gbk"),
+        }
+        for label, env in environments.items():
+            with self.subTest(env=label):
+                store = self.tmp / f"store-{label}"
+                self.run_json_with_env(
+                    ["ingest", "--store", store, "--input", manifest], 0, env
+                )
+                self.run_json_with_env(["route", "--store", store], 0, env)
+                result = self.cli("admit", "--store", store, "--json", env=env)
+                self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+                self.assertIsNotNone(result.stdout)
+                self.assertIsNotNone(result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["command"], "admit")
+                self.assertIn("复杂改动前先用最小失败样例锁定行为", result.stdout)
+
+    def run_json_with_env(self, args, code, env):
+        result = self.cli(*args, "--json", env=env)
+        self.assertEqual(result.returncode, code, result.stderr or result.stdout)
+        self.assertIsNotNone(result.stdout)
+        self.assertIsNotNone(result.stderr)
+        return json.loads(result.stdout)
 
     def test_determinism_and_manifest_hashes(self):
         snapshots = []

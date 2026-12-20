@@ -25,7 +25,7 @@ python -B scripts/skills_learn.py scan --dir DIR --markers-file MARKERS --json
 - `1`：部分完成或存在拒绝、未准入、待移交；`export` 命中敏感标记、共享正文残留项目上下文，或调用方 markers 未覆盖入库声明的全部标记摘要时为 `failed`、`clean=false` 且不写盘。
 - `2`：输入校验错误（JSON、schema、未知字段、路径逃逸、非法项目别名、缺少或损坏的 store、用法错误）。`--json` 时（包括 argparse 用法错误）在标准输出给出 `{"schema":1,"ok":false,"error":{"code":2,"message":"..."}}`，标准错误以 `error:` 开头，且不写 state。
 
-`--authorize SOURCE_ID` 可重复使用，只补足 manifest 中未写 `authorized` 的来源；未写 `authorized` 且未授权时跳过并计数，显式 `authorized: false` 的来源即使出现在 `--authorize` 中也始终跳过并计数。`--json` 输出稳定排序的 JSON；非 JSON 模式输出人读摘要。
+`--authorize SOURCE_ID` 可重复使用，只补足 manifest 中未写 `authorized` 的来源；未写 `authorized` 且未授权时跳过并计数，显式 `authorized: false` 的来源即使出现在 `--authorize` 中也始终跳过并计数。`--json` 输出稳定排序的 JSON；非 JSON 模式输出人读摘要。标准输出与标准错误固定以 UTF-8 字节写出，不受 Windows 控制台代码页或 `PYTHONUTF8`/`PYTHONIOENCODING` 影响。
 
 ## 输入 manifest
 

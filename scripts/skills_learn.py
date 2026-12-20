@@ -119,6 +119,16 @@ def pretty_json(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
 
 
+def configure_standard_streams():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="strict")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
 def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -1986,6 +1996,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     global JSON_HINT
+    configure_standard_streams()
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     JSON_HINT = "--json" in raw_argv
     parser = build_parser()
