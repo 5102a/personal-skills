@@ -26,6 +26,10 @@ def write_json(path, payload):
     return path
 
 
+def folded(text):
+    return "".join(char for char in text if not char.isspace()).casefold()
+
+
 class SkillsLearnTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -1447,6 +1451,317 @@ class SkillsLearnTest(unittest.TestCase):
         )
         self.assertEqual(protected, {"project-alpha": "[REDACTED] value"})
         self.assertEqual(protected_count, 1)
+
+    def test_nb1_casefold_variants_are_scrubbed_and_export_fails_closed(self):
+        for index, variant in enumerate(("Project-Alpha", "PROJECT-ALPHA", "PrOjEcT-aLpHa")):
+            with self.subTest(variant=variant):
+                manifest = self.write_case(
+                    self.complete_record(
+                        f"使用 {variant} 合成流程",
+                        project="project-alpha",
+                    ),
+                    f"nb1-case-{index}",
+                )
+                store = self.tmp / f"store-nb1-case-{index}"
+                self.pipeline(store, manifest, [], 0, 0, 0)
+                state = self.read_store(store)
+                candidate = next(iter(state["candidates"].values()))
+                self.assertEqual(candidate["status"], "admitted")
+                self.assertEqual(candidate["route"]["destination"], "shared")
+                self.assertIn("[REDACTED]", candidate["problem"])
+                self.assertNotIn("project-alpha", folded(candidate["problem"]))
+                out = self.tmp / f"out-nb1-case-{index}"
+                exported = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+                )
+                self.assertTrue(exported["marker_scan"]["clean"])
+                shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(
+                    encoding="utf-8"
+                )
+                self.assertNotIn("project-alpha", folded(shared_text))
+
+        for index, variant in enumerate(("ALPHA-SECRET-PARAM=77", "Alpha-Secret-Param=77")):
+            with self.subTest(variant=variant):
+                manifest = self.write_case(
+                    self.complete_record(
+                        f"使用 {variant} 合成流程",
+                        scope="mixed",
+                        project="project-alpha",
+                        project_specific={"config": "alpha-secret-param=77"},
+                    ),
+                    f"nb1-param-{index}",
+                )
+                store = self.tmp / f"store-nb1-param-{index}"
+                self.pipeline(store, manifest, ["project-alpha"], 0, 0, 0)
+                state = self.read_store(store)
+                general = next(
+                    item for item in state["candidates"].values()
+                    if (item.get("route") or {}).get("part") == "general"
+                )
+                self.assertEqual(general["status"], "admitted")
+                self.assertIn("[REDACTED]", general["problem"])
+                self.assertNotIn("alpha-secret-param=77", folded(general["problem"]))
+                out = self.tmp / f"out-nb1-param-{index}"
+                exported = self.run_json(
+                    ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+                )
+                self.assertTrue(exported["marker_scan"]["clean"])
+                shared_text = (out / "shared" / f"{general['id']}.json").read_text(
+                    encoding="utf-8"
+                )
+                self.assertNotIn("alpha-secret-param=77", folded(shared_text))
+
+        tamper_manifest = self.write_case(
+            self.complete_record("合成大小写注入导出用例", project="project-alpha"),
+            "nb1-tamper-base",
+        )
+        tamper_store = self.tmp / "store-nb1-tamper"
+        self.pipeline(tamper_store, tamper_manifest, [], 0, 0, 0)
+        state_path = tamper_store / "state.json"
+        state = self.read_store(tamper_store)
+        candidate = next(iter(state["candidates"].values()))
+        for index, leaked in enumerate(("Project-Alpha", "PROJECT-ALPHA", "project - alpha")):
+            with self.subTest(tamper=leaked):
+                tampered = copy.deepcopy(state)
+                tampered["candidates"][candidate["id"]]["problem"] = f"注入 {leaked} 泄漏"
+                state_path.write_text(
+                    json.dumps(tampered, ensure_ascii=False, sort_keys=True, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+                out = self.tmp / f"out-nb1-tamper-{index}"
+                refused = self.run_json(
+                    [
+                        "export",
+                        "--store",
+                        tamper_store,
+                        "--out",
+                        out,
+                        "--markers-file",
+                        tamper_manifest,
+                    ],
+                    1,
+                )
+                self.assertEqual(refused["outcome"], "failed")
+                self.assertFalse(refused["marker_scan"]["clean"])
+                self.assertIn(
+                    f"shared/{candidate['id']}.json",
+                    {match["path"] for match in refused["marker_scan"]["matches"]},
+                )
+                self.assertNotIn(leaked, json.dumps(refused, ensure_ascii=False))
+                self.assertFalse(out.exists() and any(out.rglob("*")))
+
+        folder = self.tmp / "nb1-residual"
+        folder.mkdir()
+        write_json(
+            folder / "records.json",
+            {
+                "excerpt_id": "ref-Project-Alpha",
+                "records": [self.complete_record("合成大小写元数据泄漏用例", project="project-alpha")],
+            },
+        )
+        residual_manifest = write_json(
+            folder / "manifest.json",
+            {
+                "schema": 1,
+                "sources": [
+                    {
+                        "id": "source-nb1-residual",
+                        "kind": "agent_session",
+                        "project": "project-alpha",
+                        "authorized": True,
+                        "file": "records.json",
+                    }
+                ],
+            },
+        )
+        residual_store = self.tmp / "store-nb1-residual"
+        self.run_json(["ingest", "--store", residual_store, "--input", residual_manifest], 0)
+        residual_route = self.run_json(["route", "--store", residual_store], 1)
+        self.assertEqual(residual_route["rejected"][0]["stage"], "route")
+        self.assertIn("privacy_scan_failed", residual_route["rejected"][0]["reasons"])
+
+    def test_nb2_noseparator_embedded_and_whitespace_variants(self):
+        manifest = self.write_case(
+            self.complete_record("使用 prefixprojectalpha 合成流程", project="projectalpha"),
+            "nb2-nosep-alias",
+        )
+        store = self.tmp / "store-nb2-nosep-alias"
+        self.pipeline(store, manifest, [], 0, 0, 0)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        self.assertEqual(candidate["status"], "admitted")
+        self.assertEqual(candidate["route"]["destination"], "shared")
+        self.assertIn("[REDACTED]", candidate["problem"])
+        self.assertNotIn("projectalpha", folded(candidate["problem"]))
+        out = self.tmp / "out-nb2-nosep-alias"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(encoding="utf-8")
+        self.assertNotIn("projectalpha", folded(shared_text))
+
+        manifest = self.write_case(
+            self.complete_record(
+                "使用 refalphasecretparam77 合成流程",
+                scope="mixed",
+                project="project-alpha",
+                project_specific={"config": "alphasecretparam77"},
+            ),
+            "nb2-nosep-param",
+        )
+        store = self.tmp / "store-nb2-nosep-param"
+        self.pipeline(store, manifest, ["project-alpha"], 0, 0, 0)
+        state = self.read_store(store)
+        general = next(
+            item for item in state["candidates"].values()
+            if (item.get("route") or {}).get("part") == "general"
+        )
+        self.assertEqual(general["status"], "admitted")
+        self.assertIn("[REDACTED]", general["problem"])
+        self.assertNotIn("alphasecretparam77", folded(general["problem"]))
+        out = self.tmp / "out-nb2-nosep-param"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        shared_text = (out / "shared" / f"{general['id']}.json").read_text(encoding="utf-8")
+        self.assertNotIn("alphasecretparam77", folded(shared_text))
+
+        manifest = self.write_case(
+            self.complete_record(
+                "使用 project - alpha 合成流程",
+                project="project-alpha",
+                steps=["调用 project\t-\n alpha 接口", "继续合成步骤"],
+            ),
+            "nb2-whitespace",
+        )
+        store = self.tmp / "store-nb2-whitespace"
+        self.pipeline(store, manifest, [], 0, 0, 0)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        self.assertEqual(candidate["status"], "admitted")
+        self.assertIn("[REDACTED]", candidate["problem"])
+        self.assertIn("[REDACTED]", candidate["steps"][0])
+        self.assertNotIn("project-alpha", folded(candidate["problem"]))
+        self.assertNotIn("project-alpha", folded(candidate["steps"][0]))
+        out = self.tmp / "out-nb2-whitespace"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(encoding="utf-8")
+        self.assertNotIn("project-alpha", folded(shared_text))
+
+        residual_cases = (
+            (
+                "project-name",
+                "ref-prefixproject-alpha-suffix",
+                self.complete_record("合成嵌入元数据项目泄漏用例", project="project-alpha"),
+            ),
+            (
+                "project-param",
+                "ref-xxalpha-secret-param=77",
+                self.complete_record(
+                    "合成嵌入元数据参数泄漏用例",
+                    scope="mixed",
+                    project="project-alpha",
+                    project_specific={"config": "alpha-secret-param=77"},
+                ),
+            ),
+        )
+        for label, excerpt_id, record in residual_cases:
+            with self.subTest(residual=label):
+                folder = self.tmp / f"nb2-residual-{label}"
+                folder.mkdir()
+                write_json(
+                    folder / "records.json",
+                    {"excerpt_id": excerpt_id, "records": [record]},
+                )
+                residual_manifest = write_json(
+                    folder / "manifest.json",
+                    {
+                        "schema": 1,
+                        "sources": [
+                            {
+                                "id": f"source-nb2-{label}",
+                                "kind": "agent_session",
+                                "project": "project-alpha",
+                                "authorized": True,
+                                "file": "records.json",
+                            }
+                        ],
+                    },
+                )
+                residual_store = self.tmp / f"store-nb2-{label}"
+                self.run_json(
+                    ["ingest", "--store", residual_store, "--input", residual_manifest], 0
+                )
+                residual_route = self.run_json(["route", "--store", residual_store], 1)
+                self.assertEqual(residual_route["rejected"][0]["stage"], "route")
+                self.assertIn("privacy_scan_failed", residual_route["rejected"][0]["reasons"])
+
+    def test_nm1_delimited_identifiers_embedded_in_alphanumeric_tokens(self):
+        manifest = self.write_case(
+            self.complete_record("使用 prefixproject-alpha-suffix 合成流程", project="project-alpha"),
+            "nm1-delimited-name",
+        )
+        store = self.tmp / "store-nm1-delimited-name"
+        self.pipeline(store, manifest, [], 0, 0, 0)
+        state = self.read_store(store)
+        candidate = next(iter(state["candidates"].values()))
+        self.assertEqual(candidate["status"], "admitted")
+        self.assertIn("[REDACTED]", candidate["problem"])
+        self.assertNotIn("project-alpha", folded(candidate["problem"]))
+        out = self.tmp / "out-nm1-delimited-name"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        shared_text = (out / "shared" / f"{candidate['id']}.json").read_text(encoding="utf-8")
+        self.assertNotIn("project-alpha", folded(shared_text))
+
+        manifest = self.write_case(
+            self.complete_record(
+                "使用 xxalpha-secret-param=77 合成流程",
+                scope="mixed",
+                project="project-alpha",
+                project_specific={"config": "alpha-secret-param=77"},
+            ),
+            "nm1-delimited-param",
+        )
+        store = self.tmp / "store-nm1-delimited-param"
+        self.pipeline(store, manifest, ["project-alpha"], 0, 0, 0)
+        state = self.read_store(store)
+        general = next(
+            item for item in state["candidates"].values()
+            if (item.get("route") or {}).get("part") == "general"
+        )
+        self.assertEqual(general["status"], "admitted")
+        self.assertIn("[REDACTED]", general["problem"])
+        self.assertNotIn("alpha-secret-param=77", folded(general["problem"]))
+        out = self.tmp / "out-nm1-delimited-param"
+        exported = self.run_json(
+            ["export", "--store", store, "--out", out, "--markers-file", manifest], 0
+        )
+        self.assertTrue(exported["marker_scan"]["clean"])
+        shared_text = (out / "shared" / f"{general['id']}.json").read_text(encoding="utf-8")
+        self.assertNotIn("alpha-secret-param=77", folded(shared_text))
+
+        spec = importlib.util.spec_from_file_location("skills_learn_nm1", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for text, value in (
+            ("prefixproject-alpha-suffix", "project-alpha"),
+            ("prefixprojectalpha", "projectalpha"),
+            ("refalphasecretparam77", "alphasecretparam77"),
+            ("xxalpha-secret-param=77", "alpha-secret-param=77"),
+            ("使用 project - alpha 合成流程", "project-alpha"),
+            ("使用 PrOjEcT-aLpHa 合成流程", "project-alpha"),
+        ):
+            self.assertTrue(module.contains_context_value(text, value), (text, value))
+        self.assertFalse(module.contains_context_value("使用 true 配置", "true"))
+        self.assertFalse(module.contains_context_value("使用 rapid 流程", "api"))
 
     def test_determinism_and_manifest_hashes(self):
         snapshots = []

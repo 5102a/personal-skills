@@ -451,55 +451,70 @@ def context_boundaries_ok(text: str, index: int, needle: str) -> bool:
     return True
 
 
+def normalize_context_text(text: str) -> str:
+    return "".join(char for char in text if not char.isspace()).casefold()
+
+
+def normalized_context_with_map(text: str):
+    chars = []
+    origins = []
+    for index, char in enumerate(text):
+        if char.isspace():
+            continue
+        for folded in char.casefold():
+            chars.append(folded)
+            origins.append(index)
+    return "".join(chars), origins
+
+
 def context_uses_substring(value: str) -> bool:
     stripped = value.strip()
-    return len(stripped) >= 8 and any(char in "-_=/:.@" for char in stripped)
+    if not is_meaningful_context_value(stripped):
+        return False
+    return len(stripped) >= 8 or any(char in "-_=/:.@" for char in stripped)
+
+
+def normalized_context_spans(text: str, value: str, substring: bool):
+    needle = normalize_context_text(value.strip())
+    if not needle or not isinstance(text, str):
+        return []
+    normalized, origins = normalized_context_with_map(text)
+    spans = []
+    start = 0
+    while start <= len(normalized) - len(needle):
+        index = normalized.find(needle, start)
+        if index == -1:
+            break
+        if substring or context_boundaries_ok(normalized, index, needle):
+            orig_start = origins[index]
+            orig_end = origins[index + len(needle) - 1] + 1
+            spans.append((orig_start, orig_end))
+            start = index + len(needle)
+        else:
+            start = index + 1
+    return spans
 
 
 def contains_context_value(text: str, value: str) -> bool:
     if not is_meaningful_context_value(value) or not isinstance(text, str):
         return False
-    needle = value.strip()
-    if context_uses_substring(needle):
-        return needle in text
-    start = 0
-    while True:
-        index = text.find(needle, start)
-        if index == -1:
-            return False
-        if context_boundaries_ok(text, index, needle):
-            return True
-        start = index + 1
+    return bool(normalized_context_spans(text, value, context_uses_substring(value)))
 
 
 def replace_bounded_value(text: str, value: str):
     if not is_meaningful_context_value(value):
         return text, 0
-    needle = value.strip()
-    if context_uses_substring(needle):
-        occurrences = text.count(needle)
-        if occurrences == 0:
-            return text, 0
-        return text.replace(needle, "[REDACTED]"), occurrences
-    parts = []
-    start = 0
-    count = 0
-    while True:
-        index = text.find(needle, start)
-        if index == -1:
-            break
-        if context_boundaries_ok(text, index, needle):
-            parts.append(text[start:index])
-            parts.append("[REDACTED]")
-            start = index + len(needle)
-            count += 1
-        else:
-            parts.append(text[start : index + 1])
-            start = index + 1
-    if count == 0:
+    spans = normalized_context_spans(text, value, context_uses_substring(value))
+    if not spans:
         return text, 0
-    parts.append(text[start:])
-    return "".join(parts), count
+    parts = []
+    last = 0
+    for start, end in spans:
+        parts.append(text[last:start])
+        parts.append("[REDACTED]")
+        last = end
+    parts.append(text[last:])
+    return "".join(parts), len(spans)
 
 
 def replace_all(text: str, forbidden: list[str]):
