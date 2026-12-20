@@ -188,11 +188,13 @@ personal-skills/
 │   ├── install.md                # Pinned installs and recovery
 │   ├── admission-gate.md         # Admission requirements
 │   ├── control-partition.md      # Protected paths and risk levels
-│   └── skill-evals.md            # Behavioral evaluation
+│   ├── skill-evals.md            # Behavioral evaluation
+│   └── skills-lifecycle.md       # Offline lifecycle governance kernel
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
 │   ├── skill_profiles.py         # Profiles and installation checks
 │   ├── benchmark.py              # Paired CLI benchmarks
+│   ├── skills_lifecycle.py       # Offline lifecycle governance CLI
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
 │   └── install.sh                # Link all skills, a category, or a selection
@@ -229,6 +231,7 @@ For private patterns, add one regular expression per line to the ignored file `.
 - Use `bucket.py REPO` for read-only classification. Uncertain paths remain pending review.
 - Use `--summary` with the screenshot comparator for a short result and full report fingerprint. The tool still writes the full set of artifacts.
 - For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
+- [Lifecycle governance (Chinese)](docs/skills-lifecycle.md) covers offline candidate regression blocking, isolated comparisons, distribution status, recurrence handling, and retirement decisions with synthetic data.
 
 ## Platform notes
 
