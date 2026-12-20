@@ -46,7 +46,7 @@ SHELL_TEST_ALLOWLIST_ENTRY_KEYS = frozenset(
 )
 SHELL_TEST_ALLOWLIST_STATES = frozenset({"approved", "pending"})
 SHELL_TEST_MAX_PENDING_DAYS = 30
-SHELL_TEST_SCRIPT_NAME_RE = re.compile(r"^test_[^/]+\.sh$", re.IGNORECASE)
+SHELL_TEST_SCRIPT_NAME_RE = re.compile(r"^test_.*\.sh$", re.IGNORECASE)
 SHELL_TEST_ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 SHELL_TEST_REVIEWER_RE = re.compile(r"^@[A-Za-z0-9][A-Za-z0-9-]*$")
 

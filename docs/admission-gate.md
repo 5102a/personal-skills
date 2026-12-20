@@ -89,7 +89,7 @@ CI 使用目标分支的 [`scripts/meta_gate.py`](../scripts/meta_gate.py) 检�
 
 本政策仅约束 `personal-skills` 仓库自身门禁，不跨仓库生效；不修改 `skills/**`、不改变下游 `.harness/skills.json` pin、不改变共享 PR 评审代理行为。
 
-1. **默认拒绝与精确匹配**：[`scripts/meta_gate.py`](../scripts/meta_gate.py) 对新增或重命名/复制进入的 `test_*.sh`（精确文件名正则 `^test_[^/]+\.sh$`，大小写不敏感，覆盖 `tests/**`、`skills/**/tests/**` 及仓库内其他目录）默认判违规 `new_shell_test`。不误伤 `scripts/install.sh`、`agent-collab-test-preflight` 等生产脚本，也不误伤 `tests/` 下的非 `test_` 辅助脚本。
+1. **默认拒绝与精确匹配**：[`scripts/meta_gate.py`](../scripts/meta_gate.py) 对新增或重命名/复制进入的 `test_*.sh`（精确文件名正则 `^test_.*\.sh$`，大小写不敏感，覆盖 `tests/**`、`skills/**/tests/**` 及仓库内其他目录）默认判违规 `new_shell_test`。不误伤 `scripts/install.sh`、`agent-collab-test-preflight` 等生产脚本，也不误伤 `tests/` 下的非 `test_` 辅助脚本。
 2. **单一真源与两阶段例外通道**：放行清单位于受保护治理路径 [`.harness/shell-test-allowlist.json`](../.harness/shell-test-allowlist.json)（CODEOWNERS `@5102a`；按仓内 `CODEOWNERS` 与 `meta_gate.py` 受保护路径 1:1 对齐约定，未额外添加 `**/test_*.sh` glob，既有 `/tests/` 仍受 CODEOWNERS 保护，而任何目录新增 `test_*.sh` 均由 `meta_gate.py` 与 `gate.py` 默认拒绝并要求先改清单）。优先改写为 Python 测试（`tests/test_*.py` 或 `skills/<category>/<skill>/tests/test_*.py`）；确需 shell 专有语义时走两阶段放行：
    - **治理 PR 1（`chore(harness):`）**：在清单新增 `state: "pending"` 条目，必须填写 `@owner` 句柄的 `reviewer`、理由 `reason`、审查责任声明 `review`、`review_ref`、ISO 日期 `added` 及未过期且距 `added` 与当日均不超过 **30 天** 的 `expires`（不得无限续期）。
    - **测试 PR 2**：仅提交新增的 `test_*.sh`，**不得**同时修改放行清单。`meta_gate.py` 仅从 `merge_base` 读取清单；同 PR 既改清单又新增测试触发 `shell_test_allowlist_modified_with_new_test`（禁止自批）。

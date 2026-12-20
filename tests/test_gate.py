@@ -441,6 +441,12 @@ class AdmissionGateTest(unittest.TestCase):
 
         self._write_allowlist({"schema": 1, "entries": [self._allowlist_entry("tests/test_extra.sh", state="approved")]})
         (self.skill / "tests").mkdir(exist_ok=True)
+        empty_suffix = self.skill / "tests/test_.sh"
+        empty_suffix.write_text("#!/usr/bin/env bash\necho empty\n", encoding="utf-8")
+        rc, report = self.run_gate("--skip-tests")
+        self.assertEqual(rc, 1)
+        self.assertIn("skills/engineering/sample/tests/test_.sh", str(report["errors"]))
+        empty_suffix.unlink()
         (self.skill / "tests/helper.sh").write_text("#!/usr/bin/env bash\necho helper\n", encoding="utf-8")
         (self.skill / "scripts").mkdir(exist_ok=True)
         (self.skill / "scripts/agent-collab-test-preflight").write_text("#!/usr/bin/env bash\necho preflight\n", encoding="utf-8")

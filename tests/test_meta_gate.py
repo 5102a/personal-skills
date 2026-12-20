@@ -1107,7 +1107,9 @@ class MetaGateTest(unittest.TestCase):
     def test_shell_test_policy_matching_avoids_false_positives(self):
         matched = (
             "tests/test_install.sh",
+            "tests/test_.sh",
             "tests/sub/test_probe.sh",
+            "skills/demo/tests/test_.sh",
             "skills/demo/tests/test_probe.sh",
             "skills/engineering/session-coordinator/tests/test_session.sh",
             "skills/demo/scripts/test_probe.sh",
@@ -1137,7 +1139,9 @@ class MetaGateTest(unittest.TestCase):
 
     def test_new_shell_test_is_rejected_by_default_with_actionable_detail(self):
         cases = (
+            ("tests/test_.sh", "chore(harness): add minimal shell test"),
             ("tests/test_probe.sh", "chore(harness): add shell test"),
+            ("skills/demo/tests/test_.sh", "test: add minimal shell test"),
             ("skills/demo/tests/test_probe.sh", "test: add shell test"),
             ("skills/demo/scripts/test_probe.sh", "test: add script test"),
             (".github/scripts/test_probe.sh", "chore(harness): add ci shell test"),
