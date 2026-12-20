@@ -335,13 +335,16 @@ def validate_ledger_report(report, label):
     for item in decisions:
         require(
             isinstance(item, dict)
-            and isinstance(item.get("candidate_id"), str)
+            and "candidate_id" in item
+            and isinstance(item["candidate_id"], str)
             and item["candidate_id"] != ""
-            and isinstance(item.get("decision"), str)
+            and "decision" in item
+            and isinstance(item["decision"], str)
             and item["decision"] != ""
+            and "target" in item
             and (
-                item.get("target") is None
-                or (isinstance(item.get("target"), str) and item["target"] != "")
+                item["target"] is None
+                or (isinstance(item["target"], str) and item["target"] != "")
             ),
             f"invalid store ledger report decision: {label}",
         )

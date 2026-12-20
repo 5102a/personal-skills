@@ -825,6 +825,21 @@ class SkillsDedupTest(unittest.TestCase):
         def report_decisions_string(ledger):
             report_of(ledger)["decisions"] = f"broken-{marker}"
 
+        def decision_missing_target_key(ledger):
+            del report_of(ledger)["decisions"][0]["target"]
+
+        def decision_target_type_int(ledger):
+            report_of(ledger)["decisions"][0]["target"] = 123
+
+        def decision_target_empty_string(ledger):
+            report_of(ledger)["decisions"][0]["target"] = ""
+
+        def decision_missing_candidate_id_key(ledger):
+            del report_of(ledger)["decisions"][0]["candidate_id"]
+
+        def decision_missing_decision_key(ledger):
+            del report_of(ledger)["decisions"][0]["decision"]
+
         cases = {
             "conflicts_string": conflicts_string,
             "conflicts_int_item": conflicts_int_item,
@@ -840,6 +855,11 @@ class SkillsDedupTest(unittest.TestCase):
             "report_marker_digests_missing": report_marker_digests_missing,
             "report_decisions_missing": report_decisions_missing,
             "report_decisions_string": report_decisions_string,
+            "decision_missing_target_key": decision_missing_target_key,
+            "decision_target_type_int": decision_target_type_int,
+            "decision_target_empty_string": decision_target_empty_string,
+            "decision_missing_candidate_id_key": decision_missing_candidate_id_key,
+            "decision_missing_decision_key": decision_missing_decision_key,
         }
         routes = {
             "status_json": ("status", "--store", self.store, "--json"),
