@@ -187,10 +187,12 @@ personal-skills/
 │   ├── skill-naming.md           # 规范名与目录约定
 │   ├── install.md                # 固定版本、跨机安装与恢复
 │   ├── admission-gate.md         # 分类与准入规范
-│   ├── control-partition.md      # 治理边界与风险分级
-│   └── skill-evals.md            # 代表性 Skill 行为评测
+│   ├── control-partition.md       # 治理边界与风险分级
+│   ├── skill-evals.md            # 代表性 Skill 行为评测
+│   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
+│   ├── skills_routing.py         # 离线选路快照、盲评评分与遗漏定位
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
@@ -226,6 +228,8 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 ## 验证实际收益
 
 [行为评测与基准](docs/skill-evals.md)给出离线盲评、三组对照和完整 CLI 复测方法。在隔离环境中分别验证选路、实际加载和执行行为。无法观测的项目记未知。
+
+[选路快照与遗漏定位](docs/skills-routing.md)说明离线题包快照、fail-closed 盲评阈值、LOOP-01 六类故障归因与幂等近邻误触发回归台账。
 
 - 只查看会话时，使用 `list_active_sessions.sh --read-only` 避免自动回收过期记录。
 - 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
