@@ -46,6 +46,16 @@ _SKILL_VERSION = _EVIDENCE["skill_version"]
 _VALIDATOR = None
 
 
+def configure_standard_streams():
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="strict")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
 class CliError(Exception):
     def __init__(self, message, code=2, reason="invalid_input", details=None):
         super().__init__(message)
@@ -3256,6 +3266,7 @@ def build_parser():
 
 
 def main(argv=None):
+    configure_standard_streams()
     parser = build_parser()
     args = parser.parse_args(argv)
     command = args.command

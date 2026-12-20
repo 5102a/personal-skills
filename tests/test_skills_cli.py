@@ -20,6 +20,14 @@ CATALOG = {row["name"]: row for row in skill_profiles.report(ROOT)["skills"]}
 MARKER = ".personal-skills-install-source"
 
 
+def child_env(**overrides):
+    env = os.environ.copy()
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    env.update(overrides)
+    return env
+
+
 def snapshot(root):
     root = Path(root)
     if not root.exists():
@@ -125,6 +133,20 @@ class SkillsCliTest(unittest.TestCase):
             return json.loads(proc.stdout), proc
         except json.JSONDecodeError:
             self.fail(f"expected JSON stdout, got:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+
+    def cli_strict_utf8(self, *args, env=None):
+        command = [sys.executable, "-B", str(CLI), *[str(arg) for arg in args]]
+        return subprocess.run(
+            command,
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="strict",
+            timeout=90,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
 
     def cli_json(self, *args, expect=None):
         return self.cli(*args, "--json", expect=expect)[0]
@@ -1124,6 +1146,84 @@ class SkillsCliTest(unittest.TestCase):
             self.assertEqual(data["effective_mode"], "copy")
             self.assertTrue((entry / MARKER).is_file())
         self.assertEqual(SKILL_VERSION(entry)[1], SKILL_VERSION(source_dir)[1])
+
+    def test_cli_stdio_is_utf8_without_utf8_environment(self):
+        environments = {
+            "cleared": child_env(),
+            "gbk": child_env(PYTHONIOENCODING="gbk"),
+        }
+        for env_label, env in environments.items():
+            with self.subTest(env=env_label):
+                device = self.tmp / f"设备-{env_label}"
+
+                status = self.cli_strict_utf8(
+                    "status", "--device", device, "--source", self.source,
+                    "--offline", "--json", env=env,
+                )
+                self.assertEqual(status.returncode, 0, status.stderr or status.stdout)
+                self.assertIsNotNone(status.stdout)
+                self.assertIsNotNone(status.stderr)
+                self.assertNotIn("\ufffd", status.stdout)
+                self.assertEqual(status.stderr, "")
+                status_payload = json.loads(status.stdout)
+                self.assertEqual(status_payload["command"], "status")
+                self.assertEqual(status_payload["device"], device.name)
+                self.assertIn(device.name, status_payload["device_path"])
+
+                for label, args, reason, text in (
+                    (
+                        "load-json-error",
+                        ("load", "--client", "agents", "--role", "不存在角色", "--json"),
+                        "invalid_role",
+                        "不存在角色",
+                    ),
+                    (
+                        "connect-json-error",
+                        ("connect", "--client", "中文客户端", "--json"),
+                        "invalid_client",
+                        "中文客户端",
+                    ),
+                ):
+                    with self.subTest(env=env_label, command=label):
+                        result = self.cli_strict_utf8(
+                            args[0], "--device", device, "--source", self.source,
+                            *args[1:], env=env,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                        self.assertIsNotNone(result.stdout)
+                        self.assertIsNotNone(result.stderr)
+                        self.assertEqual(result.stderr, "")
+                        self.assertNotIn("\ufffd", result.stdout)
+                        payload = json.loads(result.stdout)
+                        self.assertFalse(payload["ok"])
+                        self.assertEqual(payload["reason"], reason)
+                        self.assertIn(text, payload["error"])
+
+                for label, args, text in (
+                    (
+                        "load-stderr-error",
+                        ("load", "--client", "agents", "--role", "不存在角色"),
+                        "不存在角色",
+                    ),
+                    (
+                        "connect-stderr-error",
+                        ("connect", "--client", "中文客户端"),
+                        "中文客户端",
+                    ),
+                ):
+                    with self.subTest(env=env_label, command=label):
+                        result = self.cli_strict_utf8(
+                            args[0], "--device", device, "--source", self.source,
+                            *args[1:], env=env,
+                        )
+                        self.assertEqual(result.returncode, 2, result.stderr or result.stdout)
+                        self.assertIsNotNone(result.stdout)
+                        self.assertIsNotNone(result.stderr)
+                        self.assertEqual(result.stdout, "")
+                        self.assertTrue(result.stderr.startswith("error:"), result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
+                        self.assertNotIn("\ufffd", result.stderr)
+                        self.assertIn(text, result.stderr)
 
 
 if __name__ == "__main__":
