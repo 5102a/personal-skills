@@ -55,11 +55,15 @@
   - 低使用率（`calls < low_usage_max_calls`）只能触发复核并记录 `low_usage_review_only`，不能单独合并或退役；单独提议合并/退役返回退出码 1（`low_usage_alone_insufficient`）。
   - 合并必须给出指向另一个活跃 Skill 的 `duplicate_of` 与证明重复的 `evidence`；退役必须给出 `reason_kind`（`duplicate`、`ineffective`、`invalidated`）与 `evidence`，重复原因还需 `duplicate_of`。
   - 合并/退役写入 `decisions` 记录，保留目标、原因、证据、日期、低使用率标记与重叠 Skill；同时将 Skill 状态改为 `merged` 或 `retired`，清空生效版本，并把既有版本标为对应状态。
-  - 评审成功后按 `date + review_cycle_days` 计算并记录 `next_review_due`；`overlap_with` 只能引用状态中其他 Skill。
+  - 评审成功后按 `date + review_cycle_days` 计算并记录 `next_review_due`；`overlap_with` 只能引用状态中其他 Skill。`keep`、`merge`、`retire` 的 `decisions` 条目都内联 `next_review_due`，与 Skill 记录保持一致。
 
 ### 隐私与脱敏
 
-输入在任何状态写入前先做敏感标记扫描：邮箱、`password/secret/token/api_key` 赋值、私钥块、Bearer 凭据与个人主目录路径。命中即返回退出码 2，错误信息只包含字段路径与标记类别，不回显命中值，也不写入状态。仓库内的示例、测试与文档均使用合成数据。
+输入在任何状态写入前先做敏感标记扫描：邮箱、`password/secret/token/api_key` 赋值、私钥块、Bearer 凭据与个人主目录路径。命中即返回退出码 2，错误信息只包含脱敏后的字段路径与标记类别，不回显命中值，也不写入状态。仓库内的示例、测试与文档均使用合成数据。
+
+- 主目录路径同时识别 Windows 反斜杠与正斜杠、`/home/<user>`、`/Users/<user>`（用户名后不要求尾部分隔符），并补充识别 `%USERPROFILE%`、`$HOME`/`${HOME}` 与 `~/...`、`~\...` 形态。
+- JSON 对象键也会被扫描；错误路径只使用按排序位置生成的占位符（如 `<key#0>`），不把原始键名拼入可报告路径，因此敏感值出现在键名时同样不会回显。
+- 边界：仍是保守正则，不覆盖裸 `~`（避免与约数写法混淆）、`~user`、UNC `\\server\share`、任意自定义环境变量或无用户名的路径前缀；只扫描本次输入，不追溯清洗已手改的既有状态文件。
 
 ## CLI 用法
 
@@ -76,7 +80,7 @@ python -B scripts/skills_lifecycle.py status --state state.json --json
 python -B scripts/skills_lifecycle.py status --state state.json --skill demo-skill --json
 ```
 
-- `--input -` 从标准输入读取 JSON。
+- `--input -` 从标准输入读取 JSON：显式按 UTF-8 严格解码字节流，不依赖 Windows 默认 locale 或 `PYTHONUTF8`/`PYTHONIOENCODING`；非法 UTF-8 字节返回退出码 2（`input_unreadable`），stderr 输出 `error:`，使用 `--json` 时同时输出结构化错误对象，且零写入。
 - `--json` 输出稳定排序的结构化 JSON；省略时输出简短人读摘要。
 - 输出固定为 UTF-8，Windows 非 UTF-8 控制台编码下仍可被机器读取；不读取系统时钟，相同输入与状态产生相同输出和状态字节。
 - 校验错误（退出码 2）零写入；业务阻断（退出码 1）除 `evaluate` 记录被阻止的复核尝试外均不写入状态；`status` 只读。
@@ -87,7 +91,7 @@ python -B scripts/skills_lifecycle.py status --state state.json --skill demo-ski
 | --- | --- |
 | `0` | 成功：候选放行、对比通过、分发记录成功（含 `pending_field_verify`）、复发处理完成、生命周期决策记录成功或状态查询成功。 |
 | `1` | 回归、冲突或阻断：候选回归、标准变更、遗漏失败样本、低使用率单独退役/合并、重复注册、未授权分发、版本/指纹不符、引用不存在的技能或版本、合并目标无效。 |
-| `2` | 输入校验错误：JSON 语法错误、字段缺失或类型/枚举非法、敏感标记命中、状态文件缺失或损坏、未知子命令或参数。错误写入 stderr 并以 `error:` 开头；使用 `--json` 时 stdout 同时给出结构化错误对象。 |
+| `2` | 输入校验错误：JSON 语法错误、stdin 非法 UTF-8 字节、字段缺失或类型/枚举非法、敏感标记命中、状态文件缺失或损坏、未知子命令或参数。错误写入 stderr 并以 `error:` 开头；使用 `--json` 时 stdout 同时给出结构化错误对象。 |
 
 ## 数据形状
 
@@ -105,7 +109,7 @@ python -B scripts/skills_lifecycle.py status --state state.json --skill demo-ski
 }
 ```
 
-`skills.<name>` 保存 `owner`、`status`、`effective_version`、`verified_version`、`trigger_boundary`、`positive_examples`、`negative_examples`、`review_cycle_days`、`last_reviewed`、`next_review_due`、`invalidation_conditions`、`executable_validation`、`versions`、`version_sequence`、`usage`、`overlap_with`、`merge_target` 与 `retired_reason`。每个版本记录指纹、状态（`verified`、`superseded`、`paused`、`retired`、`merged`）、登记序号与样本版本。
+`skills.<name>` 保存 `owner`、`status`、`effective_version`、`verified_version`、`trigger_boundary`、`positive_examples`、`negative_examples`、`review_cycle_days`、`last_reviewed`、`next_review_due`、`invalidation_conditions`、`executable_validation`、`versions`、`version_sequence`、`usage`、`overlap_with`、`merge_target` 与 `retired_reason`。每个版本记录指纹、状态（`verified`、`superseded`、`paused`、`retired`、`merged`）、登记序号与样本版本。`decisions` 记录包含 `date` 与 `next_review_due`（以及对应动作的目标、原因、证据、低使用率标记和重叠 Skill）。
 
 `evaluate` 输入示例：
 
@@ -127,23 +131,27 @@ python -B scripts/skills_lifecycle.py status --state state.json --skill demo-ski
 
 ## 红绿证据
 
-采用先测后做：先写 `tests/test_skills_lifecycle.py`（32 项测试），在 `scripts/skills_lifecycle.py` 尚不存在时运行：
+采用先测后做：初版先写 `tests/test_skills_lifecycle.py`（32 项测试），在 `scripts/skills_lifecycle.py` 尚不存在时运行：
 
 ```bash
 python -B -m unittest discover -s tests -p 'test_skills_lifecycle.py'
 ```
 
-红：测试无法调用缺失脚本，32 项全部失败，退出码 1。实现内核后重跑同一命令：
+红：测试无法调用缺失脚本，32 项全部失败，退出码 1。实现内核后重跑同一命令，32 项通过，退出码 0。
 
-绿：`Ran 32 tests`，`OK`，退出码 0。测试覆盖 ADMIT-03 回归指出/阻止/修复后放行与版本记录，LOOP-02 隔离条件/标准变更/遗漏失败样本/回归/反例误用，LOOP-03 离线 `pending_field_verify` 不闭环与字段完整性，LOOP-04 复发重开/暂停/恢复/不重复建项，低使用率不单独删除，合并与退役理由，脱敏不回显，CLI 退出码与结构化错误，UTF-8 输出与确定性，以及模块不依赖网络、子进程或真实主目录。
+第 2 轮修复补充 3 项回归测试（反斜杠/正斜杠/裸主目录与 Bearer 正反例、敏感 JSON 键不回显、清除 UTF-8 环境变量下 `--input -` 的 UTF-8 正确性与非法字节 fail-closed），测试集共 35 项。修复前在清除 `PYTHONUTF8`/`PYTHONIOENCODING` 的环境下运行出现失败（反斜杠主目录被放行、敏感键回显、stdin 按 locale 误解码、非法字节未返回 `input_unreadable`、决策记录缺少 `next_review_due`）；修复后同一命令与常规环境均为 `Ran 35 tests`、`OK`、退出码 0。
 
-本切片提交前另运行仓库门禁命令：
+绿：`Ran 35 tests`，`OK`，退出码 0。测试覆盖 ADMIT-03 回归指出/阻止/修复后放行与版本记录，LOOP-02 隔离条件/标准变更/遗漏失败样本/回归/反例误用，LOOP-03 离线 `pending_field_verify` 不闭环与字段完整性，LOOP-04 复发重开/暂停/恢复/不重复建项，低使用率不单独删除，合并与退役理由及其 `next_review_due`，主目录路径/Bearer/敏感键脱敏不回显，`--input -` 的 UTF-8 与非法字节处理，CLI 退出码与结构化错误，UTF-8 输出与确定性，以及模块不依赖网络、子进程或真实主目录。
+
+本切片提交后运行仓库门禁命令：
 
 ```bash
+python -B -m unittest discover -s tests -p 'test_skills_lifecycle.py'
+env -u PYTHONUTF8 -u PYTHONIOENCODING python -B -m unittest discover -s tests -p 'test_skills_lifecycle.py'
 python -B scripts/gate.py --strict --jobs 2 --timings
 python -I -B scripts/skill_contracts.py impact .
 git diff --check origin/main..HEAD
-python -B scripts/meta_gate.py --base origin/main --head HEAD --branch feat/skills-lifecycle
+python -B scripts/meta_gate.py --base eeb9ec9a5a7fb8e88b342bb6b996b57487581006 --head HEAD --branch feat/skills-lifecycle
 ```
 
 ## 诚实缺口
@@ -152,3 +160,4 @@ python -B scripts/meta_gate.py --base origin/main --head HEAD --branch feat/skil
 - 未接入 `scripts/gate.py`、`scripts/meta_gate.py` 或 CI 强制流程；状态文件与仓库 `skills/**` 目录、`.harness/skills.json` 固定版本之间没有自动对账。
 - 评审周期只计算并记录 `next_review_due`，没有定时触发或提醒机制；低使用率阈值由调用方输入，未绑定真实调用统计。
 - 旧 KR1.4 量化门槛（真实旧例复现、真实跨设备/新会话复验、实际返工与耗时变化）未在本切片达标；本切片只提供可复核的离线内核与合成证据。
+- 隐私扫描仅覆盖上述常见形态，不覆盖裸 `~`、`~user`、UNC 共享路径与任意自定义环境变量；只扫描当前输入，不追溯清洗既有状态文件。

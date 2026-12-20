@@ -18,7 +18,11 @@ def digest(label):
 def run_cli(*args, env=None, stdin=None):
     merged = dict(os.environ)
     if env:
-        merged.update(env)
+        for key, value in env.items():
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
     return subprocess.run(
         [sys.executable, "-B", str(SCRIPT), *args],
         input=stdin,
@@ -629,6 +633,8 @@ class LifecycleGovernanceTest(LifecycleFixture):
         self.assertEqual(state["decisions"][-1]["action"], "retire")
         self.assertEqual(state["decisions"][-1]["reason_kind"], "ineffective")
         self.assertEqual(state["decisions"][-1]["evidence"], "synthetic failure after invalidation")
+        self.assertEqual(state["decisions"][-1]["next_review_due"], "2026-02-14")
+        self.assertEqual(state["decisions"][-1]["next_review_due"], skill["next_review_due"])
 
     def test_merge_with_duplicate_evidence_records_target_and_reason(self):
         self.register(name="demo-skill")
@@ -653,6 +659,8 @@ class LifecycleGovernanceTest(LifecycleFixture):
         self.assertEqual(decision["action"], "merge")
         self.assertEqual(decision["target"], "merged-skill")
         self.assertEqual(decision["evidence"], "synthetic duplicate behavior confirmed")
+        self.assertEqual(decision["next_review_due"], "2026-02-14")
+        self.assertEqual(decision["next_review_due"], skill["next_review_due"])
 
     def test_retire_requires_valid_reason_kind(self):
         self.register()
@@ -733,6 +741,109 @@ class StatusCliPrivacyTest(LifecycleFixture):
         self.assertEqual(rc, 2)
         self.assertNotIn("PRIVATE KEY", stdout)
         self.assertNotIn("PRIVATE KEY", stderr)
+
+    def test_home_paths_and_bearer_are_rejected_without_echo(self):
+        self.register()
+        before = self.state_bytes()
+        markers = [
+            "C:\\Users\\alice\\project\\secret.txt",
+            "C:\\Users\\alice",
+            "D:\\Users\\Bob\\notes",
+            "C:/Users/alice/project/file.txt",
+            "/home/alice/notes",
+            "/Users/alice",
+            "%USERPROFILE%\\notes",
+            "$HOME/notes",
+            "~/notes",
+            "Bearer abcdef123456",
+        ]
+        for marker in markers:
+            with self.subTest(marker=marker):
+                payload = self.review_payload(proposed="keep")
+                payload["evidence"] = f"synthetic details: {marker}"
+                rc, result, stdout, stderr = self.invoke("lifecycle", payload)
+                self.assertEqual(rc, 2)
+                self.assertEqual(result["error"]["code"], "sensitive_marker")
+                self.assertTrue(stderr.startswith("error:"))
+                self.assertNotIn(marker, stdout)
+                self.assertNotIn(marker, stderr)
+                self.assertEqual(before, self.state_bytes())
+        for text in ("synthetic prefix C:\\Users", "approximate ~10 samples"):
+            with self.subTest(negative=text):
+                payload = self.compare_payload()
+                payload["review"]["note"] = text
+                rc, result, stdout, stderr = self.invoke("compare", payload, stateful=False)
+                self.assertEqual(rc, 0, stderr)
+                self.assertEqual(result["verdict"], "improved")
+
+    def test_sensitive_json_keys_are_rejected_without_echo(self):
+        self.register()
+        before = self.state_bytes()
+        marker = "key@example.invalid"
+        payload = self.compare_payload()
+        payload["base"]["results"][marker] = "fail"
+        rc, result, stdout, stderr = self.invoke("compare", payload, stateful=False)
+        self.assertEqual(rc, 2)
+        self.assertEqual(result["error"]["code"], "sensitive_marker")
+        self.assertTrue(stderr.startswith("error:"))
+        self.assertIn("<key#", result["error"]["message"])
+        self.assertNotIn(marker, stdout)
+        self.assertNotIn(marker, stderr)
+        payload = self.register_payload(name="other-skill")
+        payload[marker] = "synthetic value"
+        rc, result, stdout, stderr = self.invoke("lifecycle", payload)
+        self.assertEqual(rc, 2)
+        self.assertEqual(result["error"]["code"], "sensitive_marker")
+        self.assertTrue(stderr.startswith("error:"))
+        self.assertIn("<key#", result["error"]["message"])
+        self.assertNotIn(marker, stdout)
+        self.assertNotIn(marker, stderr)
+        self.assertEqual(before, self.state_bytes())
+
+    def test_stdin_is_decoded_as_utf8_and_invalid_bytes_fail_closed(self):
+        payload = self.register_payload(owner="示例团队")
+        stdin_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        environments = [
+            {"PYTHONUTF8": None, "PYTHONIOENCODING": None},
+            {"PYTHONUTF8": None, "PYTHONIOENCODING": "gbk"},
+            {"PYTHONUTF8": None, "PYTHONIOENCODING": "gbk:strict"},
+        ]
+        for index, env in enumerate(environments):
+            with self.subTest(env=env):
+                state = self.tmp / f"stdin-{index}.json"
+                result = run_cli(
+                    "lifecycle",
+                    "--state",
+                    str(state),
+                    "--input",
+                    "-",
+                    "--json",
+                    env=env,
+                    stdin=stdin_bytes,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+                text = result.stdout.decode("utf-8")
+                self.assertIn("示例团队", text)
+                written = json.loads(state.read_text(encoding="utf-8"))
+                self.assertEqual(written["skills"]["demo-skill"]["owner"], "示例团队")
+        bad_state = self.tmp / "stdin-bad.json"
+        result = run_cli(
+            "lifecycle",
+            "--state",
+            str(bad_state),
+            "--input",
+            "-",
+            "--json",
+            env={"PYTHONUTF8": None, "PYTHONIOENCODING": None},
+            stdin=b'{"action":"register","owner":"\xff"}',
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertTrue(result.stderr.decode("utf-8").startswith("error:"))
+        error = json.loads(result.stdout.decode("utf-8"))
+        self.assertFalse(error["ok"])
+        self.assertEqual(error["exit_code"], 2)
+        self.assertEqual(error["error"]["code"], "input_unreadable")
+        self.assertFalse(bad_state.exists())
 
     def test_cli_exit_codes_errors_and_utf8_output(self):
         bad = self.tmp / "bad.json"

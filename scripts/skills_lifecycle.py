@@ -54,7 +54,15 @@ SENSITIVE_PATTERNS = (
     ("bearer", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._-]{8,}")),
     (
         "home_path",
-        re.compile(r"(?:[A-Za-z]:\\Users\\[^\\\s\"']+|/home/[^/\s\"']+|/Users/[^/\s\"']+)/"),
+        re.compile(
+            r"(?i)(?:"
+            r"[A-Za-z]:[\\/]Users[\\/][^\\/\s\"']+"
+            r"|/(?:home|Users)/[^/\s\"']+"
+            r"|%USERPROFILE%(?:[\\/][^\s\"']*)?"
+            r"|(?:\$HOME|\$\{HOME\})(?:[\\/][^\s\"']*)?"
+            r"|(?:^|[\s\"'(:=])~[\\/][^\s\"']+"
+            r")"
+        ),
     ),
 )
 
@@ -230,10 +238,10 @@ def scan_sensitive(value, path: str = "", findings: list | None = None) -> list[
                 findings.append((path or "input", label))
                 break
     elif isinstance(value, dict):
-        for key in sorted(value, key=str):
-            child = f"{path}.{key}" if path else str(key)
+        for index, key in enumerate(sorted(value, key=str)):
+            child = f"{path}.<key#{index}>" if path else f"<key#{index}>"
             if isinstance(key, str):
-                scan_sensitive(key, f"{child}<key>", findings)
+                scan_sensitive(key, child, findings)
             scan_sensitive(value[key], child, findings)
     elif isinstance(value, list):
         for index, item in enumerate(value):
@@ -369,7 +377,20 @@ def save_state(path_text: str, state: dict) -> None:
 
 def load_input(path_text: str):
     if path_text == "-":
-        raw = sys.stdin.read()
+        buffer = getattr(sys.stdin, "buffer", None)
+        if buffer is None:
+            raw = sys.stdin.read()
+        else:
+            try:
+                data = buffer.read()
+            except OSError as exc:
+                raise InputError("input_unreadable", "cannot read stdin") from exc
+            try:
+                raw = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise InputError(
+                    "input_unreadable", f"stdin is not valid UTF-8 at byte {exc.start}"
+                ) from exc
     else:
         path = Path(path_text)
         try:
@@ -1239,6 +1260,7 @@ def handle_lifecycle(state: dict, payload) -> tuple[int, dict]:
             "skill": skill_name,
             "proposed": "keep",
             "date": date_text,
+            "next_review_due": skill["next_review_due"],
             "low_usage": low_usage,
             "overlap_with": normalized_overlap,
             "reason": "low_usage_review_only" if low_usage else "reviewed",
@@ -1278,6 +1300,7 @@ def handle_lifecycle(state: dict, payload) -> tuple[int, dict]:
             "reason_kind": "duplicate",
             "evidence": evidence,
             "date": date_text,
+            "next_review_due": skill["next_review_due"],
             "low_usage": low_usage,
             "overlap_with": normalized_overlap,
         }
@@ -1320,6 +1343,7 @@ def handle_lifecycle(state: dict, payload) -> tuple[int, dict]:
         "reason_kind": reason_kind,
         "evidence": evidence,
         "date": date_text,
+        "next_review_due": skill["next_review_due"],
         "low_usage": low_usage,
         "overlap_with": normalized_overlap,
     }
