@@ -1794,6 +1794,33 @@ class SkillsLearnTest(unittest.TestCase):
                 self.assertEqual(payload["command"], "admit")
                 self.assertIn("复杂改动前先用最小失败样例锁定行为", result.stdout)
 
+                bad_manifest = self.tmp / f"bad-{label}.json"
+                bad_manifest.write_text(
+                    json.dumps(
+                        {"schema": 1, "sources": [], "未知字段": "合成值"},
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                failure = self.cli(
+                    "ingest",
+                    "--store",
+                    self.tmp / f"bad-store-{label}",
+                    "--input",
+                    bad_manifest,
+                    "--json",
+                    env=env,
+                )
+                self.assertEqual(failure.returncode, 2, failure.stderr or failure.stdout)
+                self.assertIsNotNone(failure.stdout)
+                self.assertIsNotNone(failure.stderr)
+                self.assertTrue(failure.stderr.startswith("error:"), failure.stderr)
+                self.assertNotIn("Traceback", failure.stderr)
+                self.assertIn("未知字段", failure.stderr)
+                error_payload = json.loads(failure.stdout)
+                self.assertEqual(error_payload["error"]["code"], 2)
+                self.assertIn("未知字段", error_payload["error"]["message"])
+
     def run_json_with_env(self, args, code, env):
         result = self.cli(*args, "--json", env=env)
         self.assertEqual(result.returncode, code, result.stderr or result.stdout)
