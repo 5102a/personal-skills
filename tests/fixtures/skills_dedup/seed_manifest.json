@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "sensitive_markers": [],
+  "candidates": [
+    {
+      "id": "seed-release-notes",
+      "name": "release-notes-writer",
+      "scope": {
+        "conditions": ["整理版本发布说明"],
+        "projects": ["project-alpha"],
+        "roles": ["maintainer"]
+      },
+      "triggers": ["需要整理版本发布说明", "发布前汇总变更"],
+      "behavior": ["按分类汇总变更并输出发布说明"],
+      "steps": ["收集已合并变更", "按类别归类", "生成发布说明草稿"],
+      "dependencies": ["git"],
+      "examples": [
+        {"id": "example-release-1", "ref": "synthetic/old-example/release-1"}
+      ],
+      "source": {
+        "agent": "agent-alpha",
+        "project": "project-alpha",
+        "kind": "existing_skill"
+      }
+    },
+    {
+      "id": "seed-log-analyzer",
+      "name": "log-analyzer",
+      "scope": {
+        "conditions": ["离线日志文件排查"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["排查离线日志文件"],
+      "behavior": ["从离线日志中定位首个错误"],
+      "steps": ["读取日志文件", "定位首个错误", "输出排查摘要"],
+      "dependencies": ["python"],
+      "examples": [
+        {"id": "example-log-offline-1", "ref": "synthetic/old-example/log-offline-1"}
+      ],
+      "source": {
+        "agent": "agent-alpha",
+        "project": "project-alpha",
+        "kind": "existing_skill"
+      }
+    },
+    {
+      "id": "seed-browser-profile",
+      "name": "browser-profile-checker",
+      "scope": {
+        "conditions": ["核验浏览器隔离配置"],
+        "projects": [],
+        "roles": ["qa"]
+      },
+      "triggers": ["核验浏览器 Profile 隔离"],
+      "behavior": ["检查指定 Profile 目录的配置一致性"],
+      "steps": ["读取 Profile 配置", "对比期望字段", "输出差异清单"],
+      "dependencies": ["python", "browser-profile-config"],
+      "examples": [
+        {"id": "example-browser-1", "ref": "synthetic/old-example/browser-1"}
+      ],
+      "source": {
+        "agent": "agent-alpha",
+        "project": "project-alpha",
+        "kind": "existing_skill"
+      }
+    }
+  ]
+}

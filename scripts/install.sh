@@ -14,7 +14,37 @@ set -euo pipefail
 #   ./scripts/install.sh requirements-clarifier complexity-reviewer                   # filter by skill names
 #   ./scripts/install.sh --strict                             # fail on unknown skills, conflicts, or drift
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+_normalize_posix_path() {
+  local p="${1//\\//}" result="" segment
+  if [[ "$p" =~ ^([A-Za-z]):/(.*)$ ]]; then
+    p="/${BASH_REMATCH[1],,}/${BASH_REMATCH[2]}"
+  fi
+  while [[ -n "$p" ]]; do
+    segment="${p%%/*}"
+    if [[ "$segment" == "$p" ]]; then
+      p=""
+    else
+      p="${p#*/}"
+    fi
+    case "$segment" in
+      ''|.) ;;
+      ..) result="${result%/*}" ;;
+      *) result="$result/$segment" ;;
+    esac
+  done
+  NORMALIZED_PATH="${result:-/}"
+}
+_INSTALL_SOURCE="${BASH_SOURCE[0]}"
+case "$_INSTALL_SOURCE" in
+  /*|[A-Za-z]:/*|*\\*) _INSTALL_SOURCE_PATH="$_INSTALL_SOURCE" ;;
+  *) _INSTALL_SOURCE_PATH="$PWD/$_INSTALL_SOURCE" ;;
+esac
+_normalize_posix_path "$_INSTALL_SOURCE_PATH"
+_INSTALL_SOURCE_DIR="${NORMALIZED_PATH%/*}"
+REPO_ROOT="${_INSTALL_SOURCE_DIR%/*}"
+if [[ -z "$REPO_ROOT" ]]; then
+  REPO_ROOT="/"
+fi
 SKILLS_DIR="$REPO_ROOT/skills"
 TARGETS="agents"
 CATEGORIES=""
@@ -181,10 +211,10 @@ IFS=',' read -ra TARGET_LIST <<< "$TARGETS"
 
 resolve_target_dir() {
   case "$1" in
-    agents) echo "$HOME/.agents/skills" ;;
-    claude) echo "$HOME/.claude/skills" ;;
-    codex)  echo "$HOME/.codex/skills" ;;
-    trae)   echo "$HOME/.trae/skills" ;;
+    agents) TARGET_DIR="$HOME/.agents/skills" ;;
+    claude) TARGET_DIR="$HOME/.claude/skills" ;;
+    codex)  TARGET_DIR="$HOME/.codex/skills" ;;
+    trae)   TARGET_DIR="$HOME/.trae/skills" ;;
     *)
       echo "Unknown target: $1 (expected: agents, claude, codex, trae)" >&2
       exit 1
@@ -207,8 +237,8 @@ if [[ -z "$TARGETS" || "$TARGETS" == ,* || "$TARGETS" == *, || "$TARGETS" == *,,
 fi
 DESTINATIONS=()
 for target in "${TARGET_LIST[@]}"; do
-  directory="$(resolve_target_dir "$target")"
-  DESTINATIONS+=("$directory")
+  resolve_target_dir "$target"
+  DESTINATIONS+=("$TARGET_DIR")
 done
 
 # Git Bash's default ln can copy the source when it cannot create a symlink.
@@ -231,19 +261,29 @@ read_managed_source() {
 }
 
 can_create_symlinks() {
-  local probe_root probe_dir probe_src probe_link link_target
-  probe_root="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
-  probe_dir="$(mktemp -d "$probe_root/skill-install-probe.XXXXXXXX")" || return 1
-  probe_src="$probe_dir/src"
-  probe_link="$probe_dir/link"
-  mkdir -p "$probe_src"
-  if ln -sn "$probe_src" "$probe_link" >/dev/null 2>&1 && [[ -L "$probe_link" ]]; then
-    link_target="$(readlink "$probe_link" || true)"
-    rm -rf -- "$probe_dir"
-    [[ "$link_target" == "$probe_src" ]]
-    return $?
+  local previous_pwd="$PWD" probe_root probe_link link_target attempt=0
+  if ! cd -P "${TMPDIR:-/tmp}" 2>/dev/null; then
+    return 1
   fi
-  rm -rf -- "$probe_dir"
+  probe_root="$PWD"
+  cd "$previous_pwd" || return 1
+  while (( attempt < 16 )); do
+    attempt=$((attempt + 1))
+    probe_link="$probe_root/skill-install-probe.$$.$attempt"
+    if [[ -e "$probe_link" || -L "$probe_link" ]]; then
+      continue
+    fi
+    if ln -sn "$probe_root" "$probe_link" >/dev/null 2>&1 && [[ -L "$probe_link" ]]; then
+      link_target="$(readlink "$probe_link" || true)"
+      rm -f -- "$probe_link" 2>/dev/null || true
+      if [[ "$link_target" == "$probe_root" ]]; then
+        return 0
+      fi
+      return 1
+    fi
+    rm -f -- "$probe_link" 2>/dev/null || true
+    return 1
+  done
   return 1
 }
 
@@ -300,6 +340,7 @@ copy_matches_source() {
 # Prints: absent, installed_symlink, installed_copy,
 #         drift_mode_symlink, drift_mode_copy, drift_copy,
 #         conflict_symlink, conflict_copy, conflict_unmanaged
+INSTALL_STATE=""
 installed_state() {
   local src="$1"
   local dest="$2"
@@ -308,11 +349,11 @@ installed_state() {
     local prev_target
     prev_target="$(readlink "$dest" || true)"
     if [[ "$prev_target" != "$src" ]]; then
-      printf '%s\n' "conflict_symlink"
+      INSTALL_STATE="conflict_symlink"
     elif [[ "$expected_mode" == "symlink" ]]; then
-      printf '%s\n' "installed_symlink"
+      INSTALL_STATE="installed_symlink"
     else
-      printf '%s\n' "drift_mode_symlink"
+      INSTALL_STATE="drift_mode_symlink"
     fi
     return 0
   fi
@@ -320,24 +361,24 @@ installed_state() {
     local prev_source
     if prev_source="$(read_managed_source "$dest")"; then
       if [[ "$prev_source" != "$src" ]]; then
-        printf '%s\n' "conflict_copy"
+        INSTALL_STATE="conflict_copy"
       elif [[ "$expected_mode" != "copy" ]]; then
-        printf '%s\n' "drift_mode_copy"
+        INSTALL_STATE="drift_mode_copy"
       elif copy_matches_source "$src" "$dest"; then
-        printf '%s\n' "installed_copy"
+        INSTALL_STATE="installed_copy"
       else
-        printf '%s\n' "drift_copy"
+        INSTALL_STATE="drift_copy"
       fi
     else
-      printf '%s\n' "conflict_unmanaged"
+      INSTALL_STATE="conflict_unmanaged"
     fi
     return 0
   fi
-  printf '%s\n' "absent"
+  INSTALL_STATE="absent"
 }
 
 # Read-only state check for an uninstall destination.
-# Prints: absent, owned_symlink, owned_copy,
+# Sets INSTALL_STATE to absent, owned_symlink, owned_copy,
 #         conflict_symlink, conflict_copy, conflict_unmanaged
 uninstall_state() {
   local expected_src="$1"
@@ -346,9 +387,9 @@ uninstall_state() {
     local current_target
     current_target="$(readlink "$dest" || true)"
     if [[ "$current_target" == "$expected_src" ]]; then
-      printf '%s\n' "owned_symlink"
+      INSTALL_STATE="owned_symlink"
     else
-      printf '%s\n' "conflict_symlink"
+      INSTALL_STATE="conflict_symlink"
     fi
     return 0
   fi
@@ -356,16 +397,16 @@ uninstall_state() {
     local current_source
     if current_source="$(read_managed_source "$dest")"; then
       if [[ "$current_source" == "$expected_src" ]]; then
-        printf '%s\n' "owned_copy"
+        INSTALL_STATE="owned_copy"
       else
-        printf '%s\n' "conflict_copy"
+        INSTALL_STATE="conflict_copy"
       fi
     else
-      printf '%s\n' "conflict_unmanaged"
+      INSTALL_STATE="conflict_unmanaged"
     fi
     return 0
   fi
-  printf '%s\n' "absent"
+  INSTALL_STATE="absent"
 }
 
 report_install_state() {
@@ -700,7 +741,8 @@ run_strict_preflight() {
           sname="${item#*/}"
           src="$SKILLS_DIR/$item"
           dest="$dest_root/$sname"
-          state="$(uninstall_state "$src" "$dest")"
+          uninstall_state "$src" "$dest"
+          state="$INSTALL_STATE"
           case "$state" in
             conflict_*)
               report_uninstall_state "$state" "$dest"
@@ -722,7 +764,8 @@ run_strict_preflight() {
         sname="${item#*/}"
         src="$SKILLS_DIR/$item"
         dest="$dest_root/$sname"
-        state="$(installed_state "$src" "$dest" "$EFFECTIVE_MODE")"
+        installed_state "$src" "$dest" "$EFFECTIVE_MODE"
+        state="$INSTALL_STATE"
         case "$state" in
           conflict_*|drift_*)
             report_install_state "$state" "$src" "$dest"
@@ -739,9 +782,45 @@ run_strict_preflight() {
 }
 
 EFFECTIVE_MODE="$MODE"
+MODE_PENDING_AUTO_DRY=0
+ensure_effective_mode() {
+  if [[ "$MODE_PENDING_AUTO_DRY" -eq 1 ]]; then
+    MODE_PENDING_AUTO_DRY=0
+    if can_create_symlinks; then
+      EFFECTIVE_MODE="symlink"
+    else
+      EFFECTIVE_MODE="copy"
+      echo "[fallback] Symlinks unavailable; using managed copy mode." >&2
+    fi
+  fi
+}
+preview_has_existing_destinations() {
+  local dest_root item sname dest
+  for dest_root in "${DESTINATIONS[@]}"; do
+    if [[ ! -d "$dest_root" || -L "$dest_root" ]]; then
+      continue
+    fi
+    for item in "${MATCHED[@]}"; do
+      sname="${item#*/}"
+      dest="$dest_root/$sname"
+      if [[ -L "$dest" || -e "$dest" ]]; then
+        return 0
+      fi
+    done
+  done
+  return 1
+}
 if [[ "$UNINSTALL" -eq 0 ]]; then
   if [[ "$MODE" == "auto" ]]; then
-    if can_create_symlinks; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      # Preview does not test symlink permissions unless an existing
+      # destination needs state classification.
+      MODE_PENDING_AUTO_DRY=1
+      EFFECTIVE_MODE="symlink"
+      if preview_has_existing_destinations; then
+        ensure_effective_mode
+      fi
+    elif can_create_symlinks; then
       EFFECTIVE_MODE="symlink"
     else
       EFFECTIVE_MODE="copy"
@@ -779,7 +858,8 @@ for dest_root in "${DESTINATIONS[@]}"; do
       sname="${item#*/}"
       dest="$dest_root/$sname"
       expected_src="$SKILLS_DIR/$item"
-      state="$(uninstall_state "$expected_src" "$dest")"
+      uninstall_state "$expected_src" "$dest"
+      state="$INSTALL_STATE"
       case "$state" in
         owned_symlink)
           current_target="$(readlink "$dest" || true)"
@@ -821,7 +901,8 @@ for dest_root in "${DESTINATIONS[@]}"; do
     sname="${item#*/}"
     src="$SKILLS_DIR/$item"
     dest="$dest_root/$sname"
-    state="$(installed_state "$src" "$dest" "$EFFECTIVE_MODE")"
+    installed_state "$src" "$dest" "$EFFECTIVE_MODE"
+    state="$INSTALL_STATE"
     if [[ "$state" != "absent" ]]; then
       report_install_state "$state" "$src" "$dest"
       continue

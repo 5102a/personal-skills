@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "candidates": [
+    {
+      "id": "cand-bad-name",
+      "name": "Bad_Name",
+      "scope": {"conditions": ["合成条件"], "projects": [], "roles": []},
+      "triggers": ["合成触发"],
+      "behavior": ["合成行为"],
+      "steps": ["合成步骤"],
+      "dependencies": [],
+      "examples": []
+    }
+  ]
+}

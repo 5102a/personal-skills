@@ -70,6 +70,8 @@ The installer maps `agents`, `claude`, `codex`, and `trae` to `~/.agents/skills`
 
 For a managed update, pin the reviewed commit and verify the whole package. In a fresh session, check the active path, then test an explicit request and an unnamed request separately. Keep the previous copy outside the scan path until the new one works. [Upgrade and verification (Chinese)](docs/install.md#验收一次升级)
 
+For repeatable connect, role isolation, offline catch-up, conflict recovery and retirement, use the project CLI in [connect and sync (Chinese)](docs/connect-sync.md).
+
 ## Choose a workflow
 
 | Task | Start with | When to switch |
@@ -188,13 +190,25 @@ personal-skills/
 │   ├── install.md                # Pinned installs and recovery
 │   ├── admission-gate.md         # Admission requirements
 │   ├── control-partition.md      # Protected paths and risk levels
-│   └── skill-evals.md            # Behavioral evaluation
+│   ├── connect-sync.md           # Connect, sync and status CLI
+│   ├── skill-evals.md            # Behavioral evaluation
+│   ├── skills-dedup.md           # Offline ADMIT-02 dedup and reuse kernel
+│   ├── skills-learn.md           # Offline experience admission kernel
+│   ├── skills-lifecycle.md       # Offline lifecycle governance kernel
+│   ├── skills-token-budget.md    # Skill token budget measurements and thresholds
+│   └── skills-routing.md         # Routing snapshots, blind scoring and fault localization
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
+│   ├── skills_routing.py         # Offline routing snapshots, scoring and fault localization
 │   ├── skill_profiles.py         # Profiles and installation checks
 │   ├── benchmark.py              # Paired CLI benchmarks
+│   ├── skills_dedup.py           # Offline ADMIT-02 dedup and reuse kernel
+│   ├── skills_lifecycle.py       # Offline lifecycle governance CLI
 │   ├── gate.py                   # Skill quality checks
 │   ├── meta_gate.py              # PR governance checks
+│   ├── skills_cli.py             # Project connect, sync and status CLI
+│   ├── skills_learn.py           # Offline experience capture, routing and admission
+│   ├── skills_token_budget.py    # Read-only token budget measurements (KR2.2)
 │   └── install.sh                # Link all skills, a category, or a selection
 ├── tests/                       # Gate and installer regression tests
 ├── .github/workflows/
@@ -221,14 +235,21 @@ The strict gate checks structure, sensitive patterns, script syntax, CLI smoke t
 
 For private patterns, add one regular expression per line to the ignored file `.gate-denylist.local.txt` at the repository root. The gate reads it locally.
 
+The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scripts/skills_learn.py`) covers synthetic capture, deduplication, general/project routing, handoff, five-criterion admission, marker redaction and export scanning. Run its regression tests with `python -B -m unittest discover -s tests -p 'test_skills_learn.py'`. It reads only explicit manifests and never scans real sessions, clients or installations; real-session acceptance remains open.
+
 ## Evaluate behavior
 
 [Evaluation and benchmarks (Chinese)](docs/skill-evals.md) cover blind selection, comparisons without a skill and with two versions, and paired CLI runs. Test in isolation. Score selection, observed loading, and actual behavior separately. Mark unobserved results as unknown.
+
+[Routing snapshots and fault localization (Chinese)](docs/skills-routing.md) describes the offline snapshot manifest, fail-closed blind scoring thresholds, LOOP-01 fault classes and the idempotent false-trigger regression ledger.
 
 - Use `list_active_sessions.sh --read-only` to inspect sessions without reclaiming expired entries.
 - Use `bucket.py REPO` for read-only classification. Uncertain paths remain pending review.
 - Use `--summary` with the screenshot comparator for a short result and full report fingerprint. The tool still writes the full set of artifacts.
 - For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
+- Use `scripts/skills_dedup.py` offline on synthetic manifests for synonym merge, same-name scope separation and existing-step extension; see [dedup and reuse (Chinese)](docs/skills-dedup.md).
+- [Lifecycle governance (Chinese)](docs/skills-lifecycle.md) covers offline candidate regression blocking, isolated comparisons, distribution status, recurrence handling, and retirement decisions with synthetic data.
+- [Skill token budget (Chinese)](docs/skills-token-budget.md) measures resident descriptions, SKILL.md and references with pinned offline tiktoken encodings; `--check` enforces the primary `o200k_base` resident limit and reports `cl100k_base` beside it without mixing encodings.
 
 ## Platform notes
 

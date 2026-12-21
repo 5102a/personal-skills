@@ -1,0 +1,26 @@
+{
+  "excerpt_id": "routing-general-1",
+  "records": [
+    {
+      "occurrences": 1,
+      "problem": "定时任务重跑前先读取已完成标记",
+      "use_when": [
+        "批处理任务可能中途中断后再次执行"
+      ],
+      "avoid_when": [
+        "任务无状态且重复执行无副作用"
+      ],
+      "steps": [
+        "读取已完成标记文件",
+        "只处理未完成条目",
+        "完成后原子更新标记文件"
+      ],
+      "expected_result": "中断后重跑不会重复处理已完成条目",
+      "verification": {
+        "method": "合成任务写入计数日志，模拟中断后重跑核对计数不变",
+        "sample": "synthetic-example-batch-1",
+        "authorized": true
+      }
+    }
+  ]
+}

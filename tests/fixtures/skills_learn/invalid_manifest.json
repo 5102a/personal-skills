@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "invalid-source",
+      "kind": "retrospective",
+      "authorized": true,
+      "file": "invalid_records.json"
+    }
+  ]
+}

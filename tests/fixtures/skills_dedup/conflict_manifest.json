@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "sensitive_markers": [],
+  "candidates": [
+    {
+      "id": "cand-log-analyzer-conflict",
+      "name": "log-analyzer",
+      "scope": {
+        "conditions": ["离线日志文件排查"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["排查离线日志文件"],
+      "behavior": ["统计离线日志中的错误码分布"],
+      "steps": ["读取日志文件", "统计错误码分布", "输出统计报告"],
+      "dependencies": ["python"],
+      "examples": [
+        {"id": "example-log-conflict-1", "ref": "synthetic/new-example/log-conflict-1"}
+      ],
+      "source": {
+        "agent": "agent-gamma",
+        "project": "project-gamma",
+        "kind": "agent_session"
+      }
+    }
+  ]
+}

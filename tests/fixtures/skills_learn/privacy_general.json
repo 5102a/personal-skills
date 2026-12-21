@@ -1,0 +1,28 @@
+{
+  "excerpt_id": "privacy-general-1",
+  "records": [
+    {
+      "occurrences": 4,
+      "problem": "使用 SYNTH-MARK-ALPHA-7f3a 标记的合成客户端连接前先核对幂等键",
+      "use_when": [
+        "合成客户端请求超时且可能与 project-alpha 专用端点的重试混淆"
+      ],
+      "avoid_when": [
+        "只读查询"
+      ],
+      "steps": [
+        "先读取 SYNTH-MARK-ALPHA-7f3a 对应的合成幂等键",
+        "在 project-alpha 专用端点确认未生效后再用同一幂等键重试"
+      ],
+      "expected_result": "合成端点只接收一次请求且 project-alpha-node-7f3a 参数不泄漏",
+      "verification": {
+        "method": "合成接收端核对请求次数与脱敏输出",
+        "sample": "synthetic-example-privacy-1",
+        "authorized": true
+      },
+      "attachments": [
+        "附件包含 SYNTH-MARK-ALPHA-7f3a 与 project-alpha-node-7f3a 时必须替换为占位符"
+      ]
+    }
+  ]
+}

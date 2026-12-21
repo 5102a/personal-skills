@@ -70,6 +70,8 @@ python -I -B "$dest/scripts/assess.py" .
 
 更新受管副本时先固定已审阅的提交，核对完整目录。在新会话确认启用路径，分别验证点名请求和未点名请求。旧副本留在扫描范围外，验收后再处理。[升级验收步骤](docs/install.md#验收一次升级)
 
+接入、角色隔离、离线对齐、冲突续接与退役可使用项目自带命令，详见[接入与同步命令](docs/connect-sync.md)。
+
 ## 按任务选择
 
 | 当前任务 | 从这里开始 | 何时换入口 |
@@ -188,13 +190,25 @@ personal-skills/
 │   ├── install.md                # 固定版本、跨机安装与恢复
 │   ├── admission-gate.md         # 分类与准入规范
 │   ├── control-partition.md      # 治理边界与风险分级
-│   └── skill-evals.md            # 代表性 Skill 行为评测
+│   ├── connect-sync.md           # 接入、同步与状态命令
+│   ├── skill-evals.md            # 代表性 Skill 行为评测
+│   ├── skills-dedup.md           # 查重、合并与复用离线内核
+│   ├── skills-learn.md           # 体验采集、分流与准入离线内核
+│   ├── skills-lifecycle.md       # 离线 Skill 生命周期治理内核
+│   ├── skills-token-budget.md    # Skill Token 预算口径、基线与阈值
+│   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
+│   ├── skills_routing.py         # 离线选路快照、盲评评分与遗漏定位
 │   ├── skill_profiles.py         # 分组清单与安装范围核验
 │   ├── benchmark.py              # 两个本地快照的成对 CLI 对照
+│   ├── skills_dedup.py           # ADMIT-02 查重、合并与更新离线内核
+│   ├── skills_lifecycle.py       # 离线生命周期治理 CLI
 │   ├── gate.py                   # Skill 准入门禁（结构、脱耦、可执行）
 │   ├── meta_gate.py              # PR 治理边界检查
+│   ├── skills_cli.py             # 项目内接入、同步与状态 CLI
+│   ├── skills_learn.py           # 体验采集、分流、准入与导出扫描
+│   ├── skills_token_budget.py    # 只读 Skill Token 预算测量（KR2.2）
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
 ├── tests/                       # 门禁与安装器回归测试
 ├── .github/workflows/
@@ -223,14 +237,21 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 
 如需在本地额外拦截专有敏感词（不暴露到远程仓库），可在仓库根目录创建 `.gate-denylist.local.txt`（已加入 `.gitignore`，每行一条正则），`gate.py` 会自动加载校验。
 
+离线[体验采集与准入内核](docs/skills-learn.md)（`scripts/skills_learn.py`）覆盖合成样例的采集、去重、通用/项目分流、待移交、五项准入、敏感标记脱敏与导出扫描。回归测试命令：`python -B -m unittest discover -s tests -p 'test_skills_learn.py'`。它只读取显式 manifest，不扫描真实会话、客户端或安装目录；真实会话验收仍待完成。
+
 ## 验证实际收益
 
 [行为评测与基准](docs/skill-evals.md)给出离线盲评、三组对照和完整 CLI 复测方法。在隔离环境中分别验证选路、实际加载和执行行为。无法观测的项目记未知。
+
+[选路快照与遗漏定位](docs/skills-routing.md)说明离线题包快照、fail-closed 盲评阈值、LOOP-01 六类故障归因与幂等近邻误触发回归台账。
 
 - 只查看会话时，使用 `list_active_sessions.sh --read-only` 避免自动回收过期记录。
 - 只读分桶使用 `bucket.py REPO`，未明确的路径留在待审桶。
 - 截图工具添加 `--summary` 即可返回简短回执和完整报告指纹，仍生成全套磁盘产物。
 - 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
+- 使用 `scripts/skills_dedup.py` 在合成清单上离线完成同义合并、同名异义区分与已有步骤扩充，见[查重与复用](docs/skills-dedup.md)。
+- [Skill 生命周期治理](docs/skills-lifecycle.md)覆盖候选回归拦截、隔离对比、分发状态、复发纠正与合并/退役决策，使用离线合成数据。
+- [Skill Token 预算测量](docs/skills-token-budget.md)（`scripts/skills_token_budget.py`）用固定离线 `tiktoken` 口径统计常驻 description、SKILL.md 与 references；`--check` 只按主口径 `o200k_base` 判定常驻上限，`cl100k_base` 作为附注并列报告，不混用口径。
 
 ## 平台支持矩阵
 

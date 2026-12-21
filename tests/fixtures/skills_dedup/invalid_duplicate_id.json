@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "candidates": [
+    {
+      "id": "cand-duplicate",
+      "name": "duplicate-one",
+      "scope": {"conditions": ["合成条件"], "projects": [], "roles": []},
+      "triggers": ["合成触发"],
+      "behavior": ["合成行为"],
+      "steps": ["合成步骤"],
+      "dependencies": [],
+      "examples": []
+    },
+    {
+      "id": "cand-duplicate",
+      "name": "duplicate-two",
+      "scope": {"conditions": ["合成条件"], "projects": [], "roles": []},
+      "triggers": ["合成触发二"],
+      "behavior": ["合成行为二"],
+      "steps": ["合成步骤二"],
+      "dependencies": [],
+      "examples": []
+    }
+  ]
+}

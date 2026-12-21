@@ -1,0 +1,25 @@
+{
+  "excerpt_id": "admission-alpha-1",
+  "records": [
+    {
+      "occurrences": 1,
+      "problem": "断线后重试前先核对已执行结果",
+      "use_when": [
+        "请求可能已送达但响应丢失"
+      ],
+      "avoid_when": [
+        "只读请求或服务端已明确失败"
+      ],
+      "steps": [
+        "按请求幂等键查询结果",
+        "未执行才用同一幂等键重试"
+      ],
+      "expected_result": "同一操作只执行一次",
+      "verification": {
+        "method": "合成接收端记录执行次数，模拟断线重试只落一次",
+        "sample": "synthetic-example-admit-1",
+        "authorized": true
+      }
+    }
+  ]
+}

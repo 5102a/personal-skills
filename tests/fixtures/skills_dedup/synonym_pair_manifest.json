@@ -1,0 +1,48 @@
+{
+  "schema": 1,
+  "sensitive_markers": [],
+  "candidates": [
+    {
+      "id": "cand-alpha-one",
+      "name": "synthetic-alpha-one",
+      "scope": {
+        "conditions": ["合成同义场景"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["合成同义触发"],
+      "behavior": ["合成同义行为"],
+      "steps": ["合成同义步骤一", "合成同义步骤二"],
+      "dependencies": ["dep-a"],
+      "examples": [
+        {"id": "example-alpha-1", "ref": "synthetic/new-example/alpha-1"}
+      ],
+      "source": {
+        "agent": "agent-alpha",
+        "project": "project-alpha",
+        "kind": "agent_session"
+      }
+    },
+    {
+      "id": "cand-alpha-two",
+      "name": "synthetic-alpha-two",
+      "scope": {
+        "conditions": ["合成同义场景"],
+        "projects": [],
+        "roles": []
+      },
+      "triggers": ["合成同义触发"],
+      "behavior": ["合成同义行为"],
+      "steps": ["合成同义步骤一", "合成同义步骤二"],
+      "dependencies": ["dep-b"],
+      "examples": [
+        {"id": "example-alpha-2", "ref": "synthetic/new-example/alpha-2"}
+      ],
+      "source": {
+        "agent": "agent-beta",
+        "project": "project-beta",
+        "kind": "agent_session"
+      }
+    }
+  ]
+}
