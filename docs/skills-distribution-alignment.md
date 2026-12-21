@@ -27,7 +27,7 @@
 ```
 
 - 4 个 required 技能固定为 `session-coordinator`、`engineering-controls-auditor`、`quality-assurance-coordinator`、`skill-evaluator`。
-- `guide` 必须存在且引用 `.harness/skills.json`；`check` 必须指向项目内实际存在的校验入口。
+- `guide` 与 `check` 都必须指向项目内实际存在且非空的文件；当 `guide` 为 `AGENTS.md` 时，其内容还必须引用 `.harness/skills.json`（`scripts/skill_contracts.py` 的 `compare` 仅对该文件名强制该引用校验）。
 - 契约只记录 4 个技能的内容指纹，不记录上游提交号；提交对应关系由各项目的 PR、回执或发布记录保存。
 
 ## 当前 pin 状态（2026-12-21 只读盘点）
@@ -52,8 +52,9 @@
 python -I -B scripts/skill_contracts.py impact <project-root>
 ```
 
-- 退出码 `0` 且 `projects[].status == "aligned"` 表示该项目的 4 个 required 技能 pin 与当前本仓源一致。
-- `changed`（退出码 `1`）表示存在 `add`、`update` 或 `missing_source`；`missing_contract`、`invalid` 或源清单不可用（退出码 `2`）必须视为未对齐并拦截。
+- 退出码 `0` 且全部项目 `projects[].status == "aligned"` 表示各项目 4 个 required 技能 pin 与当前本仓源一致。
+- `changed` 表示存在 `add`、`update` 或 `missing_source`；`changed`、`missing_contract`、`invalid` 任一出现时进程退出码为 `1`（判定来源：`scripts/skill_contracts.py` 的 `main()` 对所有非 `aligned` 状态返回 `1`），均必须视为未对齐并拦截。
+- 仅参数错误或源清单不可用（如 `--manifest` 无效、无法生成干净源目录/清单）时退出码为 `2`；单项目契约缺失或格式无效属于 `projects[].status` 的 `missing_contract` / `invalid`，仍为退出码 `1`。
 - 该命令不读取或输出下游敏感内容，只比较契约数据与入口文件存在性。
 
 ### 2. 安装副本指纹（只读）
@@ -93,7 +94,7 @@ python -I -B scripts/rollback_drill.py --mode auto --json
 1. 在本仓干净提交上生成源清单并记录完整提交号：`python -I -B scripts/skill_contracts.py manifest`。
 2. 在各自仓库更新 `.harness/skills.json` 中 4 个技能指纹，保持 `schema=1`、`guide` 与 `check` 入口不变；PR/回执记录对应本仓提交号。
 3. 用本仓只读命令核对：`python -I -B scripts/skill_contracts.py impact <该仓库根>` 应返回 `aligned`（退出码 `0`）。
-4. 运行该仓库自身校验与独立复核。AVS 需由 AVS 总管决定纳入并建立 `.harness/skills.json`，在此之前保持 `missing_contract` 状态。
+4. 运行该仓库自身校验与独立复核。AVS 由 AVS 总管负责建立 `.harness/skills.json`；建立前保持 `missing_contract`。
 
 ## 诚实边界与残余缺口
 
