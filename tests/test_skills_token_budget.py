@@ -1,0 +1,518 @@
+#!/usr/bin/env python3
+"""Deterministic offline tests for scripts/skills_token_budget.py.
+
+Logic tests use a synthetic skill tree with injected fake encoders so they do
+not depend on repository skill content or on tiktoken. CLI tests that need the
+real tokenizer run against the repository and fail closed when the pinned
+encoder or its local cache is unavailable; a read-only smoke assertion replays
+the recorded 2026-12-21 KR2.2 baseline numbers on the real catalog.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+SCRIPT = SCRIPTS / "skills_token_budget.py"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import skills_token_budget as budget
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+CACHE_FILES = {
+    "o200k_base": "fb374d419588a4632f3f557e76b4b70aebbca790",
+    "cl100k_base": "9b5ad71b2ce5302211f9c61530b329a4922fc6a4",
+}
+ALPHA_DESC = "Alpha 技能描述"
+BETA_DESC = "Beta description"
+ALPHA_BODY = (
+    "# Alpha\n\nRead [a](references/a.md) and `references/b.md`.\n"
+    "Link to [tool](scripts/tool.py).\n\n"
+    "```md\n[hidden](references/hidden.md)\n```\n"
+)
+BETA_BODY = "# Beta\n\nNo references here.\n"
+WRAPPER = (
+    "import sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "import skills_token_budget as module\n"
+    "class FakeEncoder:\n"
+    "    def __init__(self, factor):\n"
+    "        self.factor = factor\n"
+    "    def encode(self, text, disallowed_special=()):\n"
+    "        if disallowed_special != ():\n"
+    "            raise AssertionError('disallowed_special must be ()')\n"
+    "        return [0] * (len(text) * self.factor)\n"
+    "def fake_load():\n"
+    "    encoders = {'o200k_base': FakeEncoder(1), 'cl100k_base': FakeEncoder(2)}\n"
+    "    meta = {'library': 'fake', 'version': 'test', 'encodings': {}}\n"
+    "    return encoders, meta\n"
+    "module.load_encoders = fake_load\n"
+    "raise SystemExit(module.main(sys.argv[2:]))\n"
+)
+
+
+def child_env(**overrides):
+    env = os.environ.copy()
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    env.update(overrides)
+    return env
+
+
+class FakeEncoder:
+    def __init__(self, factor):
+        self.factor = factor
+        self.calls = 0
+
+    def encode(self, text, disallowed_special=()):
+        if disallowed_special != ():
+            raise AssertionError("token counting must pass disallowed_special=()")
+        self.calls += 1
+        return [0] * (len(text) * self.factor)
+
+
+def fake_encoders():
+    encoders = {"o200k_base": FakeEncoder(1), "cl100k_base": FakeEncoder(2)}
+    meta = {
+        "library": "fake",
+        "version": "test",
+        "encodings": {
+            "o200k_base": {"role": "primary"},
+            "cl100k_base": {"role": "annotation"},
+        },
+    }
+    return encoders, meta
+
+
+def write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def skill_text(name, description, body=""):
+    quoted = json.dumps(description, ensure_ascii=False)
+    return f"---\nname: {name}\ndescription: {quoted}\n---\n{body}"
+
+
+def build_fixture_repo(root):
+    repo = Path(root)
+    alpha_dir = repo / "skills/engineering/alpha"
+    write_text(alpha_dir / "SKILL.md", skill_text("alpha", ALPHA_DESC, ALPHA_BODY))
+    alpha_text = (alpha_dir / "SKILL.md").read_text(encoding="utf-8")
+    alpha_refs = {
+        "references/a.md": "See [c](c.md)\n",
+        "references/b.md": "B body\n",
+        "references/c.md": "C body\n",
+        "references/orphan.md": "Orphan body\n",
+        "references/hidden.md": "Hidden body\n",
+        "references/notes.txt": "not markdown\n",
+        "scripts/tool.py": "print('tool')\n",
+    }
+    for rel, content in alpha_refs.items():
+        write_text(alpha_dir / rel, content)
+    beta_dir = repo / "skills/writing/beta"
+    write_text(beta_dir / "SKILL.md", skill_text("beta", BETA_DESC, BETA_BODY))
+    beta_text = (beta_dir / "SKILL.md").read_text(encoding="utf-8")
+    write_text(beta_dir / "assets/blob.txt", "asset data\n")
+    return repo, alpha_text, beta_text
+
+
+def run_cli(*args, env=None):
+    command = [sys.executable, "-B", str(SCRIPT), *[str(arg) for arg in args]]
+    return subprocess.run(
+        command,
+        cwd=str(ROOT),
+        capture_output=True,
+        creationflags=NO_WINDOW,
+        env=env,
+        timeout=120,
+    )
+
+
+def run_wrapper(*args, env=None):
+    command = [sys.executable, "-B", "-c", WRAPPER, str(SCRIPTS), *[str(arg) for arg in args]]
+    return subprocess.run(
+        command,
+        cwd=str(ROOT),
+        capture_output=True,
+        creationflags=NO_WINDOW,
+        env=env,
+        timeout=60,
+    )
+
+
+class TokenBudgetTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.repo, self.alpha_text, self.beta_text = build_fixture_repo(self.tmp / "repo")
+
+    def report(self, *, max_resident=None):
+        encoders, meta = fake_encoders()
+        return budget.build_report(self.repo, encoders, meta, max_resident=max_resident)
+
+    def run_main(self, argv):
+        out = io.StringIO()
+        err = io.StringIO()
+        with patch.object(budget, "load_encoders", side_effect=fake_encoders):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = budget.main([str(arg) for arg in argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_description_and_reference_reachability(self):
+        report = self.report()
+        alpha = next(skill for skill in report["skills"] if skill["name"] == "alpha")
+        self.assertEqual(alpha["description_chars"], len(ALPHA_DESC))
+        self.assertEqual(alpha["description_tokens"], {
+            "o200k_base": len(ALPHA_DESC),
+            "cl100k_base": len(ALPHA_DESC) * 2,
+        })
+        self.assertEqual(alpha["skill_md_tokens"], {
+            "o200k_base": len(self.alpha_text),
+            "cl100k_base": len(self.alpha_text) * 2,
+        })
+        self.assertEqual(alpha["reachable_references"], [
+            "references/a.md",
+            "references/b.md",
+            "references/c.md",
+        ])
+        self.assertEqual(alpha["unreferenced_references"], [
+            "references/hidden.md",
+            "references/orphan.md",
+        ])
+        self.assertEqual([entry["path"] for entry in alpha["references"]], [
+            "references/a.md",
+            "references/b.md",
+            "references/c.md",
+            "references/hidden.md",
+            "references/orphan.md",
+        ])
+        reachable_o = sum(
+            len((self.repo / "skills/engineering/alpha" / path).read_text(encoding="utf-8"))
+            for path in alpha["reachable_references"]
+        )
+        self.assertEqual(alpha["on_demand_total"], {
+            "o200k_base": len(self.alpha_text) + reachable_o,
+            "cl100k_base": (len(self.alpha_text) + reachable_o) * 2,
+        })
+
+    def test_dual_encoding_totals_are_not_mixed(self):
+        report = self.report()
+        self.assertEqual(report["resident_description_total"], {
+            "o200k_base": len(ALPHA_DESC) + len(BETA_DESC),
+            "cl100k_base": (len(ALPHA_DESC) + len(BETA_DESC)) * 2,
+        })
+        self.assertEqual(report["totals"]["description_tokens"], report["resident_description_total"])
+        alpha_ref_total = sum(
+            len((self.repo / "skills/engineering/alpha" / rel).read_text(encoding="utf-8"))
+            for rel in ("references/a.md", "references/b.md", "references/c.md",
+                        "references/hidden.md", "references/orphan.md")
+        )
+        self.assertEqual(report["totals"]["references_tokens"], {
+            "o200k_base": alpha_ref_total,
+            "cl100k_base": alpha_ref_total * 2,
+        })
+        self.assertEqual(report["totals"]["references_files"], 5)
+        self.assertEqual(report["totals"]["skills_with_references"], 1)
+        self.assertEqual(report["totals"]["skills_without_references"], 1)
+        alpha_on_demand = report["skills"][0]["on_demand_total"]
+        self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
+            "skill": "alpha", "tokens": alpha_on_demand["o200k_base"],
+        })
+        self.assertEqual(report["max_single_skill_static"]["cl100k_base"], {
+            "skill": "alpha", "tokens": alpha_on_demand["cl100k_base"],
+        })
+        skill_md_sum = len(self.alpha_text) + len(self.beta_text)
+        self.assertEqual(report["totals"]["skill_md_tokens"], {
+            "o200k_base": skill_md_sum,
+            "cl100k_base": skill_md_sum * 2,
+        })
+        self.assertEqual(report["totals"]["skill_md_plus_all_references"], {
+            "o200k_base": skill_md_sum + alpha_ref_total,
+            "cl100k_base": (skill_md_sum + alpha_ref_total) * 2,
+        })
+
+    def test_unreferenced_references_listing(self):
+        report = self.report()
+        items = {(item["skill"], item["path"]): item["tokens"] for item in report["unreferenced_references"]}
+        self.assertEqual(items, {
+            ("alpha", "references/hidden.md"): {
+                "o200k_base": len("Hidden body\n"), "cl100k_base": len("Hidden body\n") * 2,
+            },
+            ("alpha", "references/orphan.md"): {
+                "o200k_base": len("Orphan body\n"), "cl100k_base": len("Orphan body\n") * 2,
+            },
+        })
+        self.assertEqual(report["totals"]["unreferenced_reference_count"], 2)
+
+    def test_thresholds_primary_enforced_annotation_reported_only(self):
+        encoders, meta = fake_encoders()
+        primary_total = len(ALPHA_DESC) + len(BETA_DESC)
+        passing = budget.build_report(self.repo, encoders, meta, max_resident=primary_total)
+        self.assertTrue(passing["evaluation"]["primary"]["within_threshold"])
+        self.assertTrue(passing["evaluation"]["primary"]["enforced"])
+        self.assertFalse(passing["evaluation"]["annotation"]["within_threshold"])
+        self.assertFalse(passing["evaluation"]["annotation"]["enforced"])
+        self.assertEqual(passing["evaluation"]["annotation"]["value"], primary_total * 2)
+        self.assertEqual(passing["thresholds"]["resident_description_max"], primary_total)
+        self.assertEqual(passing["thresholds"]["resident_description_max_source"], "override:--max-resident")
+        self.assertTrue(passing["evaluation"]["check_passed"])
+        failing = budget.build_report(self.repo, encoders, meta, max_resident=primary_total - 1)
+        self.assertFalse(failing["evaluation"]["primary"]["within_threshold"])
+        self.assertFalse(failing["evaluation"]["check_passed"])
+        default = budget.build_report(self.repo, encoders, meta)
+        self.assertEqual(default["thresholds"]["resident_description_max"], 718)
+        self.assertEqual(default["thresholds"]["resident_description_max_source"], "default")
+        self.assertTrue(default["evaluation"]["primary"]["within_threshold"])
+        code, _out, _err = self.run_main(["--repo", self.repo, "--json", "--check", "--max-resident", primary_total])
+        self.assertEqual(code, 0)
+        code, _out, _err = self.run_main(["--repo", self.repo, "--json", "--check", "--max-resident", primary_total - 1])
+        self.assertEqual(code, 1)
+
+    def test_json_schema_keys_and_determinism(self):
+        report = self.report()
+        self.assertEqual(set(report), {
+            "schema", "methodology", "encoder", "skills", "totals",
+            "resident_description_total", "max_single_skill_static",
+            "unreferenced_references", "thresholds", "evaluation",
+        })
+        self.assertEqual(report["schema"], 1)
+        skill_keys = {
+            "name", "category", "path", "description_tokens", "skill_md_tokens",
+            "references", "on_demand_total",
+        }
+        for skill in report["skills"]:
+            self.assertTrue(skill_keys.issubset(skill))
+            self.assertEqual(set(skill["description_tokens"]), {"o200k_base", "cl100k_base"})
+            self.assertEqual(set(skill["skill_md_tokens"]), {"o200k_base", "cl100k_base"})
+            self.assertEqual(set(skill["on_demand_total"]), {"o200k_base", "cl100k_base"})
+            for entry in skill["references"]:
+                self.assertEqual(set(entry), {"path", "tokens", "reachable"})
+                self.assertEqual(set(entry["tokens"]), {"o200k_base", "cl100k_base"})
+        self.assertEqual(report["methodology"]["primary_encoding"], "o200k_base")
+        self.assertEqual(report["methodology"]["annotation_encoding"], "cl100k_base")
+        self.assertIn("offline_requirement", report["methodology"])
+        self.assertEqual(set(report["evaluation"]), {"primary", "annotation", "check_passed"})
+        self.assertEqual(set(report["thresholds"]), {
+            "primary_encoding", "annotation_encoding", "resident_description_max",
+            "resident_description_max_source", "annotation_enforced",
+        })
+        first = json.dumps(self.report(), ensure_ascii=False, indent=2)
+        second = json.dumps(self.report(), ensure_ascii=False, indent=2)
+        self.assertEqual(first, second)
+
+    def test_cli_json_and_summary_with_fake_encoder(self):
+        code, out, err = self.run_main(["--repo", self.repo, "--json"])
+        self.assertEqual((code, err), (0, ""))
+        parsed = json.loads(out)
+        self.assertEqual(parsed["totals"]["skill_count"], 2)
+        self.assertEqual(parsed["resident_description_total"]["o200k_base"], len(ALPHA_DESC) + len(BETA_DESC))
+        code, out, err = self.run_main(["--repo", self.repo])
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("Resident description total:", out)
+        self.assertIn("Check result: PASS", out)
+        self.assertIn("alpha", out)
+        code, _out, _err = self.run_main(["--repo", self.repo, "--check"])
+        self.assertEqual(code, 0)
+
+    def test_cli_error_exit_codes_for_bad_input(self):
+        code, out, err = self.run_main(["--repo", self.tmp / "missing"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out, "")
+        self.assertIn("skills directory not found", err)
+        empty = self.tmp / "empty"
+        (empty / "skills").mkdir(parents=True)
+        code, _out, err = self.run_main(["--repo", empty])
+        self.assertEqual(code, 2)
+        self.assertIn("no skills found", err)
+        bad = self.tmp / "bad"
+        write_text(bad / "skills/engineering/gamma/SKILL.md", "# no frontmatter\n")
+        code, _out, err = self.run_main(["--repo", bad])
+        self.assertEqual(code, 2)
+        self.assertIn("missing YAML frontmatter", err)
+        mismatch = self.tmp / "mismatch"
+        write_text(mismatch / "skills/engineering/gamma/SKILL.md",
+                   skill_text("delta", "Description text long enough."))
+        code, _out, err = self.run_main(["--repo", mismatch])
+        self.assertEqual(code, 2)
+        self.assertIn("does not match directory", err)
+        duplicate = self.tmp / "duplicate"
+        write_text(duplicate / "skills/engineering/gamma/SKILL.md",
+                   skill_text("gamma", "Description text long enough."))
+        write_text(duplicate / "skills/writing/gamma/SKILL.md",
+                   skill_text("gamma", "Description text long enough."))
+        code, _out, err = self.run_main(["--repo", duplicate])
+        self.assertEqual(code, 2)
+        self.assertIn("duplicate skill name", err)
+        no_desc = self.tmp / "nodesc"
+        write_text(no_desc / "skills/engineering/gamma/SKILL.md", "---\nname: gamma\n---\nbody\n")
+        code, _out, err = self.run_main(["--repo", no_desc])
+        self.assertEqual(code, 2)
+        self.assertIn("description", err)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                self.run_main(["--repo", self.repo, "--max-resident", "-1"])
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_missing_tiktoken_and_pyyaml_fail_closed(self):
+        with patch.dict(sys.modules, {"tiktoken": None}):
+            with self.assertRaises(budget.BudgetError) as raised:
+                budget.load_encoders()
+        self.assertIn("tiktoken", str(raised.exception))
+        with patch.object(budget, "yaml", None):
+            with self.assertRaises(budget.BudgetError) as raised:
+                budget.load_encoders()
+        self.assertIn("PyYAML", str(raised.exception))
+
+    def test_cache_and_version_fail_closed_subprocess(self):
+        fake_dir = self.tmp / "fake_tiktoken"
+        fake_dir.mkdir()
+        write_text(fake_dir / "tiktoken.py", '__version__ = "9.9.9"\n')
+        res = run_cli("--json", env=child_env(PYTHONPATH=str(fake_dir), TIKTOKEN_CACHE_DIR=str(self.tmp / "cache")))
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stdout, b"")
+        err = res.stderr.decode("utf-8")
+        self.assertIn("0.14.0", err)
+        self.assertIn("9.9.9", err)
+        write_text(
+            fake_dir / "tiktoken.py",
+            '__version__ = "0.14.0"\n'
+            "def get_encoding(name):\n"
+            "    raise AssertionError('encoder must not load without a verified cache')\n",
+        )
+        empty_cache = self.tmp / "empty_cache"
+        empty_cache.mkdir()
+        res = run_cli("--json", env=child_env(PYTHONPATH=str(fake_dir), TIKTOKEN_CACHE_DIR=str(empty_cache)))
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stdout, b"")
+        self.assertIn("missing", res.stderr.decode("utf-8").lower())
+        self.assertIn("cache", res.stderr.decode("utf-8").lower())
+        bad_cache = self.tmp / "bad_cache"
+        bad_cache.mkdir()
+        for cache_name in CACHE_FILES.values():
+            write_text(bad_cache / cache_name, "corrupted encoding data")
+        res = run_cli("--json", env=child_env(PYTHONPATH=str(fake_dir), TIKTOKEN_CACHE_DIR=str(bad_cache)))
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stdout, b"")
+        self.assertIn("checksum mismatch", res.stderr.decode("utf-8").lower())
+        res = run_cli("--json", env=child_env(PYTHONPATH=str(fake_dir), TIKTOKEN_CACHE_DIR=""))
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stdout, b"")
+        self.assertIn("disabled", res.stderr.decode("utf-8").lower())
+
+    def test_utf8_output_without_pythonutf8(self):
+        repo = self.tmp / "utf8_repo"
+        description = "中文技能描述用于校验输出稳定性"
+        reference_text = "参考内容"
+        skill = repo / "skills/engineering/zh-skill"
+        write_text(skill / "SKILL.md", skill_text(
+            "zh-skill", description, "No reference link here.\n",
+        ))
+        write_text(skill / "references/用例.md", reference_text)
+        env = child_env()
+        self.assertNotIn("PYTHONUTF8", env)
+        self.assertNotIn("PYTHONIOENCODING", env)
+        res = run_wrapper("--repo", repo, "--json", env=env)
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
+        text = res.stdout.decode("utf-8", errors="strict")
+        parsed = json.loads(text)
+        entry = parsed["skills"][0]
+        self.assertEqual(entry["name"], "zh-skill")
+        self.assertEqual(entry["description_chars"], len(description))
+        self.assertEqual(entry["description_tokens"]["o200k_base"], len(description))
+        self.assertEqual(entry["references"][0]["path"], "references/用例.md")
+        self.assertEqual(entry["unreferenced_references"], ["references/用例.md"])
+        res = run_wrapper("--repo", repo, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
+        summary = res.stdout.decode("utf-8", errors="strict")
+        self.assertIn("references/用例.md", summary)
+        self.assertIn("zh-skill", summary)
+
+    def test_scan_is_read_only(self):
+        def snapshot():
+            return {
+                path.relative_to(self.repo).as_posix(): path.read_bytes()
+                for path in sorted(self.repo.rglob("*")) if path.is_file()
+            }
+        before = snapshot()
+        self.report()
+        code, _out, _err = self.run_main(["--repo", self.repo, "--json", "--check"])
+        self.assertEqual(code, 0)
+        self.assertEqual(snapshot(), before)
+
+    def test_real_repo_baseline_smoke(self):
+        res = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--json"],
+            cwd=str(ROOT),
+            capture_output=True,
+            creationflags=NO_WINDOW,
+            env=child_env(),
+            timeout=120,
+        )
+        if res.returncode == 2:
+            stderr = res.stderr.decode("utf-8", errors="strict")
+            self.assertEqual(res.stdout, b"")
+            self.assertIn("error:", stderr)
+            self.assertTrue("cache" in stderr or "tiktoken" in stderr or "PyYAML" in stderr, stderr)
+            return
+        self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
+        report = json.loads(res.stdout.decode("utf-8"))
+        self.assertEqual(report["totals"]["skill_count"], 21)
+        self.assertEqual(report["resident_description_total"], {
+            "o200k_base": 690, "cl100k_base": 894,
+        })
+        self.assertEqual(report["totals"]["skill_md_tokens"], {
+            "o200k_base": 23274, "cl100k_base": 29078,
+        })
+        self.assertEqual(report["totals"]["references_files"], 59)
+        self.assertEqual(report["totals"]["references_tokens"], {
+            "o200k_base": 79440, "cl100k_base": 100486,
+        })
+        self.assertEqual(report["totals"]["on_demand_total"], {
+            "o200k_base": 102593, "cl100k_base": 129444,
+        })
+        self.assertEqual(report["totals"]["skill_md_plus_all_references"], {
+            "o200k_base": 102714, "cl100k_base": 129564,
+        })
+        self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
+            "skill": "ui-screenshot-comparator", "tokens": 14670,
+        })
+        self.assertEqual(report["unreferenced_references"], [{
+            "skill": "custom-skill-creator",
+            "path": "references/output-format.md",
+            "tokens": {"o200k_base": 121, "cl100k_base": 120},
+        }])
+        self.assertEqual(report["evaluation"]["primary"]["value"], 690)
+        self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
+        self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
+        self.assertTrue(report["evaluation"]["primary"]["enforced"])
+        self.assertEqual(report["evaluation"]["annotation"]["value"], 894)
+        self.assertFalse(report["evaluation"]["annotation"]["enforced"])
+        check = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check"],
+            cwd=str(ROOT),
+            capture_output=True,
+            creationflags=NO_WINDOW,
+            env=child_env(),
+            timeout=120,
+        )
+        self.assertEqual(check.returncode, 0, check.stderr.decode("utf-8", "replace"))
+        self.assertIn("Check result: PASS", check.stdout.decode("utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

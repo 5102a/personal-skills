@@ -195,6 +195,7 @@ personal-skills/
 │   ├── skills-dedup.md           # 查重、合并与复用离线内核
 │   ├── skills-learn.md           # 体验采集、分流与准入离线内核
 │   ├── skills-lifecycle.md       # 离线 Skill 生命周期治理内核
+│   ├── skills-token-budget.md    # Skill Token 预算口径、基线与阈值
 │   └── skills-routing.md         # 选路快照、盲评与故障定位规则
 ├── scripts/
 │   ├── skill_eval.py             # 选路盲评、答卷校验与安装指纹检查
@@ -207,6 +208,7 @@ personal-skills/
 │   ├── meta_gate.py              # PR 治理边界检查
 │   ├── skills_cli.py             # 项目内接入、同步与状态 CLI
 │   ├── skills_learn.py           # 体验采集、分流、准入与导出扫描
+│   ├── skills_token_budget.py    # 只读 Skill Token 预算测量（KR2.2）
 │   └── install.sh                # 按全量 / 分类 / 名称一键软链安装脚本
 ├── tests/                       # 门禁与安装器回归测试
 ├── .github/workflows/
@@ -249,6 +251,7 @@ python3 -B scripts/gate.py --strict --jobs 2 --timings
 - 经授权登记的任务用 `evidence.py stats --paired-only` 对照，缺陷回放记录不充当真实任务分母。
 - 使用 `scripts/skills_dedup.py` 在合成清单上离线完成同义合并、同名异义区分与已有步骤扩充，见[查重与复用](docs/skills-dedup.md)。
 - [Skill 生命周期治理](docs/skills-lifecycle.md)覆盖候选回归拦截、隔离对比、分发状态、复发纠正与合并/退役决策，使用离线合成数据。
+- [Skill Token 预算测量](docs/skills-token-budget.md)（`scripts/skills_token_budget.py`）用固定离线 `tiktoken` 口径统计常驻 description、SKILL.md 与 references；`--check` 只按主口径 `o200k_base` 判定常驻上限，`cl100k_base` 作为附注并列报告，不混用口径。
 
 ## 平台支持矩阵
 

@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+"""Measure KR2.2 skill context token budgets read-only.
+
+The tool scans every ``skills/<category>/<skill>/SKILL.md`` entry and reports
+the resident frontmatter description, the on-demand SKILL.md and reference
+files with the pinned tiktoken encodings. ``o200k_base`` is the primary budget
+encoding and ``cl100k_base`` is reported beside it as an annotation; the two
+encodings are never mixed.
+
+Tokenizer files are loaded only from a local tiktoken cache whose size and
+SHA-256 are verified before loading. The tool never downloads encodings, never
+falls back to an estimate, and never writes to the repository. Exit codes:
+0 success (and check passed with ``--check``), 1 primary resident budget
+exceeded under ``--check``, 2 usage, tokenizer, cache or skill-tree error.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import deque
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+ROOT = Path(__file__).resolve().parents[1]
+SCHEMA = 1
+PRIMARY_ENCODING = "o200k_base"
+ANNOTATION_ENCODING = "cl100k_base"
+ENCODINGS = (PRIMARY_ENCODING, ANNOTATION_ENCODING)
+RESIDENT_DESCRIPTION_LIMIT = 718
+PINNED_TIKTOKEN_VERSION = "0.14.0"
+PINNED_CACHE = {
+    PRIMARY_ENCODING: {
+        "file": "fb374d419588a4632f3f557e76b4b70aebbca790",
+        "sha256": "446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d",
+    },
+    ANNOTATION_ENCODING: {
+        "file": "9b5ad71b2ce5302211f9c61530b329a4922fc6a4",
+        "sha256": "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7",
+    },
+}
+FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*$", re.M | re.S)
+VALIDATE_SKILL = ROOT / "skills/meta/custom-skill-creator/scripts/validate_skill.py"
+
+
+class BudgetError(Exception):
+    """Environment, tokenizer or skill-tree failure. Exit code 2."""
+
+
+def configure_standard_streams() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8", errors="strict")
+            except (AttributeError, OSError, ValueError):
+                pass
+
+
+def resolve_cache_dir() -> Path:
+    if "TIKTOKEN_CACHE_DIR" in os.environ:
+        value = os.environ["TIKTOKEN_CACHE_DIR"]
+    elif "DATA_GYM_CACHE_DIR" in os.environ:
+        value = os.environ["DATA_GYM_CACHE_DIR"]
+    else:
+        value = str(Path(tempfile.gettempdir()) / "data-gym-cache")
+    if not value:
+        raise BudgetError(
+            "tokenizer cache is disabled (cache directory variable is empty); "
+            "refusing to download encodings"
+        )
+    return Path(value)
+
+
+def verify_cache(cache_dir: Path) -> dict[str, dict[str, object]]:
+    records: dict[str, dict[str, object]] = {}
+    missing: list[str] = []
+    for encoding in ENCODINGS:
+        pinned = PINNED_CACHE[encoding]
+        cache_file = cache_dir / pinned["file"]
+        if not cache_file.is_file():
+            missing.append(f"{encoding} ({pinned['file']})")
+            continue
+        raw = cache_file.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != pinned["sha256"]:
+            raise BudgetError(
+                f"tokenizer cache checksum mismatch for {encoding}: {cache_file} has "
+                f"sha256 {digest}, expected {pinned['sha256']}; refusing to use or re-download it"
+            )
+        records[encoding] = {
+            "cache_file": pinned["file"],
+            "cache_sha256": digest,
+            "cache_bytes": len(raw),
+        }
+    if missing:
+        raise BudgetError(
+            "tokenizer cache is missing offline encoding files: "
+            + ", ".join(missing)
+            + f" in {cache_dir}; populate the cache offline before running; "
+            "this tool never downloads tokenizer files"
+        )
+    return records
+
+
+def load_encoders() -> tuple[dict[str, object], dict[str, object]]:
+    if yaml is None:
+        raise BudgetError("PyYAML is required for frontmatter parsing; install PyYAML==6.0.3")
+    try:
+        import tiktoken
+    except ImportError as exc:
+        raise BudgetError(
+            f"tiktoken {PINNED_TIKTOKEN_VERSION} is required for exact token counts; "
+            "install it and provide a local encoder cache (no estimate fallback)"
+        ) from exc
+    version = getattr(tiktoken, "__version__", "unknown")
+    if version != PINNED_TIKTOKEN_VERSION:
+        raise BudgetError(
+            f"tiktoken {PINNED_TIKTOKEN_VERSION} is required; found {version}"
+        )
+    cache_records = verify_cache(resolve_cache_dir())
+    encoders = {name: tiktoken.get_encoding(name) for name in ENCODINGS}
+    encoder_meta: dict[str, object] = {
+        "library": "tiktoken",
+        "version": version,
+        "encodings": {
+            PRIMARY_ENCODING: {"role": "primary", **cache_records[PRIMARY_ENCODING]},
+            ANNOTATION_ENCODING: {"role": "annotation", **cache_records[ANNOTATION_ENCODING]},
+        },
+    }
+    return encoders, encoder_meta
+
+
+def load_resource_links():
+    if not VALIDATE_SKILL.is_file():
+        raise BudgetError(f"link grammar helper is missing: {VALIDATE_SKILL}")
+    previous = sys.dont_write_bytecode
+    sys.dont_write_bytecode = True
+    try:
+        spec = importlib.util.spec_from_file_location("validate_skill_token_budget", VALIDATE_SKILL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.resource_links
+    except (OSError, ImportError, AttributeError) as exc:
+        raise BudgetError(f"unable to load link grammar helper {VALIDATE_SKILL}: {exc}") from exc
+    finally:
+        sys.dont_write_bytecode = previous
+
+
+def token_count(encoder, text: str) -> int:
+    return len(encoder.encode(text, disallowed_special=()))
+
+
+def read_utf8(path: Path, label: str) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise BudgetError(f"unable to read {label} as UTF-8: {exc}") from exc
+
+
+def reachable_files(skill_dir: Path, resource_links, docs: dict[str, str]) -> list[str]:
+    root = skill_dir.resolve()
+    seen = {"SKILL.md"}
+    queue = deque(["SKILL.md"])
+    while queue:
+        source = queue.popleft()
+        body = docs[source]
+        source_dir = (root / source).parent
+        for link in resource_links(body, include_inline=True):
+            try:
+                resolved = (source_dir / link).resolve()
+            except (OSError, RuntimeError, ValueError):
+                continue
+            if not resolved.is_relative_to(root) or not resolved.is_file():
+                continue
+            rel = resolved.relative_to(root).as_posix()
+            if rel in seen:
+                continue
+            seen.add(rel)
+            if rel in docs:
+                queue.append(rel)
+    return sorted(seen)
+
+
+def is_reference(rel: str) -> bool:
+    return rel.startswith("references/") and rel.endswith(".md")
+
+
+def parse_skill_metadata(skill_file: Path, text: str, name: str) -> tuple[str, dict[str, str], str]:
+    match = FRONTMATTER_RE.match(text)
+    if not match:
+        raise BudgetError(f"missing YAML frontmatter: {skill_file}")
+    try:
+        meta = yaml.safe_load(match.group(1))
+    except yaml.YAMLError as exc:
+        raise BudgetError(f"invalid YAML frontmatter in {skill_file}: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise BudgetError(f"frontmatter must be a mapping: {skill_file}")
+    declared = meta.get("name")
+    description = meta.get("description")
+    if declared != name:
+        raise BudgetError(f"frontmatter name {declared!r} does not match directory {name!r}: {skill_file}")
+    if not isinstance(description, str) or not description.strip():
+        raise BudgetError(f"frontmatter requires a non-empty string description: {skill_file}")
+    return description, {str(key): value for key, value in meta.items()}, match.group(0)
+
+
+def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resource_links) -> dict[str, object]:
+    skill_dir = skill_file.parent
+    name = skill_dir.name
+    rel_dir = skill_dir.relative_to(repo).as_posix()
+    text = read_utf8(skill_file, f"{rel_dir}/SKILL.md")
+    description, _meta, frontmatter_raw = parse_skill_metadata(skill_file, text, name)
+
+    files: dict[str, str] = {}
+    file_tokens: dict[str, dict[str, int]] = {}
+    docs: dict[str, str] = {"SKILL.md": text}
+    for path in sorted(skill_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(skill_dir).as_posix()
+        body = text if rel == "SKILL.md" else read_utf8(path, f"{rel_dir}/{rel}")
+        files[rel] = body
+        file_tokens[rel] = {enc_name: token_count(encoder, body) for enc_name, encoder in encoders.items()}
+        if is_reference(rel):
+            docs[rel] = body
+
+    reachable = reachable_files(skill_dir, resource_links, docs)
+    all_refs = sorted(rel for rel in files if is_reference(rel))
+    reachable_refs = sorted(rel for rel in reachable if is_reference(rel))
+    unreferenced_refs = sorted(set(all_refs) - set(reachable_refs))
+
+    reference_entries = [
+        {"path": rel, "tokens": file_tokens[rel], "reachable": rel in set(reachable_refs)}
+        for rel in all_refs
+    ]
+    references_tokens = {
+        enc_name: sum(file_tokens[rel][enc_name] for rel in all_refs)
+        for enc_name in ENCODINGS
+    }
+    skill_md_tokens = dict(file_tokens["SKILL.md"])
+    on_demand_total = {
+        enc_name: skill_md_tokens[enc_name]
+        + sum(file_tokens[rel][enc_name] for rel in reachable_refs)
+        for enc_name in ENCODINGS
+    }
+    directory_tokens = {
+        enc_name: sum(file_tokens[rel][enc_name] for rel in files)
+        for enc_name in ENCODINGS
+    }
+    return {
+        "name": name,
+        "category": skill_dir.relative_to(repo).parts[1],
+        "path": rel_dir,
+        "description_chars": len(description),
+        "description_utf8_bytes": len(description.encode("utf-8")),
+        "description_tokens": {
+            enc_name: token_count(encoder, description)
+            for enc_name, encoder in encoders.items()
+        },
+        "frontmatter_tokens": {
+            enc_name: token_count(encoder, frontmatter_raw)
+            for enc_name, encoder in encoders.items()
+        },
+        "skill_md_bytes": len(text.encode("utf-8")),
+        "skill_md_lines": len(text.splitlines()),
+        "skill_md_tokens": skill_md_tokens,
+        "references": reference_entries,
+        "references_tokens": references_tokens,
+        "reachable_references": reachable_refs,
+        "unreferenced_references": unreferenced_refs,
+        "on_demand_total": on_demand_total,
+        "directory_tokens": directory_tokens,
+    }
+
+
+def methodology_document() -> dict[str, object]:
+    return {
+        "name": "kr2.2-skill-token-budget",
+        "primary_encoding": PRIMARY_ENCODING,
+        "annotation_encoding": ANNOTATION_ENCODING,
+        "tokenizer": "tiktoken",
+        "pinned_tokenizer_version": PINNED_TIKTOKEN_VERSION,
+        "count_rule": (
+            "len(encoder.encode(text, disallowed_special=())) on raw UTF-8 decoded text; "
+            "no Unicode normalization, markdown rendering, chat template, system prompt or client wrapper"
+        ),
+        "resident_description": "YAML frontmatter description scalar of SKILL.md",
+        "on_demand_skill_md": "entire SKILL.md file including frontmatter",
+        "references": "references/**/*.md files under each skill",
+        "reachable_references": (
+            "references transitively reachable from SKILL.md through the repository resource-link grammar "
+            "(validate_skill.resource_links with include_inline=True)"
+        ),
+        "unreferenced_references": "references not transitively reachable from SKILL.md",
+        "on_demand_total": (
+            "SKILL.md tokens plus reachable reference tokens; a static upper-bound proxy, "
+            "not observed client loading"
+        ),
+        "resident_excludes": "system prompts, tool schemas, client wrappers, chat templates",
+        "offline_requirement": {
+            "cache_env_priority": ["TIKTOKEN_CACHE_DIR", "DATA_GYM_CACHE_DIR", "tempdir/data-gym-cache"],
+            "pinned_files": {
+                encoding: dict(spec) for encoding, spec in PINNED_CACHE.items()
+            },
+            "network_download": "forbidden; missing or mismatched cache exits 2 without loading or estimating",
+        },
+        "encoding_roles": {
+            PRIMARY_ENCODING: "primary budget metric; enforced by --check",
+            ANNOTATION_ENCODING: "annotation metric; reported alongside and never enforced",
+        },
+        "honest_boundaries": [
+            "static token estimate is not the real client injection amount",
+            "real on-demand loading rate and per-task injection volume have n=0 observations",
+        ],
+    }
+
+
+def build_report(
+    repo: Path,
+    encoders: dict[str, object],
+    encoder_meta: dict[str, object],
+    *,
+    max_resident: int | None = None,
+) -> dict[str, object]:
+    if yaml is None:
+        raise BudgetError("PyYAML is required for frontmatter parsing; install PyYAML==6.0.3")
+    for encoding in ENCODINGS:
+        if encoding not in encoders:
+            raise BudgetError(f"missing encoder for {encoding}")
+    repo = repo.resolve()
+    skills_root = repo / "skills"
+    if not skills_root.is_dir():
+        raise BudgetError(f"skills directory not found: {skills_root}")
+    skill_files = sorted(skills_root.glob("*/*/SKILL.md"))
+    if not skill_files:
+        raise BudgetError(f"no skills found under {skills_root} (expected skills/*/*/SKILL.md)")
+
+    resource_links = load_resource_links()
+    skills: list[dict[str, object]] = []
+    seen_names: dict[str, str] = {}
+    for skill_file in skill_files:
+        name = skill_file.parent.name
+        if name in seen_names:
+            raise BudgetError(
+                f"duplicate skill name {name!r}: {seen_names[name]} and {skill_file.parent.relative_to(repo).as_posix()}"
+            )
+        seen_names[name] = skill_file.parent.relative_to(repo).as_posix()
+        skills.append(scan_skill(skill_file, repo, encoders, resource_links))
+
+    def total(field: str, encoding: str) -> int:
+        return sum(skill[field][encoding] for skill in skills)
+
+    resident_total = {
+        encoding: sum(skill["description_tokens"][encoding] for skill in skills)
+        for encoding in ENCODINGS
+    }
+    skill_md_total = {encoding: total("skill_md_tokens", encoding) for encoding in ENCODINGS}
+    references_total = {encoding: total("references_tokens", encoding) for encoding in ENCODINGS}
+    on_demand_total = {encoding: total("on_demand_total", encoding) for encoding in ENCODINGS}
+    directory_total = {encoding: total("directory_tokens", encoding) for encoding in ENCODINGS}
+    frontmatter_total = {encoding: total("frontmatter_tokens", encoding) for encoding in ENCODINGS}
+    unreferenced: list[dict[str, object]] = []
+    for skill in skills:
+        for entry in skill["references"]:
+            if not entry["reachable"]:
+                unreferenced.append({
+                    "skill": skill["name"],
+                    "path": entry["path"],
+                    "tokens": dict(entry["tokens"]),
+                })
+
+    max_static: dict[str, dict[str, object]] = {}
+    for encoding in ENCODINGS:
+        best = max(skills, key=lambda skill: (skill["on_demand_total"][encoding], skill["name"]))
+        max_static[encoding] = {"skill": best["name"], "tokens": best["on_demand_total"][encoding]}
+
+    limit = RESIDENT_DESCRIPTION_LIMIT if max_resident is None else max_resident
+    limit_source = "default" if max_resident is None else "override:--max-resident"
+    primary_value = resident_total[PRIMARY_ENCODING]
+    annotation_value = resident_total[ANNOTATION_ENCODING]
+    evaluation = {
+        "primary": {
+            "encoding": PRIMARY_ENCODING,
+            "metric": "resident_description_total",
+            "value": primary_value,
+            "limit": limit,
+            "margin": limit - primary_value,
+            "within_threshold": primary_value <= limit,
+            "enforced": True,
+        },
+        "annotation": {
+            "encoding": ANNOTATION_ENCODING,
+            "metric": "resident_description_total",
+            "value": annotation_value,
+            "limit": limit,
+            "margin": limit - annotation_value,
+            "within_threshold": annotation_value <= limit,
+            "enforced": False,
+            "note": "annotation only; reported beside the primary metric and never fails --check",
+        },
+        "check_passed": primary_value <= limit,
+    }
+    totals = {
+        "skill_count": len(skills),
+        "description_chars": sum(skill["description_chars"] for skill in skills),
+        "description_utf8_bytes": sum(skill["description_utf8_bytes"] for skill in skills),
+        "description_tokens": resident_total,
+        "frontmatter_tokens": frontmatter_total,
+        "skill_md_bytes": sum(skill["skill_md_bytes"] for skill in skills),
+        "skill_md_tokens": skill_md_total,
+        "references_files": sum(len(skill["references"]) for skill in skills),
+        "references_tokens": references_total,
+        "on_demand_total": on_demand_total,
+        "skill_md_plus_all_references": {
+            encoding: skill_md_total[encoding] + references_total[encoding]
+            for encoding in ENCODINGS
+        },
+        "directory_tokens": directory_total,
+        "skills_with_references": sum(1 for skill in skills if skill["references"]),
+        "skills_without_references": sum(1 for skill in skills if not skill["references"]),
+        "unreferenced_reference_count": len(unreferenced),
+    }
+    return {
+        "schema": SCHEMA,
+        "methodology": methodology_document(),
+        "encoder": encoder_meta,
+        "skills": skills,
+        "totals": totals,
+        "resident_description_total": resident_total,
+        "max_single_skill_static": max_static,
+        "unreferenced_references": unreferenced,
+        "thresholds": {
+            "primary_encoding": PRIMARY_ENCODING,
+            "annotation_encoding": ANNOTATION_ENCODING,
+            "resident_description_max": limit,
+            "resident_description_max_source": limit_source,
+            "annotation_enforced": False,
+        },
+        "evaluation": evaluation,
+    }
+
+
+def format_tokens(tokens: dict[str, int]) -> str:
+    return ", ".join(f"{encoding}={tokens[encoding]}" for encoding in ENCODINGS)
+
+
+def format_summary(report: dict[str, object]) -> str:
+    encoder = report["encoder"]
+    totals = report["totals"]
+    evaluation = report["evaluation"]
+    thresholds = report["thresholds"]
+    primary = evaluation["primary"]
+    annotation = evaluation["annotation"]
+    lines = [
+        f"Skill token budget (tiktoken {encoder['version']}; primary={PRIMARY_ENCODING}, "
+        f"annotation={ANNOTATION_ENCODING})",
+        f"Skills: {totals['skill_count']}; references files: {totals['references_files']}; "
+        f"unreferenced references: {totals['unreferenced_reference_count']}",
+        f"Resident description total: {format_tokens(report['resident_description_total'])}",
+        f"SKILL.md total: {format_tokens(totals['skill_md_tokens'])}",
+        f"References total: {format_tokens(totals['references_tokens'])}",
+        f"On-demand static total (SKILL.md + reachable references): {format_tokens(totals['on_demand_total'])}",
+        f"All SKILL.md + all references: {format_tokens(totals['skill_md_plus_all_references'])}",
+        f"Directory total: {format_tokens(totals['directory_tokens'])}",
+    ]
+    for encoding in ENCODINGS:
+        best = report["max_single_skill_static"][encoding]
+        lines.append(f"Max single-skill static ({encoding}): {best['skill']} {best['tokens']}")
+    lines.append(
+        f"Threshold: resident description <= {thresholds['resident_description_max']} "
+        f"({thresholds['resident_description_max_source']})"
+    )
+    primary_state = "PASS" if primary["within_threshold"] else "FAIL"
+    annotation_state = "within" if annotation["within_threshold"] else "over"
+    lines.append(
+        f"  primary {PRIMARY_ENCODING}: {primary['value']} <= {primary['limit']} -> "
+        f"{primary_state} (enforced)"
+    )
+    lines.append(
+        f"  annotation {ANNOTATION_ENCODING}: {annotation['value']} vs {annotation['limit']} -> "
+        f"{annotation_state} (reported only, not enforced)"
+    )
+    lines.append(f"Check result: {'PASS' if evaluation['check_passed'] else 'FAIL'} "
+                 f"(primary {PRIMARY_ENCODING})")
+    if report["unreferenced_references"]:
+        lines.append("Unreferenced references:")
+        for item in report["unreferenced_references"]:
+            lines.append(
+                f"  {item['skill']}/{item['path']}: {format_tokens(item['tokens'])}"
+            )
+    lines.append("Per skill (description | SKILL.md | on-demand static):")
+    for skill in report["skills"]:
+        lines.append(
+            f"  {skill['name']}: {format_tokens(skill['description_tokens'])} | "
+            f"{format_tokens(skill['skill_md_tokens'])} | {format_tokens(skill['on_demand_total'])}"
+        )
+    return "\n".join(lines)
+
+
+def parse_args(argv: list[str] | None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--repo", type=Path, default=ROOT,
+                        help="repository root to scan read-only (default: this repository)")
+    parser.add_argument("--json", action="store_true",
+                        help="print the stable machine-readable JSON report")
+    parser.add_argument("--check", action="store_true",
+                        help="exit 1 when the primary resident description total exceeds the threshold; "
+                             "the annotation encoding is reported only")
+    parser.add_argument("--max-resident", type=int, default=None,
+                        help="override the primary resident description limit for tests or local probes")
+    args = parser.parse_args(argv)
+    if args.max_resident is not None and args.max_resident < 0:
+        parser.error("--max-resident must be >= 0")
+    return args
+
+
+def main(argv: list[str] | None = None) -> int:
+    configure_standard_streams()
+    args = parse_args(argv)
+    try:
+        encoders, encoder_meta = load_encoders()
+        report = build_report(args.repo, encoders, encoder_meta, max_resident=args.max_resident)
+    except BudgetError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(format_summary(report))
+    if args.check and not report["evaluation"]["check_passed"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

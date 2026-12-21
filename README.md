@@ -195,6 +195,7 @@ personal-skills/
 │   ├── skills-dedup.md           # Offline ADMIT-02 dedup and reuse kernel
 │   ├── skills-learn.md           # Offline experience admission kernel
 │   ├── skills-lifecycle.md       # Offline lifecycle governance kernel
+│   ├── skills-token-budget.md    # Skill token budget measurements and thresholds
 │   └── skills-routing.md         # Routing snapshots, blind scoring and fault localization
 ├── scripts/
 │   ├── skill_eval.py             # Blind selection and version checks
@@ -207,6 +208,7 @@ personal-skills/
 │   ├── meta_gate.py              # PR governance checks
 │   ├── skills_cli.py             # Project connect, sync and status CLI
 │   ├── skills_learn.py           # Offline experience capture, routing and admission
+│   ├── skills_token_budget.py    # Read-only token budget measurements (KR2.2)
 │   └── install.sh                # Link all skills, a category, or a selection
 ├── tests/                       # Gate and installer regression tests
 ├── .github/workflows/
@@ -247,6 +249,7 @@ The offline [experience admission kernel (Chinese)](docs/skills-learn.md) (`scri
 - For authorized task records, use `evidence.py stats --paired-only`. Exclude defect replays from real-task counts.
 - Use `scripts/skills_dedup.py` offline on synthetic manifests for synonym merge, same-name scope separation and existing-step extension; see [dedup and reuse (Chinese)](docs/skills-dedup.md).
 - [Lifecycle governance (Chinese)](docs/skills-lifecycle.md) covers offline candidate regression blocking, isolated comparisons, distribution status, recurrence handling, and retirement decisions with synthetic data.
+- [Skill token budget (Chinese)](docs/skills-token-budget.md) measures resident descriptions, SKILL.md and references with pinned offline tiktoken encodings; `--check` enforces the primary `o200k_base` resident limit and reports `cl100k_base` beside it without mixing encodings.
 
 ## Platform notes
 
