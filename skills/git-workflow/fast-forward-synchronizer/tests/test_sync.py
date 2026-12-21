@@ -1,41 +1,86 @@
 """Exercise the documented command sequence without executing Markdown as shell code."""
 
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
 
+def _git_env(ceiling):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=os.devnull,
+        GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.org",
+        GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org",
+        GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(ceiling),
+    )
+    return env
+
+
 class SyncTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._template_temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._template_temp.cleanup)
+        cls._template_root = Path(cls._template_temp.name) / "template"
+        cls._template_root.mkdir()
+        env = _git_env(Path(cls._template_temp.name).parent)
+
+        def run(*args, cwd, ok=True):
+            result = subprocess.run(
+                ("git", *args), cwd=cwd, env=env, capture_output=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            assert result.returncode == 0, result.stderr
+            return result.stdout.decode().rstrip("\n")
+
+        peer = cls._template_root / "peer"
+        repo = cls._template_root / "local"
+        origin = cls._template_root / "remote.git"
+        run("init", "--bare", "-b", "main", origin, cwd=cls._template_root)
+        run("clone", origin, peer, cwd=cls._template_root)
+        for name in ("upstream.txt", "local.txt"):
+            (peer / name).write_bytes(b"base\n")
+        run("add", "local.txt", "upstream.txt", cwd=peer)
+        run("commit", "-m", "base", cwd=peer)
+        run("push", "origin", "main", cwd=peer)
+        run("clone", origin, repo, cwd=cls._template_root)
+        run("config", "merge.autostash", "true", cwd=repo)
+        (repo / "new file").write_bytes(b"untracked\n")
+        (peer / "upstream.txt").write_bytes(b"incoming\n")
+        run("commit", "-am", "incoming", cwd=peer)
+        cls._incoming = run("rev-parse", "HEAD", cwd=peer)
+
+    @staticmethod
+    def _rewrite_remote_url(git_dir, old_root, new_root):
+        config = git_dir / ".git" / "config"
+        if not config.exists():
+            return
+        text = config.read_text(encoding="utf-8")
+        for old, new in (
+            (str(old_root), str(new_root)),
+            (old_root.as_posix(), new_root.as_posix()),
+        ):
+            text = text.replace(old, new)
+        config.write_text(text, encoding="utf-8")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(
-            GIT_ALLOW_PROTOCOL="file", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
-            GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=os.devnull,
-            GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.org",
-            GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.org",
-            GIT_TERMINAL_PROMPT="0", GIT_CEILING_DIRECTORIES=str(self.root.parent),
-        )
+        self.env = _git_env(self.root.parent)
+        for name in ("remote.git", "peer", "local"):
+            shutil.copytree(self._template_root / name, self.root / name)
+        for name in ("peer", "local"):
+            self._rewrite_remote_url(self.root / name, self._template_root, self.root)
         self.repo = self.root / "local"
         self.peer = self.root / "peer"
         self.origin = self.root / "remote.git"
-        self.git("init", "--bare", "-b", "main", self.origin, cwd=self.root)
-        self.git("clone", self.origin, self.peer, cwd=self.root)
-        for name in ("upstream.txt", "local.txt"):
-            (self.peer / name).write_bytes(b"base\n")
-        self.git("add", "local.txt", "upstream.txt", cwd=self.peer)
-        self.git("commit", "-m", "base", cwd=self.peer)
-        self.git("push", "origin", "main", cwd=self.peer)
-        self.git("clone", self.origin, self.repo, cwd=self.root)
-        self.git("config", "merge.autostash", "true")
         (self.repo / "new file").write_bytes(b"untracked\n")
-        (self.peer / "upstream.txt").write_bytes(b"incoming\n")
-        self.git("commit", "-am", "incoming", cwd=self.peer)
-        self.incoming = self.git("rev-parse", "HEAD", cwd=self.peer)
+        self.incoming = self._incoming
         doc = (Path(__file__).resolve().parents[1] / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("disable-model-invocation: true", doc.split("---", 2)[1])
         self.commands = iter(line for line in doc.splitlines() if line.startswith("git "))

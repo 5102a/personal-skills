@@ -9,9 +9,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from skimage.color import deltaE_ciede2000, rgb2lab
-
-from atomic_primitives import type7
+from atomic_primitives import bgr_to_lab, delta_e_ciede2000, linear_rgb_from_bgr, rgb2lab, type7
 from atomic_local_alignment import build_local_style_evidence, slice_bounds
 
 
@@ -58,8 +56,7 @@ def _normalized(measured: dict[str, Any], value: float | None, color_context: An
 
 
 def _linear_rgb(bgr: np.ndarray) -> np.ndarray:
-    rgb = bgr[..., ::-1].astype(np.float64) / 255
-    return np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+    return linear_rgb_from_bgr(bgr)
 
 
 def _linear_to_srgb(linear: np.ndarray) -> np.ndarray:
@@ -67,11 +64,11 @@ def _linear_to_srgb(linear: np.ndarray) -> np.ndarray:
 
 
 def _lab(image: np.ndarray) -> np.ndarray:
-    return rgb2lab(image[..., ::-1].astype(np.float64) / 255)
+    return bgr_to_lab(image)
 
 
 def _delta(first: np.ndarray, second: np.ndarray) -> float:
-    return float(deltaE_ciede2000(first.reshape(1, 1, 3), second.reshape(1, 1, 3))[0, 0])
+    return float(delta_e_ciede2000(first.reshape(1, 1, 3), second.reshape(1, 1, 3))[0, 0])
 
 
 def _vector_median(samples: np.ndarray) -> np.ndarray:
@@ -208,7 +205,7 @@ def _surface_stats(crop: np.ndarray) -> tuple[np.ndarray, float] | None:
         return None
     samples = _lab(core).reshape(-1, 3)
     median = _vector_median(samples)
-    distance = deltaE_ciede2000(samples.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
+    distance = delta_e_ciede2000(samples.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
     coverage = float(np.mean(distance <= 2))
     return median, coverage
 
@@ -223,9 +220,9 @@ def _canvas_stats(image: np.ndarray) -> tuple[np.ndarray, float] | None:
     ])
     if len(samples_rgb) < 16:
         return None
-    samples = rgb2lab(samples_rgb[:, ::-1].astype(np.float64).reshape(-1, 1, 3) / 255).reshape(-1, 3)
+    samples = bgr_to_lab(samples_rgb.reshape(-1, 1, 3)).reshape(-1, 3)
     median = _vector_median(samples)
-    distance = deltaE_ciede2000(samples.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
+    distance = delta_e_ciede2000(samples.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
     return median, float(np.mean(distance <= 2))
 
 

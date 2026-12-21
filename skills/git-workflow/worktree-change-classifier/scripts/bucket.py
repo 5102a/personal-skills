@@ -57,11 +57,7 @@ def main():
     parser.add_argument("--ship0", action="store_true", help="emit approved unstaged paths as NUL records")
     args = parser.parse_args()
     repo = Path(args.repo).resolve()
-    prefix = subprocess.check_output(
-        ["git", "--no-optional-locks", "rev-parse", "--show-prefix"],
-        cwd=repo, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    if prefix.rstrip(b"\r\n"):
+    if not (repo / ".git").exists():
         parser.error("REPO must be the worktree root")
     entries = status(repo)
     unsafe = unsafe_paths(repo, entries)

@@ -13,12 +13,153 @@ import numpy as np
 
 KIND_ORDER = {"closed_contour": 0, "flat_surface": 1, "glyph_group": 2, "raw_edge": 3}
 
+_RGB_TO_XYZ = np.array([
+    [0.412453, 0.357580, 0.180423],
+    [0.212671, 0.715160, 0.072169],
+    [0.019334, 0.119193, 0.950227],
+], dtype=np.float64)
+_XYZ_D65 = np.array([0.95047, 1.0, 1.08883], dtype=np.float64)
+_SRGB = np.arange(256, dtype=np.float64) / 255
+_LINEAR_SRGB = np.where(_SRGB <= .04045, _SRGB / 12.92, ((_SRGB + .055) / 1.055) ** 2.4)
+_LINEAR_R_LUT = .2126 * _LINEAR_SRGB
+_LINEAR_G_LUT = .7152 * _LINEAR_SRGB
+_LINEAR_B_LUT = .0722 * _LINEAR_SRGB
+
+
+def _linear_rgb_to_lab64(arr: np.ndarray) -> np.ndarray:
+    arr = arr @ _RGB_TO_XYZ.T
+    arr = arr / _XYZ_D65
+    mask = arr > 0.008856
+    arr[mask] = np.cbrt(arr[mask])
+    arr[~mask] = 7.787 * arr[~mask] + 16.0 / 116.0
+    x, y, z = arr[..., 0], arr[..., 1], arr[..., 2]
+    out = np.empty(arr.shape, dtype=np.float64)
+    out[..., 0] = (116.0 * y) - 16.0
+    out[..., 1] = 500.0 * (x - y)
+    out[..., 2] = 200.0 * (y - z)
+    return out
+
+
+def linear_rgb_from_bgr(bgr: np.ndarray) -> np.ndarray:
+    """Convert uint8 BGR pixels to linear sRGB using the exact 256-entry LUT."""
+    if bgr.dtype == np.uint8 and bgr.ndim == 3 and bgr.shape[2] == 3:
+        return _LINEAR_SRGB[bgr[..., ::-1]]
+    rgb = bgr[..., ::-1].astype(np.float64) / 255
+    return np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+
+
+def bgr_to_lab(image: np.ndarray) -> np.ndarray:
+    """Convert uint8 BGR crops to CIE-LAB; fall back for non-uint8 inputs."""
+    if image.dtype == np.uint8 and image.ndim >= 2 and image.shape[-1] == 3:
+        return _linear_rgb_to_lab64(_LINEAR_SRGB[image[..., ::-1]])
+    return rgb2lab(image[..., ::-1].astype(np.float64) / 255)
+
+
+def rgb2lab(rgb: np.ndarray) -> np.ndarray:
+    """Vectorized sRGB-to-CIE-LAB conversion matching skimage's formula."""
+    arr = np.asarray(rgb)
+    if arr.ndim < 2 or arr.shape[-1] != 3:
+        raise ValueError(f"the input array must have size 3 along `channel_axis`, got {arr.shape}")
+    dtype = np.float32 if arr.dtype == np.float32 else np.float64
+    if np.issubdtype(arr.dtype, np.integer):
+        arr = arr.astype(dtype) / np.iinfo(arr.dtype).max
+    else:
+        arr = arr.astype(dtype, copy=True)
+    mask = arr > 0.04045
+    arr[mask] = np.power((arr[mask] + 0.055) / 1.055, 2.4)
+    arr[~mask] /= 12.92
+    arr = arr @ _RGB_TO_XYZ.T.astype(dtype)
+    arr = arr / _XYZ_D65.astype(dtype)
+    mask = arr > 0.008856
+    arr[mask] = np.cbrt(arr[mask])
+    arr[~mask] = 7.787 * arr[~mask] + 16.0 / 116.0
+    x, y, z = arr[..., 0], arr[..., 1], arr[..., 2]
+    out = np.empty(arr.shape, dtype=dtype)
+    out[..., 0] = (116.0 * y) - 16.0
+    out[..., 1] = 500.0 * (x - y)
+    out[..., 2] = 200.0 * (y - z)
+    return out
+
+
+def delta_e_ciede2000(lab1: np.ndarray, lab2: np.ndarray) -> np.ndarray:
+    """Vectorized CIEDE2000 color difference matching skimage's formula."""
+    first = np.asarray(lab1)
+    second = np.asarray(lab2)
+    dtype = np.float32 if first.dtype == np.float32 and second.dtype == np.float32 else np.float64
+    first = first.astype(dtype, copy=False)
+    second = second.astype(dtype, copy=False)
+    first_unrolled = first.ndim == 1
+    second_unrolled = second.ndim == 1
+    if first_unrolled:
+        first = first[None, :]
+    if second_unrolled:
+        second = second[None, :]
+    L1, a1, b1 = first[..., 0], first[..., 1], first[..., 2]
+    L2, a2, b2 = second[..., 0], second[..., 1], second[..., 2]
+    Cbar = 0.5 * (np.hypot(a1, b1) + np.hypot(a2, b2))
+    c7 = Cbar ** 7
+    G = 0.5 * (1 - np.sqrt(c7 / (c7 + 25 ** 7)))
+    scale = 1 + G
+    C1, h1 = np.hypot(a1 * scale, b1), np.arctan2(b1, a1 * scale)
+    h1 = h1 + np.where(h1 < 0.0, 2 * np.pi, 0)
+    C2, h2 = np.hypot(a2 * scale, b2), np.arctan2(b2, a2 * scale)
+    h2 = h2 + np.where(h2 < 0.0, 2 * np.pi, 0)
+    Lbar = 0.5 * (L1 + L2)
+    tmp = (Lbar - 50) ** 2
+    SL = 1 + 0.015 * tmp / np.sqrt(20 + tmp)
+    L_term = (L2 - L1) / SL
+    Cbar = 0.5 * (C1 + C2)
+    SC = 1 + 0.045 * Cbar
+    C_term = (C2 - C1) / SC
+    h_diff = h2 - h1
+    h_sum = h1 + h2
+    CC = C1 * C2
+    dH = h_diff.copy()
+    dH[h_diff > np.pi] -= 2 * np.pi
+    dH[h_diff < -np.pi] += 2 * np.pi
+    dH[CC == 0.0] = 0.0
+    dH_term = 2 * np.sqrt(CC) * np.sin(dH / 2)
+    Hbar = h_sum.copy()
+    mask = np.logical_and(CC != 0.0, np.abs(h_diff) > np.pi)
+    Hbar[mask * (h_sum < 2 * np.pi)] += 2 * np.pi
+    Hbar[mask * (h_sum >= 2 * np.pi)] -= 2 * np.pi
+    Hbar[CC == 0.0] *= 2
+    Hbar *= 0.5
+    T = (
+        1
+        - 0.17 * np.cos(Hbar - np.deg2rad(30))
+        + 0.24 * np.cos(2 * Hbar)
+        + 0.32 * np.cos(3 * Hbar + np.deg2rad(6))
+        - 0.20 * np.cos(4 * Hbar - np.deg2rad(63))
+    )
+    SH = 1 + 0.015 * Cbar * T
+    H_term = dH_term / SH
+    c7 = Cbar ** 7
+    Rc = 2 * np.sqrt(c7 / (c7 + 25 ** 7))
+    dtheta = np.deg2rad(30) * np.exp(-(((np.rad2deg(Hbar) - 275) / 25) ** 2))
+    R_term = -np.sin(2 * dtheta) * Rc * C_term * H_term
+    dE2 = L_term ** 2
+    dE2 += C_term ** 2
+    dE2 += H_term ** 2
+    dE2 += R_term
+    ans = np.sqrt(np.maximum(dE2, 0))
+    if first_unrolled and second_unrolled:
+        ans = ans[0]
+    return ans
+
 
 def sobel_magnitude(image: np.ndarray) -> np.ndarray:
     """Renderer-neutral edge signal shared by scale and alignment checks."""
-    rgb = image[..., ::-1].astype(np.float64) / 255
-    linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
-    luminance = .2126 * linear[..., 0] + .7152 * linear[..., 1] + .0722 * linear[..., 2]
+    if image.dtype == np.uint8 and image.ndim == 3 and image.shape[2] == 3:
+        luminance = (
+            _LINEAR_R_LUT[image[..., 2]]
+            + _LINEAR_G_LUT[image[..., 1]]
+            + _LINEAR_B_LUT[image[..., 0]]
+        )
+    else:
+        rgb = image[..., ::-1].astype(np.float64) / 255
+        linear = np.where(rgb <= .04045, rgb / 12.92, ((rgb + .055) / 1.055) ** 2.4)
+        luminance = .2126 * linear[..., 0] + .7152 * linear[..., 1] + .0722 * linear[..., 2]
     kernel = np.array([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], np.float64) / 8
     x = cv2.filter2D(luminance, cv2.CV_64F, kernel, borderType=cv2.BORDER_REFLECT_101)
     y = cv2.filter2D(luminance, cv2.CV_64F, kernel.T, borderType=cv2.BORDER_REFLECT_101)
@@ -101,7 +242,10 @@ def _flat_surfaces(image: np.ndarray, valid: np.ndarray) -> list[dict[str, Any]]
     packed = quantized[..., 0].astype(np.int32) * 1024 + quantized[..., 1].astype(np.int32) * 32 + quantized[..., 2]
     values, counts = np.unique(packed[valid], return_counts=True)
     proposals: list[dict[str, Any]] = []
-    for value in values[np.argsort(counts)[-12:]]:
+    order = np.argsort(counts)[-12:]
+    for value, count in zip(values[order], counts[order]):
+        if int(count) < 64:
+            continue
         mask = (packed == value) & valid
         for record in _component_records(mask, minimum=64):
             bbox, area = record["bbox"], record["area"]
