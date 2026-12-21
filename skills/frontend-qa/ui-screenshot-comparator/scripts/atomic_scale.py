@@ -8,7 +8,6 @@ from typing import Any
 
 import cv2
 import numpy as np
-from scipy.signal import correlate
 
 from atomic_primitives import sobel_magnitude
 
@@ -18,7 +17,7 @@ EXACT_CROP_ALIGNMENT_SCORE = .995
 
 
 def _integral(image: np.ndarray) -> np.ndarray:
-    return cv2.integral(image.astype(np.float64), sdepth=cv2.CV_64F)
+    return cv2.integral(np.asarray(image, dtype=np.float64), sdepth=cv2.CV_64F)
 
 
 def _rect_sum(integral: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> float:
@@ -28,32 +27,59 @@ def _rect_sum(integral: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> float
 def _best_translation_score(reference: np.ndarray, actual: np.ndarray, max_shift: int) -> tuple[float, int, int, int]:
     # One FFT correlation computes every cross-product; integral images supply
     # the exact per-intersection mean/variance for all integer translations.
-    cross = correlate(actual, reference, mode="full", method="fft")
+    from scipy.fft import irfftn, next_fast_len, rfftn
+
+    full_height = actual.shape[0] + reference.shape[0] - 1
+    full_width = actual.shape[1] + reference.shape[1] - 1
+    fft_shape = (next_fast_len(full_height), next_fast_len(full_width))
+    cross = irfftn(rfftn(actual, s=fft_shape) * rfftn(reference[::-1, ::-1], s=fft_shape), s=fft_shape)
+    cross = cross[:full_height, :full_width]
     ref_sum, ref_sq = _integral(reference), _integral(reference * reference)
     act_sum, act_sq = _integral(actual), _integral(actual * actual)
-    ranked = []
-    for dy in range(-max_shift, max_shift + 1):
-        for dx in range(-max_shift, max_shift + 1):
-            ref_x0, ref_y0 = max(0, -dx), max(0, -dy)
-            ref_x1 = min(reference.shape[1], actual.shape[1] - dx)
-            ref_y1 = min(reference.shape[0], actual.shape[0] - dy)
-            if ref_x1 <= ref_x0 or ref_y1 <= ref_y0:
-                score = -1.0
-            else:
-                act_x0, act_y0 = ref_x0 + dx, ref_y0 + dy
-                act_x1, act_y1 = ref_x1 + dx, ref_y1 + dy
-                count = (ref_x1 - ref_x0) * (ref_y1 - ref_y0)
-                sum_ref = _rect_sum(ref_sum, ref_x0, ref_y0, ref_x1, ref_y1)
-                sum_act = _rect_sum(act_sum, act_x0, act_y0, act_x1, act_y1)
-                variance_ref = _rect_sum(ref_sq, ref_x0, ref_y0, ref_x1, ref_y1) - sum_ref * sum_ref / count
-                variance_act = _rect_sum(act_sq, act_x0, act_y0, act_x1, act_y1) - sum_act * sum_act / count
-                denominator = math.sqrt(max(0.0, variance_ref) * max(0.0, variance_act))
-                cross_sum = float(cross[dy + reference.shape[0] - 1, dx + reference.shape[1] - 1])
-                score = (cross_sum - sum_ref * sum_act / count) / denominator if denominator > 1e-12 else -1.0
-            support = max(0, ref_x1 - ref_x0) * max(0, ref_y1 - ref_y0)
-            ranked.append((score, -(abs(dx) + abs(dy)), -dy, -dx, dx, dy, support))
-    best = max(ranked)
-    return best[0], best[4], best[5], best[6]
+    shifts = np.arange(-max_shift, max_shift + 1, dtype=np.int64)
+    dx_grid, dy_grid = np.meshgrid(shifts, shifts)
+    ref_height, ref_width = reference.shape[:2]
+    act_height, act_width = actual.shape[:2]
+    ref_x0 = np.maximum(0, -dx_grid)
+    ref_y0 = np.maximum(0, -dy_grid)
+    ref_x1 = np.minimum(ref_width, act_width - dx_grid)
+    ref_y1 = np.minimum(ref_height, act_height - dy_grid)
+    valid = (ref_x1 > ref_x0) & (ref_y1 > ref_y0)
+    support = np.where(valid, (ref_x1 - ref_x0) * (ref_y1 - ref_y0), 0)
+    rx0 = np.where(valid, ref_x0, 0)
+    ry0 = np.where(valid, ref_y0, 0)
+    rx1 = np.where(valid, ref_x1, 0)
+    ry1 = np.where(valid, ref_y1, 0)
+    ax0 = np.where(valid, rx0 + dx_grid, 0)
+    ay0 = np.where(valid, ry0 + dy_grid, 0)
+    ax1 = np.where(valid, rx1 + dx_grid, 0)
+    ay1 = np.where(valid, ry1 + dy_grid, 0)
+
+    def grid_rect_sum(integral: np.ndarray, x0: np.ndarray, y0: np.ndarray, x1: np.ndarray, y1: np.ndarray) -> np.ndarray:
+        return integral[y1, x1] - integral[y0, x1] - integral[y1, x0] + integral[y0, x0]
+
+    sum_ref = grid_rect_sum(ref_sum, rx0, ry0, rx1, ry1)
+    sum_act = grid_rect_sum(act_sum, ax0, ay0, ax1, ay1)
+    safe_count = np.where(valid, support, 1)
+    variance_ref = grid_rect_sum(ref_sq, rx0, ry0, rx1, ry1) - sum_ref * sum_ref / safe_count
+    variance_act = grid_rect_sum(act_sq, ax0, ay0, ax1, ay1) - sum_act * sum_act / safe_count
+    denominator = np.sqrt(np.maximum(0.0, variance_ref) * np.maximum(0.0, variance_act))
+    cross_sum = cross[dy_grid + ref_height - 1, dx_grid + ref_width - 1]
+    fallback = denominator > 1e-12
+    score = np.where(
+        valid & fallback,
+        (cross_sum - sum_ref * sum_act / safe_count) / np.where(fallback, denominator, 1.0),
+        -1.0,
+    )
+    distance = np.abs(dx_grid) + np.abs(dy_grid)
+    order = np.lexsort((dx_grid.ravel(), dy_grid.ravel(), distance.ravel(), -score.ravel()))
+    index = int(order[0])
+    return (
+        float(score.ravel()[index]),
+        int(dx_grid.ravel()[index]),
+        int(dy_grid.ravel()[index]),
+        int(support.ravel()[index]),
+    )
 
 
 def _relative_dimension_delta(reference: np.ndarray, actual: np.ndarray) -> float:

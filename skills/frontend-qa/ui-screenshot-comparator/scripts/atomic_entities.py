@@ -8,9 +8,7 @@ from collections import Counter
 from typing import Any
 
 import numpy as np
-from skimage.color import deltaE_ciede2000, rgb2lab
-
-from atomic_primitives import KIND_ORDER, bbox_area, contains_anchor, extract_primitives, type7
+from atomic_primitives import KIND_ORDER, bbox_area, bgr_to_lab, contains_anchor, delta_e_ciede2000, extract_primitives, type7
 
 
 ROLES = ("canvas", "container", "control", "text_line", "icon", "divider")
@@ -134,9 +132,9 @@ def _flat_evidence(image: np.ndarray, node: dict[str, Any]) -> float:
     crop = image[y + 2:y + height - 2, x + 2:x + width - 2]
     if crop.shape[0] * crop.shape[1] < 16:
         return 0.0
-    lab = rgb2lab(crop[..., ::-1].astype(np.float64) / 255).reshape(-1, 3)
+    lab = bgr_to_lab(crop).reshape(-1, 3)
     median = np.asarray([type7(lab[:, channel], .5) for channel in range(3)])
-    distance = deltaE_ciede2000(lab.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
+    distance = delta_e_ciede2000(lab.reshape(-1, 1, 3), median.reshape(1, 1, 3)).reshape(-1)
     spread = type7(distance, .5)
     return _clamp(1 - float(spread) / 2) if spread is not None else 0.0
 

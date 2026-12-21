@@ -9,9 +9,8 @@ from typing import Any
 
 import cv2
 import numpy as np
-from skimage.color import deltaE_ciede2000, rgb2lab
-
 from atomic_entities import build_entities
+from atomic_primitives import delta_e_ciede2000, rgb2lab
 
 
 SEVERITY = {"pass": 0, "warn": 1, "fail": 2}
@@ -102,7 +101,7 @@ def _style_checks(
         }]
     checks = []
     for index, (before, after) in enumerate(zip(first, second)):
-        color_delta = float(deltaE_ciede2000(before["lab"].reshape(1, 1, 3), after["lab"].reshape(1, 1, 3))[0, 0])
+        color_delta = float(delta_e_ciede2000(before["lab"].reshape(1, 1, 3), after["lab"].reshape(1, 1, 3))[0, 0])
         height_delta = abs(before["height"] - after["height"])
         aspect_delta = abs(before["aspect"] - after["aspect"]) / max(before["aspect"], after["aspect"], 1e-12)
         if color_delta > 3 or height_delta > 2 or aspect_delta > .25:
