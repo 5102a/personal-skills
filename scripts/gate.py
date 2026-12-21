@@ -582,16 +582,23 @@ def main() -> int:
         errors.append(f"L1 [.harness/skills.json]: {issue}")
 
     # L3: Import & CLI --help smoke checks for key Python scripts under skills/
+    smoke_jobs: list[tuple[str, Path]] = []
+    smoke_slots: list[tuple[str, str, Path | None]] = []
     for rel_cli, posix_only in KEY_PYTHON_CLIS:
         cli_path = repo / rel_cli
         if not (repo / Path(*Path(rel_cli).parts[:3])).is_dir():
             continue
         if not cli_path.is_file():
-            errors.append(f"L3 [{rel_cli}]: declared CLI is missing")
+            smoke_slots.append(("missing", rel_cli, cli_path))
             continue
         if posix_only and os.name == "nt":
-            skipped.append(f"{rel_cli} (POSIX only)")
+            smoke_slots.append(("skip", rel_cli, cli_path))
             continue
+        smoke_slots.append(("run", rel_cli, cli_path))
+        smoke_jobs.append((rel_cli, cli_path))
+
+    def run_cli_smoke(job: tuple[str, Path]) -> str | None:
+        rel_cli, cli_path = job
         res = subprocess.run(
             [sys.executable, "-B", str(cli_path), "--help"],
             cwd=str(cli_path.parent.parent),
@@ -600,9 +607,26 @@ def main() -> int:
             env=py_env,
         )
         if res.returncode != 0:
-            errors.append(f"L3 [CLI smoke failed: {rel_cli}]: {diagnostic((res.stderr or res.stdout).strip())[:200]}")
+            return f"L3 [CLI smoke failed: {rel_cli}]: {diagnostic((res.stderr or res.stdout).strip())[:200]}"
+        return None
+
+    if len(smoke_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=min(8, len(smoke_jobs))) as pool:
+            smoke_results = list(pool.map(run_cli_smoke, smoke_jobs))
+    else:
+        smoke_results = [run_cli_smoke(job) for job in smoke_jobs]
+    result_iter = iter(smoke_results)
+    for kind, rel_cli, _ in smoke_slots:
+        if kind == "missing":
+            errors.append(f"L3 [{rel_cli}]: declared CLI is missing")
+        elif kind == "skip":
+            skipped.append(f"{rel_cli} (POSIX only)")
         else:
-            cli_smokes.append(rel_cli)
+            smoke_error = next(result_iter)
+            if smoke_error is not None:
+                errors.append(smoke_error)
+            else:
+                cli_smokes.append(rel_cli)
 
     def record_test_result(rel_posix: str, res: subprocess.CompletedProcess[str], count: int, elapsed: float) -> None:
         if args.timings:

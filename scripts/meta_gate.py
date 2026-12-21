@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import json
 import math
@@ -1068,6 +1069,193 @@ def changed_paths(repo: Path, rev_range: str) -> list[tuple[str, str, str]]:
         else:
             paths.append((status, path, path))
     return paths
+
+
+def _diff_changes_with_patches(repo: Path, rev_range: str) -> tuple[
+    list[tuple[str, str, str, str, str]], list[str]
+]:
+    """Read raw diff metadata and all patch sections in one git invocation.
+
+    Raw entries are NUL-separated by ``--raw -z``; the following patch sections
+    are emitted in the same path order. Splitting avoids one git process per
+    changed code/test file and keeps every hunk and rename visible to callers.
+    """
+    output = run_git(repo, [
+        "diff", "--no-abbrev", "--raw", "-z", "--patch", "--find-renames",
+        "--unified=0", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
+        rev_range,
+    ])
+    entries: list[tuple[str, str, str, str, str]] = []
+    pos = 0
+    while pos < len(output) and output[pos] == ":":
+        nul = output.find("\0", pos)
+        if nul < 0:
+            raise RuntimeError("malformed raw diff entry")
+        meta = output[pos:nul]
+        parts = meta[1:].split(" ")
+        if len(parts) < 5:
+            raise RuntimeError("malformed raw diff metadata")
+        old_mode, new_mode, old_oid, new_oid, status = parts[:5]
+        del old_mode, new_mode
+        pos = nul + 1
+        old_end = output.find("\0", pos)
+        if old_end < 0:
+            raise RuntimeError("malformed raw diff path")
+        old_path = output[pos:old_end]
+        pos = old_end + 1
+        if status.startswith(("R", "C")):
+            new_end = output.find("\0", pos)
+            if new_end < 0:
+                raise RuntimeError("malformed raw rename path")
+            new_path = output[pos:new_end]
+            pos = new_end + 1
+        else:
+            new_path = old_path
+        entries.append((status, old_path, new_path, old_oid, new_oid))
+    if pos < len(output) and output[pos] == "\0":
+        pos += 1
+    patch_text = output[pos:]
+    sections: list[str] = []
+    current: list[str] = []
+    for line in patch_text.split("\n"):
+        if line.startswith("diff --git "):
+            if current:
+                sections.append("\n".join(current))
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        sections.append("\n".join(current))
+    if len(sections) != len(entries):
+        raise RuntimeError(
+            f"diff patch/raw section mismatch ({len(sections)} sections for {len(entries)} entries)"
+        )
+    return entries, sections
+
+
+_ZERO_OID = frozenset("0")
+
+
+def _read_git_blobs(repo: Path, oids: list[str]) -> dict[str, bytes | None]:
+    """Read many blob objects in one git cat-file --batch process."""
+    unique = [oid for oid in dict.fromkeys(oids) if oid and set(oid) != _ZERO_OID]
+    if not unique:
+        return {}
+    res = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=("".join(f"{oid}\n" for oid in unique)).encode("ascii"),
+        capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch failed: {res.stderr.strip()}")
+    out = res.stdout
+    pos = 0
+    blobs: dict[str, bytes | None] = {}
+    for oid in unique:
+        newline = out.find(b"\n", pos)
+        if newline < 0:
+            raise RuntimeError("git cat-file --batch truncated header")
+        header = out[pos:newline].decode("ascii", errors="replace").split()
+        pos = newline + 1
+        if len(header) == 2 and header[1] == "missing":
+            blobs[oid] = None
+            continue
+        if len(header) != 3 or header[1] != "blob":
+            raise RuntimeError(f"git cat-file --batch unexpected header for {oid}: {header}")
+        size = int(header[2])
+        blobs[oid] = out[pos:pos + size]
+        pos += size
+        if pos < len(out) and out[pos:pos + 1] == b"\n":
+            pos += 1
+    return blobs
+
+
+def _read_git_allowlist_and_blobs(
+    repo: Path,
+    merge_base: str,
+    allowlist_path: str,
+    oids: list[str],
+) -> tuple[str | None, list[str], dict[str, bytes | None]]:
+    """Read the merge-base allowlist entry and needed blobs in one git process."""
+    unique = [oid for oid in dict.fromkeys(oids) if oid and set(oid) != _ZERO_OID]
+    parent = str(Path(allowlist_path).parent).replace("\\", "/")
+    requests = [f"{merge_base}:{parent}", f"{merge_base}:{allowlist_path}", *unique]
+    res = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=("".join(f"{request}\n" for request in requests)).encode("utf-8", errors="surrogateescape"),
+        capture_output=True,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch failed: {res.stderr.strip()}")
+    out = res.stdout
+    pos = 0
+
+    def read_object() -> tuple[str | None, str | None, bytes | None]:
+        nonlocal pos
+        newline = out.find(b"\n", pos)
+        if newline < 0:
+            raise RuntimeError("git cat-file --batch truncated header")
+        header = out[pos:newline].decode("ascii", errors="replace").split()
+        pos = newline + 1
+        if len(header) == 2 and header[1] == "missing":
+            return None, None, None
+        if len(header) != 3:
+            raise RuntimeError(f"git cat-file --batch unexpected header: {header}")
+        obj_oid, obj_type, size_text = header
+        size = int(size_text)
+        data = out[pos:pos + size]
+        if len(data) != size:
+            raise RuntimeError("git cat-file --batch truncated content")
+        pos += size
+        if pos < len(out) and out[pos:pos + 1] == b"\n":
+            pos += 1
+        return obj_oid, obj_type, data
+
+    tree_oid, tree_type, tree_data = read_object()
+    path_oid, path_type, path_data = read_object()
+    blobs: dict[str, bytes | None] = {}
+    if path_type == "blob" and path_oid is not None and path_data is not None:
+        blobs[path_oid] = path_data
+    allowlist_oid: str | None = None
+    errors: list[str] = []
+    if tree_type == "tree" and tree_oid is not None and tree_data is not None:
+        hash_len = len(tree_oid) // 2
+        target_name = Path(allowlist_path).name.encode("utf-8")
+        cursor = 0
+        entry: tuple[bytes, str] | None = None
+        while cursor < len(tree_data):
+            space = tree_data.find(b" ", cursor)
+            if space < 0:
+                raise RuntimeError("git tree object is malformed")
+            mode = tree_data[cursor:space]
+            nul = tree_data.find(b"\0", space + 1)
+            if nul < 0:
+                raise RuntimeError("git tree object is malformed")
+            name = tree_data[space + 1:nul]
+            oid_start = nul + 1
+            oid_end = oid_start + hash_len
+            if oid_end > len(tree_data):
+                raise RuntimeError("git tree object is malformed")
+            if name == target_name:
+                entry = (mode, tree_data[oid_start:oid_end].hex())
+                break
+            cursor = oid_end
+        if entry is not None:
+            if entry[0] not in {b"100644", b"100755"}:
+                errors = [f"{allowlist_path} at merge_base is not a regular file blob"]
+            else:
+                allowlist_oid = entry[1]
+    for oid in unique:
+        obj_oid, obj_type, data = read_object()
+        if obj_type is None:
+            blobs[oid] = None
+        elif obj_type == "blob":
+            blobs[oid] = data
+        else:
+            raise RuntimeError(f"git cat-file --batch unexpected header for {oid}: {obj_type}")
+    return allowlist_oid, errors, blobs
 
 
 def patch_lines(patch: str) -> tuple[list[str], list[str]]:
@@ -2456,10 +2644,17 @@ def main() -> int:
         parser.error("supply --branch or PR_HEAD_REF")
     repo = Path(args.repo).resolve()
     try:
-        merge_base = run_git(repo, ["merge-base", args.base, args.head]).strip()
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            merge_base_future = pool.submit(run_git, repo, ["merge-base", args.base, args.head])
+            diff_future = pool.submit(
+                _diff_changes_with_patches, repo, f"{args.base}...{args.head}"
+            )
+            log_future = pool.submit(pr_titles, repo, args.base, args.head)
+            merge_base = merge_base_future.result().strip()
+            raw_changes, patches = diff_future.result()
+            commits = log_future.result()
         rev_range = f"{merge_base}..{args.head}"
-        changes = changed_paths(repo, rev_range)
-        commits = pr_titles(repo, args.base, args.head)
+        changes = [(status, old_path, new_path) for status, old_path, new_path, _, _ in raw_changes]
     except RuntimeError as exc:
         print(f"META-GATE ERROR: {exc}", file=sys.stderr)
         return 2
@@ -2519,7 +2714,41 @@ def main() -> int:
     new_shell_tests = sorted(
         {new_path for status, old_path, new_path in changes if is_new_shell_test_change(status, old_path, new_path)}
     )
-    allowlist_entries, allowlist_errors = load_base_shell_test_allowlist(repo, merge_base)
+    # Collect blob contents required by assertion, shell-shortcut and
+    # non-code-to-code added-line checks, plus the merge_base allowlist entry.
+    needed_oids: list[str] = []
+    for status, old_path, new_path, old_oid, new_oid in raw_changes:
+        scan_added = Path(new_path).suffix.lower() in CODE_SUFFIXES
+        scan_removed = is_test_file(old_path)
+        if not scan_added and not scan_removed:
+            continue
+        if scan_added and Path(old_path).suffix.lower() not in CODE_SUFFIXES:
+            needed_oids.append(new_oid)
+        if scan_added and status != "D" and is_shell_test_script(new_path):
+            needed_oids.append(new_oid)
+        if scan_removed:
+            needed_oids.append(old_oid)
+            if status != "D" and discovered_test_runner(old_path) == discovered_test_runner(new_path) and is_test_file(new_path):
+                needed_oids.append(new_oid)
+    allowlist_entries: dict[str, dict[str, object]] | None = {}
+    try:
+        allowlist_oid, allowlist_errors, blobs = _read_git_allowlist_and_blobs(
+            repo, merge_base, SHELL_TEST_ALLOWLIST_PATH, needed_oids
+        )
+    except RuntimeError as exc:
+        print(f"META-GATE ERROR: {exc}", file=sys.stderr)
+        return 2
+    if allowlist_errors:
+        allowlist_entries = None
+    elif allowlist_oid is not None:
+        allowlist_raw = blobs.get(allowlist_oid)
+        if allowlist_raw is None:
+            allowlist_errors = [f"unable to read {SHELL_TEST_ALLOWLIST_PATH} from merge_base: missing blob"]
+        else:
+            allowlist_entries, allowlist_errors = validate_shell_test_allowlist(
+                allowlist_raw.decode("utf-8", errors="surrogateescape"),
+                check_expiry=False,
+            )
     if allowlist_removed:
         violations.append({
             "rule": "shell_test_allowlist_removed",
@@ -2592,25 +2821,30 @@ def main() -> int:
                     ),
                 })
 
-    for status, old_path, new_path in changes:
+    for change_index, (status, old_path, new_path) in enumerate(changes):
         old_runner = discovered_test_runner(old_path)
         new_runner = discovered_test_runner(new_path)
         scan_added = Path(new_path).suffix.lower() in CODE_SUFFIXES
         scan_removed = is_test_file(old_path)
         if not scan_added and not scan_removed:
             continue
+        _, _, _, old_oid, new_oid = raw_changes[change_index]
         try:
-            patch = run_git(repo, [
-                "--literal-pathspecs", "diff", "--find-renames", "--unified=0",
-                "--text", "--no-color", "--no-ext-diff", "--no-textconv", rev_range,
-                "--", *dict.fromkeys((old_path, new_path)),
-            ])
+            patch = patches[change_index]
             added_pairs = patch_added_lines(patch)
             if scan_added and Path(old_path).suffix.lower() not in CODE_SUFFIXES:
-                added_pairs = list(enumerate(run_git(repo, ["show", f"{args.head}:{new_path}"]).split("\n"), 1))
+                raw_new = blobs.get(new_oid)
+                if raw_new is None:
+                    raise RuntimeError(f"git show failed for {args.head}:{new_path}")
+                added_pairs = list(enumerate(
+                    raw_new.decode("utf-8", errors="surrogateescape").split("\n"), 1
+                ))
             shell_shortcuts: dict[int, list[str]] = {}
             if scan_added and status != "D" and is_shell_test_script(new_path):
-                shell_text = run_git(repo, ["show", "--text", f"{args.head}:{new_path}"])
+                raw_shell = blobs.get(new_oid)
+                if raw_shell is None:
+                    raise RuntimeError(f"git show --text failed for {args.head}:{new_path}")
+                shell_text = raw_shell.decode("utf-8", errors="surrogateescape")
                 for line_number, label in shell_test_success_shortcuts(shell_text):
                     shell_shortcuts.setdefault(line_number, []).append(label)
         except RuntimeError as exc:
@@ -2644,11 +2878,19 @@ def main() -> int:
                             })
 
         if scan_removed:
-            removed_asserts = file_assertions(repo, merge_base, old_path)
+            raw_old = blobs.get(old_oid)
+            removed_asserts = (
+                count_assertions(raw_old.decode("utf-8", errors="surrogateescape").split("\n"), old_path)
+                if raw_old is not None else 0
+            )
             if status == "D" or old_runner != new_runner or not is_test_file(new_path):
                 added_asserts = 0
             else:
-                added_asserts = file_assertions(repo, args.head, new_path)
+                raw_added = blobs.get(new_oid)
+                added_asserts = (
+                    count_assertions(raw_added.decode("utf-8", errors="surrogateescape").split("\n"), new_path)
+                    if raw_added is not None else 0
+                )
             if added_asserts < removed_asserts:
                 violations.append({
                     "rule": "net_assertion_decrease",
