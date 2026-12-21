@@ -10,9 +10,7 @@ from typing import Any
 
 import cv2
 import numpy as np
-from skimage.color import deltaE_ciede2000, rgb2lab
-from skimage.metrics import structural_similarity
-
+from atomic_primitives import delta_e_ciede2000, rgb2lab
 from atomic_scale import _best_translation_score
 
 
@@ -276,6 +274,7 @@ def compute_feature_maps(reference: np.ndarray, actual: np.ndarray) -> dict[str,
     actual_blurred = cv2.GaussianBlur(actual_rgb, (3, 3), 0)
     reference_gray = cv2.cvtColor(reference_blurred, cv2.COLOR_RGB2GRAY)
     actual_gray = cv2.cvtColor(actual_blurred, cv2.COLOR_RGB2GRAY)
+    from skimage.metrics import structural_similarity
     _, similarity_map = structural_similarity(
         reference_gray,
         actual_gray,
@@ -286,7 +285,7 @@ def compute_feature_maps(reference: np.ndarray, actual: np.ndarray) -> dict[str,
     )
     return {
         "structure": np.clip(1.0 - similarity_map, 0.0, 1.0).astype(np.float32),
-        "delta_e": deltaE_ciede2000(
+        "delta_e": delta_e_ciede2000(
             rgb2lab(reference_blurred),
             rgb2lab(actual_blurred),
         ).astype(np.float32),
