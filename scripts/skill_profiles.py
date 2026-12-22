@@ -24,6 +24,11 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "maintainer": ("custom-skill-creator", "skill-evaluator"),
 }
 
+# Contracts land before the skill PR. Once either entry exists, require the pair.
+DIAGRAM_SKILLS = ("svg-diagram-creator", "excalidraw-diagram-creator")
+if any((ROOT / "skills/writing" / name / "SKILL.md").is_file() for name in DIAGRAM_SKILLS):
+    PROFILES["engineering"] += DIAGRAM_SKILLS
+
 
 def catalog(root):
     counts = Counter(name for group in PROFILES.values() for name in group)
