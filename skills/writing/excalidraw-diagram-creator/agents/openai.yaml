@@ -1,0 +1,7 @@
+interface:
+  display_name: "Excalidraw 白板草图"
+  short_description: "绘制可拖拽微调的 Excalidraw 非正式草图与概念示意图，并完成本地渲染自检"
+  default_prompt: "使用 $excalidraw-diagram-creator 绘制一张 Excalidraw 白板风格草图，产出 .excalidraw 源文件与本地渲染图，并完成结构校验与视觉自检。"
+
+policy:
+  allow_implicit_invocation: true

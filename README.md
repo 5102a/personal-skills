@@ -2,15 +2,15 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-21 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
+23 reusable agent skills for software engineering, team coordination, frontend QA, Git, and writing. Start with one skill and check what your client actually loads. Many skill descriptions and instructions are in Chinese.
 
-[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 21 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
+[Try one skill](#try-one-skill) · [Choose a workflow](#choose-a-workflow) · [All 23 skills](#skill-catalog) · [Check an installation](#check-an-installation) · [Report a problem](#contributing-and-security)
 
 **Manual invocation only.** `fast-forward-synchronizer` and `single-commit-rebaser` can change Git state. If you cannot verify that your client disables automatic invocation for these skills, keep both outside its discovery paths and read them by path when needed. Installing a skill grants no permission to change a repository, publish, or send data.
 
 ## Try one skill
 
-Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 21 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
+Use Git and Bash. To try the installer without touching your client, use an isolated home directory. Clone into a new directory, review the checkout, and run the remaining commands from the repository root. The listing should show 23 `category/name` entries. The preview does not write to the client directory or test symlink permissions.
 
 ```bash
 git clone https://github.com/5102a/personal-skills.git
@@ -122,7 +122,9 @@ The five categories describe where skills live. [Profiles](#check-an-installatio
 | Skill | Purpose | Resources |
 | --- | --- | --- |
 | [`technical-proposal-writer`](skills/writing/technical-proposal-writer/SKILL.md) | Write and review technical designs, RFCs, ADRs, and implementation plans. | `references/` |
-| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | Draft concise updates and review comments without sending them. | `SKILL.md` |
+| [`svg-diagram-creator`](skills/writing/svg-diagram-creator/SKILL.md) | Draw formal SVG diagrams, check layout and export PNG previews offline. | `references/`, `assets/`, `scripts/` |
+| [`excalidraw-diagram-creator`](skills/writing/excalidraw-diagram-creator/SKILL.md) | Create editable Excalidraw sketches, check bindings and render previews offline. | `references/`, `assets/`, `scripts/` |
+| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | Edit updates and review comments in the author’s voice, preserving uncertainty. Draft only. | `SKILL.md` |
 
 ### 5. `meta/` — Skill creation and evaluation
 | Skill | Purpose | Resources |
@@ -165,7 +167,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 21 versions and prints a routing exercise. These checks leave the installation unchanged.
+Repeat either `--skill` or `--profile` to combine selections. Do not mix the two. Omit both to list all skills. `--exact` also rejects extra entries from this catalog, including aliases and copies under previous names. For a **full** installation, `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` compares all 23 versions and prints a routing exercise. These checks leave the installation unchanged.
 
 ### Check project skill versions
 

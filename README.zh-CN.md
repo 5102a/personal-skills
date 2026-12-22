@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-这里收录 21 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
+这里收录 23 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
 
 [安装一个 Skill](#安装与跨设备同步) · [按任务选择](#按任务选择) · [查看清单](#技能清单) · [按角色核验](#按角色核验) · [贡献与安全](#贡献与安全)
 
@@ -12,7 +12,7 @@
 
 ### 预览、安装和卸载一个 Skill
 
-使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 21 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
+使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 23 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
 
 ```bash
 git clone https://github.com/5102a/personal-skills.git
@@ -122,7 +122,9 @@ python -I -B "$dest/scripts/assess.py" .
 | Skill | 用途 | 配套资源 |
 | --- | --- | --- |
 | [`technical-proposal-writer`](skills/writing/technical-proposal-writer/SKILL.md) | 通用技术方案、架构设计、RFC / ADR 与实施计划编写及自审 | `references/` |
-| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | 一线工程协作写作风格基线（直接、平实、证据匹配、分场景表达） | `SKILL.md` |
+| [`svg-diagram-creator`](skills/writing/svg-diagram-creator/SKILL.md) | 绘制正式 SVG 技术图，校验布局并离线导出 PNG | `references/`, `assets/`, `scripts/` |
+| [`excalidraw-diagram-creator`](skills/writing/excalidraw-diagram-creator/SKILL.md) | 绘制可编辑的白板草图，校验绑定并离线预览 | `references/`, `assets/`, `scripts/` |
+| [`workplace-writer`](skills/writing/workplace-writer/SKILL.md) | 按本人语气起草和润色工作消息，保留证据与不确定性，不代发 | `SKILL.md` |
 
 ### 5. `meta/` — Skill 元能力与自身治理
 | Skill | 用途 | 配套资源 |
@@ -165,7 +167,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 21 项版本并输出选路题包。上述检查不修改安装目录。
+重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 23 项版本并输出选路题包。上述检查不修改安装目录。
 
 ### 核对项目技能版本
 
