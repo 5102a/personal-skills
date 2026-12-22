@@ -8,10 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from catalog_names import DIAGRAMS, WITH_DIAGRAMS
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import skills_routing as routing
 
+EXPECTED_SKILLS = 23 if WITH_DIAGRAMS else 21
+EXPECTED_CASES = 3 * EXPECTED_SKILLS
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -63,7 +67,7 @@ def write_fixture_repo(root, skills=("alpha", "beta"), descriptions=None, explic
 
 
 def real_deck():
-    return routing.build_deck(ROOT, ROOT / "docs/skill-evals.md", min_cases=63)
+    return routing.build_deck(ROOT, ROOT / "docs/skill-evals.md", min_cases=EXPECTED_CASES)
 
 
 def make_correct_record(deck, **overrides):
@@ -205,14 +209,17 @@ def locate_sample(sample_id, observations, evidence=None, repro=None):
 
 
 class SnapshotTests(unittest.TestCase):
-    def test_real_deck_snapshot_has_63_questions_and_distribution(self):
+    def test_real_deck_snapshot_has_three_cases_per_skill(self):
         result = run_cli("snapshot", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         manifest = decode_json(result)
-        self.assertEqual(manifest["total"], 63)
-        self.assertEqual(manifest["skill_count"], 21)
-        self.assertEqual(manifest["distribution"], {"positive": 21, "neighbor": 21, "boundary": 21})
-        self.assertEqual(len(manifest["skills"]), 21)
+        self.assertEqual(manifest["total"], EXPECTED_CASES)
+        self.assertEqual(manifest["skill_count"], EXPECTED_SKILLS)
+        self.assertEqual(manifest["distribution"], {
+            "positive": EXPECTED_SKILLS, "neighbor": EXPECTED_SKILLS, "boundary": EXPECTED_SKILLS,
+        })
+        self.assertEqual(len(manifest["skills"]), EXPECTED_SKILLS)
+        self.assertEqual(DIAGRAMS.intersection(manifest["skills"]), DIAGRAMS if WITH_DIAGRAMS else set())
         self.assertEqual(manifest["source"], "skill-evals.md")
         for key in ("cases_sha256", "catalog_sha256", "fingerprint"):
             self.assertRegex(manifest[key], SHA256_RE)
@@ -519,12 +526,12 @@ class ScoreTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             report = decode_json(result)
             self.assertTrue(report["ok"])
-            self.assertEqual(report["summary"]["covered"], 63)
-            self.assertEqual(report["summary"]["positive"]["total"], 21)
-            self.assertEqual(report["summary"]["positive"]["hits"], 21)
+            self.assertEqual(report["summary"]["covered"], EXPECTED_CASES)
+            self.assertEqual(report["summary"]["positive"]["total"], EXPECTED_SKILLS)
+            self.assertEqual(report["summary"]["positive"]["hits"], EXPECTED_SKILLS)
             self.assertEqual(report["summary"]["neighbor"]["false_triggers"], 0)
-            self.assertEqual(report["summary"]["boundary"]["consistent"], 21)
-            self.assertEqual(len(report["details"]), 63)
+            self.assertEqual(report["summary"]["boundary"]["consistent"], EXPECTED_SKILLS)
+            self.assertEqual(len(report["details"]), EXPECTED_CASES)
             self.assertEqual(report["conclusion"], "pass")
 
     def test_positive_rate_threshold_boundary(self):
@@ -563,7 +570,7 @@ class ScoreTests(unittest.TestCase):
         missing_report = routing.evaluate_record(deck, missing)
         self.assertFalse(missing_report["ok"])
         self.assertIn("missing_records", missing_report["failures"])
-        self.assertEqual(missing_report["summary"]["covered"], 62)
+        self.assertEqual(missing_report["summary"]["covered"], EXPECTED_CASES - 1)
         self.assertEqual(missing_report["details"][removed["question_id"] - 1]["outcome"], "missing_record")
 
         with tempfile.TemporaryDirectory() as tmp:
