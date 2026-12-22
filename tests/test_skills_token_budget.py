@@ -5,7 +5,7 @@ Logic tests use a synthetic skill tree with injected fake encoders so they do
 not depend on repository skill content or on tiktoken. CLI tests that need the
 real tokenizer run against the repository and fail closed when the pinned
 encoder or its local cache is unavailable; a read-only smoke assertion replays
-the recorded 2026-12-21 KR2.2 baseline numbers on the real catalog.
+the pinned pre- and post-diagram baseline numbers on the real catalog.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from catalog_names import WITH_DIAGRAMS
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -471,23 +473,27 @@ class TokenBudgetTest(unittest.TestCase):
             return
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
         report = json.loads(res.stdout.decode("utf-8"))
-        self.assertEqual(report["totals"]["skill_count"], 21)
-        self.assertEqual(report["resident_description_total"], {
-            "o200k_base": 690, "cl100k_base": 894,
-        })
-        self.assertEqual(report["totals"]["skill_md_tokens"], {
-            "o200k_base": 23274, "cl100k_base": 29078,
-        })
-        self.assertEqual(report["totals"]["references_files"], 59)
-        self.assertEqual(report["totals"]["references_tokens"], {
-            "o200k_base": 79440, "cl100k_base": 100486,
-        })
-        self.assertEqual(report["totals"]["on_demand_total"], {
-            "o200k_base": 102593, "cl100k_base": 129444,
-        })
-        self.assertEqual(report["totals"]["skill_md_plus_all_references"], {
-            "o200k_base": 102714, "cl100k_base": 129564,
-        })
+        if WITH_DIAGRAMS:
+            count, files = 23, 63
+            descriptions = {"o200k_base": 717, "cl100k_base": 931}
+            instructions = {"o200k_base": 24581, "cl100k_base": 30664}
+            references = {"o200k_base": 85247, "cl100k_base": 107558}
+            on_demand = {"o200k_base": 109707, "cl100k_base": 138102}
+            combined = {"o200k_base": 109828, "cl100k_base": 138222}
+        else:
+            count, files = 21, 59
+            descriptions = {"o200k_base": 690, "cl100k_base": 894}
+            instructions = {"o200k_base": 23274, "cl100k_base": 29078}
+            references = {"o200k_base": 79440, "cl100k_base": 100486}
+            on_demand = {"o200k_base": 102593, "cl100k_base": 129444}
+            combined = {"o200k_base": 102714, "cl100k_base": 129564}
+        self.assertEqual(report["totals"]["skill_count"], count)
+        self.assertEqual(report["resident_description_total"], descriptions)
+        self.assertEqual(report["totals"]["skill_md_tokens"], instructions)
+        self.assertEqual(report["totals"]["references_files"], files)
+        self.assertEqual(report["totals"]["references_tokens"], references)
+        self.assertEqual(report["totals"]["on_demand_total"], on_demand)
+        self.assertEqual(report["totals"]["skill_md_plus_all_references"], combined)
         self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
             "skill": "ui-screenshot-comparator", "tokens": 14670,
         })
@@ -496,11 +502,11 @@ class TokenBudgetTest(unittest.TestCase):
             "path": "references/output-format.md",
             "tokens": {"o200k_base": 121, "cl100k_base": 120},
         }])
-        self.assertEqual(report["evaluation"]["primary"]["value"], 690)
+        self.assertEqual(report["evaluation"]["primary"]["value"], descriptions["o200k_base"])
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
-        self.assertEqual(report["evaluation"]["annotation"]["value"], 894)
+        self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
         self.assertFalse(report["evaluation"]["annotation"]["enforced"])
         check = subprocess.run(
             [sys.executable, "-I", "-B", str(SCRIPT), "--check"],
