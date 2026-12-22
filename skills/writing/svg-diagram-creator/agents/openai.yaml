@@ -1,0 +1,7 @@
+interface:
+  display_name: "专业定制 SVG 绘图"
+  short_description: "绘制专业级定制矢量 SVG 架构/流程图并完成静态校验与离线视觉自检"
+  default_prompt: "使用 $svg-diagram-creator 绘制一张专业级定制 SVG 技术图，完成结构/几何校验与本地 2x PNG 视觉自检。"
+
+policy:
+  allow_implicit_invocation: true
