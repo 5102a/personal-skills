@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
+from datetime import date, datetime, timezone
 import hashlib
 import importlib.util
 import json
@@ -144,7 +145,7 @@ def load_encoders() -> tuple[dict[str, object], dict[str, object]]:
     return encoders, encoder_meta
 
 
-def load_resource_links():
+def load_link_validator():
     if not VALIDATE_SKILL.is_file():
         raise BudgetError(f"link grammar helper is missing: {VALIDATE_SKILL}")
     previous = sys.dont_write_bytecode
@@ -153,7 +154,7 @@ def load_resource_links():
         spec = importlib.util.spec_from_file_location("validate_skill_token_budget", VALIDATE_SKILL)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        return module.resource_links
+        return module
     except (OSError, ImportError, AttributeError) as exc:
         raise BudgetError(f"unable to load link grammar helper {VALIDATE_SKILL}: {exc}") from exc
     finally:
@@ -352,7 +353,7 @@ def build_report(
     if not skill_files:
         raise BudgetError(f"no skills found under {skills_root} (expected skills/*/*/SKILL.md)")
 
-    resource_links = load_resource_links()
+    resource_links = load_link_validator().resource_links
     skills: list[dict[str, object]] = []
     seen_names: dict[str, str] = {}
     for skill_file in skill_files:
@@ -457,6 +458,37 @@ def build_report(
     }
 
 
+def validate_transitions(expected: dict, transitions: object) -> None:
+    if not isinstance(transitions, dict):
+        raise BudgetError("token baseline transitions must be a mapping")
+    today = datetime.now(timezone.utc).date()
+    for path, item in transitions.items():
+        if path not in expected or not re.fullmatch(r"skills/[a-z0-9-]+/[a-z0-9-]+", path):
+            raise BudgetError(f"unknown transition path: {path}")
+        if not isinstance(item, dict) or set(item) != {
+            "documents_sha256", "description_tokens", "reason", "expires"
+        }:
+            raise BudgetError(f"invalid transition fields: {path}")
+        digest = item["documents_sha256"]
+        for value in (expected[path], digest):
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise BudgetError(f"invalid transition digest: {path}")
+        if digest == expected[path]:
+            raise BudgetError(f"unchanged transition digest: {path}")
+        counts = item["description_tokens"]
+        if (not isinstance(counts, dict) or set(counts) != set(ENCODINGS)
+                or any(type(n) is not int or n <= 0 for n in counts.values())):
+            raise BudgetError(f"invalid transition description tokens: {path}")
+        if not isinstance(item["reason"], str) or not item["reason"].strip():
+            raise BudgetError(f"missing transition reason: {path}")
+        try:
+            expires = date.fromisoformat(item["expires"])
+        except (TypeError, ValueError) as exc:
+            raise BudgetError(f"invalid transition expiry: {path}") from exc
+        if expires.isoformat() != item["expires"] or expires < today:
+            raise BudgetError(f"invalid or expired transition: {path}")
+
+
 def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
     baseline = repo / "tests/token-baseline.json"
     # Keep standalone --repo probes usable without a repository contract.
@@ -477,9 +509,23 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
         raise BudgetError(f"invalid token baseline: {exc}") from exc
     if not isinstance(expected, dict):
         raise BudgetError(f"token baseline must be a path-to-digest mapping: {baseline}")
-    actual = {item["path"]: item["documents_sha256"] for item in report["skills"]}
-    return sorted(path for path in expected.keys() | actual.keys()
-                  if path not in actual or actual[path] != expected.get(path))
+    transitions = expected.pop("transitions", {})
+    validate_transitions(expected, transitions)
+    actual = {item["path"]: item for item in report["skills"]}
+    changed = expected.keys() ^ actual.keys()
+    for path in expected.keys() & actual.keys():
+        item = actual[path]
+        if item["documents_sha256"] == expected[path]:
+            continue
+        target = transitions.get(path)
+        if (not target or item["documents_sha256"] != target["documents_sha256"]
+                or item["description_tokens"] != target["description_tokens"]
+                or item["unreferenced_references"]
+                or load_link_validator().invalid_resource_links(
+                    repo / path, read_utf8(repo / path / "SKILL.md", path)
+                )):
+            changed.add(path)
+    return sorted(changed)
 
 
 def format_tokens(tokens: dict[str, int]) -> str:
@@ -548,11 +594,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
                         help="repository root to scan read-only (default: this repository)")
     parser.add_argument("--json", action="store_true",
                         help="print the stable machine-readable JSON report")
-    parser.add_argument("--check", action="store_true",
-                        help="exit 1 on a catalog baseline mismatch or primary resident budget excess; "
-                             "the annotation encoding is reported only")
-    parser.add_argument("--max-resident", type=int, default=None,
-                        help="override the primary resident description limit for tests or local probes")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true",
+                      help="check catalog fingerprints and the fixed primary resident limit")
+    mode.add_argument("--max-resident", type=int, default=None,
+                      help="override the primary resident limit in report mode only")
     args = parser.parse_args(argv)
     if args.max_resident is not None and args.max_resident < 0:
         parser.error("--max-resident must be >= 0")

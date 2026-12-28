@@ -1,4 +1,5 @@
 {
+  "transitions": {},
   "skills/engineering/agent-dispatch-coordinator": "37d7795970a399d93b752eec47327cd28b7e6efbac9b673ff8199d1ae7b43664",
   "skills/engineering/bug-diagnostician": "90fcf368797d75ff6794bef81d62b4e3ea3bda02b99dc320f7413deed3f94b10",
   "skills/engineering/complexity-reviewer": "db4a8e6959e474b1209bff3d225611227256f8e22805d6623aff2ca71c9b82b9",

@@ -11,6 +11,7 @@ the reviewed 22-skill baseline.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -281,10 +282,96 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(default["thresholds"]["resident_description_max"], 718)
         self.assertEqual(default["thresholds"]["resident_description_max_source"], "default")
         self.assertTrue(default["evaluation"]["primary"]["within_threshold"])
-        code, _out, _err = self.run_main(["--repo", self.repo, "--json", "--check", "--max-resident", primary_total])
-        self.assertEqual(code, 0)
-        code, _out, _err = self.run_main(["--repo", self.repo, "--json", "--check", "--max-resident", primary_total - 1])
-        self.assertEqual(code, 1)
+        for limit, passed in ((primary_total, True), (primary_total - 1, False)):
+            code, out, err = self.run_main(["--repo", self.repo, "--json", "--max-resident", limit])
+            self.assertEqual((code, err), (0, ""))
+            self.assertEqual(json.loads(out)["evaluation"]["check_passed"], passed)
+
+    def test_check_forbids_explicit_limit(self):
+        for limit in (999, 718, 1):
+            with self.subTest(limit=limit):
+                result = run_cli("--check", "--max-resident", limit)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"--max-resident", result.stderr)
+                self.assertIn(b"--check", result.stderr)
+                self.assertEqual(result.stdout, b"")
+
+    def transition_fixture(self, description="Original", reference="After", body="[read](references/a.md)"):
+        self.repo = self.tmp / "transition"
+        key = "skills/writing/sample"
+        original = {"SKILL.md": skill_text("sample", "Original", "[read](references/a.md)"),
+                    "references/a.md": "Before"}
+        target = {"SKILL.md": skill_text("sample", description, body), "references/a.md": reference}
+
+        def fingerprint(documents):
+            return hashlib.sha256(json.dumps(documents, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+        transition = {
+            "reason": "Review shorter instructions", "expires": "2099-12-31",
+            "documents_sha256": fingerprint(target),
+            "description_tokens": {"o200k_base": len(description), "cl100k_base": 2 * len(description)},
+        }
+        baseline = {key: fingerprint(original), "transitions": {key: transition}}
+        return key, original, target, baseline
+
+    def check_transition(self, key, docs, baseline, expected):
+        directory = self.repo / key
+        for path, content in docs.items():
+            write_text(directory / path, content)
+        write_text(self.repo / "tests/token-baseline.json", json.dumps(baseline))
+        code, out, err = self.run_main(["--repo", self.repo, "--json", "--check"])
+        self.assertEqual(code, expected, err)
+        if expected == 2:
+            self.assertEqual(out, "")
+            self.assertIn("transition", err)
+        else:
+            self.assertEqual(json.loads(out)["evaluation"]["check_passed"], expected == 0)
+        return err
+
+    def test_transition_accepts_only_reviewed_states(self):
+        for description, reference in (("Original", "After"), ("Short", "Before")):
+            key, original, target, baseline = self.transition_fixture(description, reference)
+            self.check_transition(key, original, baseline, 0)
+            self.check_transition(key, target, baseline, 0)
+            for field in target:
+                self.check_transition(key, {**target, field: target[field] + "!"}, baseline, 1)
+            (self.repo / key / "references/a.md").unlink()
+            self.check_transition(key, {"SKILL.md": target["SKILL.md"]}, baseline, 1)
+            for encoding in budget.ENCODINGS:
+                counts = baseline["transitions"][key]["description_tokens"]
+                counts[encoding] += 1
+                self.check_transition(key, target, baseline, 1)
+                counts[encoding] -= 1
+            baseline[key] = baseline.pop("transitions")[key]["documents_sha256"]
+            self.check_transition(key, target, baseline, 0)
+            self.check_transition(key, original, baseline, 1)
+
+    def test_transition_rejects_reviewed_broken_links_or_orphans(self):
+        for changes in ({"body": "No link"}, {"reference": "[lost](missing.md)"}):
+            key, _, target, baseline = self.transition_fixture(**changes)
+            self.check_transition(key, target, baseline, 1)
+
+    def test_transition_cannot_exceed_catalog_limit(self):
+        key, _, target, baseline = self.transition_fixture("x" * 710)
+        other = "skills/writing/other"
+        entry = skill_text("other", "123456789")
+        write_text(self.repo / other / "SKILL.md", entry)
+        baseline[other] = hashlib.sha256(json.dumps({"SKILL.md": entry}).encode()).hexdigest()
+        self.assertEqual(self.check_transition(key, target, baseline, 1), "")
+
+    def test_transition_malformed_even_when_original_matches(self):
+        key, original, _, baseline = self.transition_fixture()
+        item = baseline["transitions"][key]
+        malformed = [{}, {**item, "skip": True}, {**item, "reason": " "},
+                     {**item, "expires": "2000-01-01"}, {**item, "expires": "bad"},
+                     {**item, "documents_sha256": "*"}, {**item, "documents_sha256": baseline[key]},
+                     {**item, "description_tokens": {}},
+                     {**item, "description_tokens": {"o200k_base": True, "cl100k_base": 2}}]
+        malformed.extend({k: v for k, v in item.items() if k != missing} for missing in item)
+        for value in [None, [], {"*": item}, {"skills/writing/missing": item},
+                      *({key: bad} for bad in malformed)]:
+            with self.subTest(value=value):
+                self.check_transition(key, original, {**baseline, "transitions": value}, 2)
 
     def test_json_schema_keys_and_determinism(self):
         report = self.report()

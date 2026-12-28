@@ -30,6 +30,8 @@ GOVERNANCE_EXACT_PATHS = {
     "scripts/skills_token_budget.py",
     "tests/token-baseline.json",
     "scripts/install.sh",
+    "scripts/rollback_drill.py",
+    "docs/install.md",
     "skills/meta/custom-skill-creator/scripts/validate_skill.py",
     "LICENSE",
     "SECURITY.md",

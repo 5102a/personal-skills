@@ -8,7 +8,8 @@
 
 - `scripts/gate.py` — 质量准入与单测总门禁
 - `scripts/meta_gate.py` — 防改闸 / 防抑制 / 防削弱断言元门禁
-- `scripts/skills_token_budget.py`、`tests/token-baseline.json`、[`docs/skills-token-budget.md`](skills-token-budget.md) 均属治理分区 G，分别负责双编码计量、逐技能文档指纹、预算与复验规则。工作流固定依赖并校验缓存。预算硬顶为 718，646 为运营警戒线。更新基线与修改技能须分开审查。
+- `scripts/skills_token_budget.py`、`tests/token-baseline.json`、[`docs/skills-token-budget.md`](skills-token-budget.md) 均属治理分区 G，分别负责双编码计量、逐技能文档指纹、预算与复验规则。工作流固定依赖并校验缓存。预算硬顶为 718，646 为运营警戒线。按三步分开审查。G 先注册精确目标指纹、双编码计数、理由和期限，S 再落地已审内容，G 最后将目标固化为新单态并删除过渡项。
+- `scripts/rollback_drill.py`、[`docs/install.md`](install.md) — G 分区保护回滚演练脚本及安装恢复说明。
 - `scripts/install.sh` — 宿主机软链安装与卸载脚本（触及 `~/.*/skills` 状态）
 - `scripts/skill_eval.py`、`scripts/skill_profiles.py`、`scripts/skill_contracts.py`、`scripts/benchmark.py`、`scripts/skill-names.tsv` — 评测、合同与基准契约
 - `skills/meta/custom-skill-creator/scripts/validate_skill.py` — 创建器和门禁共用的结构校验
