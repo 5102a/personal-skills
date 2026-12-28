@@ -1,5 +1,42 @@
 {
-  "transitions": {},
+  "transitions": {
+    "skills/engineering/design-reviewer": {
+      "documents_sha256": "5c4821dbbf80be637d6523c5fcab78f099ca0811afb8f7601de2e0dcecbd4908",
+      "description_tokens": {
+        "o200k_base": 32,
+        "cl100k_base": 42
+      },
+      "reason": "核验外部设计规范版本与清单摘要",
+      "expires": "2027-01-11"
+    },
+    "skills/engineering/open-source-maintainer": {
+      "documents_sha256": "9ff89772730fe4969c1acbc36cecc7032978f36bdf58854b9fbe3fa5e17e5f65",
+      "description_tokens": {
+        "o200k_base": 45,
+        "cl100k_base": 63
+      },
+      "reason": "补齐公开快照、只读 CI 与制品核验要求",
+      "expires": "2027-01-11"
+    },
+    "skills/engineering/requirements-clarifier": {
+      "documents_sha256": "0c04ddba2e06fe4e9e9a515b71b21b697ce490ca150b13ddd6539903e0a8eb19",
+      "description_tokens": {
+        "o200k_base": 31,
+        "cl100k_base": 45
+      },
+      "reason": "区分委托权限、历史记录与实测证据",
+      "expires": "2027-01-11"
+    },
+    "skills/frontend-qa/ui-screenshot-comparator": {
+      "documents_sha256": "3014d8d6a3e5977f53e60c33dec873a4fa1ce544fc090194cc7403a022934b43",
+      "description_tokens": {
+        "o200k_base": 26,
+        "cl100k_base": 32
+      },
+      "reason": "按版本留存评审意见并区分视口与交互状态",
+      "expires": "2027-01-11"
+    }
+  },
   "skills/engineering/agent-dispatch-coordinator": "37d7795970a399d93b752eec47327cd28b7e6efbac9b673ff8199d1ae7b43664",
   "skills/engineering/bug-diagnostician": "90fcf368797d75ff6794bef81d62b4e3ea3bda02b99dc320f7413deed3f94b10",
   "skills/engineering/complexity-reviewer": "db4a8e6959e474b1209bff3d225611227256f8e22805d6623aff2ca71c9b82b9",
