@@ -38,7 +38,7 @@ from meta_gate import (
     is_policy_shell_test_script,
     validate_shell_test_allowlist,
 )
-from skill_contracts import check_local
+from skill_contracts import check_local, unique_keys
 sys.path.pop(0)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skills/meta/custom-skill-creator/scripts"))
 from validate_skill import guidance_issues, invalid_resource_links, is_draft, parse_frontmatter, validate_name
@@ -91,6 +91,13 @@ WARN_MODEL_HARDCODE_RE = re.compile(
     r"\b(?:gpt-[45](?:\.\d+)?|claude-(?:3|4)[.-][a-z0-9.-]+|gemini-[234][.-][a-z0-9.-]+)\b",
     re.I,
 )
+# Protected by the governance partition. The Skill lands in a separate PR.
+# These are literal protocol identifiers, including negative test cases, not
+# permission to use the models. Only list IDs matched by the warning above.
+MODEL_CONTRACT_SKILL = "skills/engineering/agent-dispatch-coordinator"
+MODEL_CONTRACT_FILES = frozenset({"references/dispatch.md", "assets/examples/cases.json"})
+MODEL_CONTRACT_IDS = frozenset({"gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"})
+
 WARN_HARDCODED_SKILL_PATH_RE = re.compile(r"~/\.(?:agents|codex|claude|trae)/skills/[a-z0-9-]+/")
 
 RAN_TESTS_RE = re.compile(r"^Ran (\d+) tests? in ", re.M)
@@ -263,6 +270,40 @@ def visible_lines(text: str):
             yield number, line
 
 
+def reject_json_constant(value: str) -> None:
+    raise ValueError("non-finite number in model contract")
+
+
+def model_contract_lines(path: Path, text: str) -> set[int] | range:
+    """Return eligible lines only for a declared, registered contract resource."""
+    if path.resolve() != path or "\ufffd" in text:
+        return set()
+    raw_lines = text.splitlines()
+    if path.suffix == ".md":
+        heading = "## 模型白名单与契约映射"
+        lines = set()
+        active = False
+        for number, line in visible_lines(text):
+            visible = raw_lines[number - 1].rstrip() == line
+            if re.match(r" {0,3}#{1,2}(?:\s|$)", line):
+                active = visible and line == heading
+            elif active and visible:
+                lines.add(number)
+        return lines
+
+    try:
+        data = json.loads(text, object_pairs_hook=unique_keys, parse_constant=reject_json_constant)
+    except (ValueError, RecursionError):
+        return set()
+    if not isinstance(data, dict) or data.get("purpose") != "offline-model-contract":
+        return set()
+    flags = data.get("invariants")
+    if (not isinstance(flags, dict) or flags.get("execution_allowed") is not False
+            or flags.get("dispatch") is not False):
+        return set()
+    return range(1, len(raw_lines) + 1)
+
+
 def catalog_rows(lines, title, header, filename, errors):
     """Only the category tables under the localized catalog heading count."""
     active = False
@@ -406,6 +447,14 @@ def main() -> int:
 
     local_deny = load_local_denylist(repo)
     all_secret_patterns = HARD_SECRET_AND_PATH_PATTERNS + local_deny
+    contract_paths = set()
+    for resource in MODEL_CONTRACT_FILES:
+        if isinstance(resource, str) and re.fullmatch(
+            r"references/[a-z0-9-]+\.md|assets/examples/[a-z0-9-]+\.json", resource
+        ):
+            contract_paths.add(f"{MODEL_CONTRACT_SKILL}/{resource}")
+        else:
+            errors.append(f"L2 [{MODEL_CONTRACT_SKILL}/{resource}]: invalid model contract path")
 
     def diagnostic(text: str) -> str:
         return "\n".join(
@@ -513,6 +562,9 @@ def main() -> int:
                 "lines": str(line_count),
             })
 
+            # Require both exact paths once the owning Skill is present. Compare
+            # the discovered spelling even on case-insensitive filesystems.
+            pending = contract_paths.copy() if rel_skill == MODEL_CONTRACT_SKILL else set()
             for f in sorted(skill_dir.rglob("*")):
                 rel_posix = f.relative_to(repo).as_posix()
                 if f.name in FORBIDDEN_NAMES or f.suffix in FORBIDDEN_SUFFIXES:
@@ -525,11 +577,18 @@ def main() -> int:
 
                 if f.suffix.lower() not in BINARY_SUFFIXES:
                     txt = md_text if f == skill_md else f.read_text(encoding="utf-8", errors="replace")
+                    eligible: set[int] | range = set()
+                    if rel_posix in pending:
+                        pending.remove(rel_posix)
+                        eligible = model_contract_lines(f, txt)
+                        if not eligible:
+                            errors.append(f"L2 [{rel_posix}]: invalid model contract resource or declaration")
                     for lineno, line in enumerate(txt.splitlines(), 1):
                         for label, pat in all_secret_patterns:
                             if pat.search(line):
                                 errors.append(f"L2 [{rel_posix}:{lineno}]: matched '{label}'")
-                        if WARN_MODEL_HARDCODE_RE.search(line):
+                        if any(lineno not in eligible or match[0] not in MODEL_CONTRACT_IDS
+                               for match in WARN_MODEL_HARDCODE_RE.finditer(line)):
                             warnings.append(
                                 f"L2 [{rel_posix}:{lineno}]: hardcoded model version"
                             )
@@ -542,6 +601,9 @@ def main() -> int:
                         errors.append(f"L3 [{rel_posix}]: shell syntax error: {diagnostic(sh_err)}")
                 elif f.suffix in (".js", ".mjs", ".cjs"):
                     check_javascript_syntax(f, rel_posix)
+
+            for missing in sorted(pending):
+                errors.append(f"L2 [{missing}]: missing model contract path")
 
     # Check repo-level scripts/ syntax
     for script_file in sorted((repo / "scripts").glob("*")):
