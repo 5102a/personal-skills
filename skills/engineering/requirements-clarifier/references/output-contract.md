@@ -3,6 +3,17 @@
 Lead with the recommended outcome in plain language. Include at most three
 essential known boundaries when they help the user decide.
 
+## Evidence and readiness
+
+Tie each key conclusion to a verifiable record and timestamp. Separate verified
+scope from gaps, including any missing authority to act. A settled requirement
+can still leave execution on hold.
+
+For capability decisions, agree on accuracy and rework thresholds for the core
+task. Passing synthetic calibration leaves performance on real cases unknown.
+Defer cosmetic and packaging work until both thresholds hold on representative
+real cases. Report what was measured and which cases remain untested.
+
 ## Zero-decision exit
 
 When verified facts, prior decisions, and safe reversible defaults determine the

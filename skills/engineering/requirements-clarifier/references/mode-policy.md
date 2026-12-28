@@ -4,6 +4,25 @@ Select the lowest-cost mode that can safely resolve the ambiguity. Mode is an
 internal routing decision; do not ask the user to choose it unless they
 explicitly request a particular review style.
 
+## Authority in every mode
+
+The requester or decision maker can correct work in progress, freeze dispatch,
+or revoke authority at any time. Apply the change immediately. Stop affected
+actions on revocation and retain the original instruction and its withdrawal
+for audit. A freeze blocks new assignments.
+
+Before relying on memory, check three things:
+
+- **Source** — distinguish the decision maker's words from another person's
+  request or a model inference.
+- **Scope** — match the project and the specific item, even for identical names.
+- **Time** — check the effective version against later corrections and withdrawals.
+
+History, preferences, earlier chats and inferences never grant fresh permission.
+If a condition is ambiguous, pause the affected action for a human decision.
+For example, a past preference to share drafts and a suggestion to “include
+the usual group” do not authorize sending this draft to inferred recipients.
+
 ## Fast
 
 Use when there are zero or one root decisions and none of the Deep triggers
