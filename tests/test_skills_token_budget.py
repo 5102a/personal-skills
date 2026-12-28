@@ -4,8 +4,8 @@
 Logic tests use a synthetic skill tree with injected fake encoders so they do
 not depend on repository skill content or on tiktoken. CLI tests that need the
 real tokenizer run against the repository and fail closed when the pinned
-encoder or its local cache is unavailable; a read-only smoke assertion replays
-the recorded KR2.2 baseline plus the dispatch increment when present.
+encoder or its local cache is unavailable. The real repository must match
+the reviewed 22-skill baseline.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -380,6 +381,96 @@ class TokenBudgetTest(unittest.TestCase):
                 budget.load_encoders()
         self.assertIn("PyYAML", str(raised.exception))
 
+    def test_check_rejects_missing_dependencies(self):
+        for dependency, mock in (("tiktoken", patch.dict(sys.modules, {"tiktoken": None})),
+                                 ("PyYAML", patch.object(budget, "yaml", None))):
+            with self.subTest(dependency=dependency), mock:
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    self.assertEqual(budget.main(["--check", "--json"]), 2)
+                self.assertEqual(out.getvalue(), "")
+                self.assertIn(dependency, err.getvalue())
+
+    def test_check_rejects_missing_or_corrupt_cache(self):
+        cache = self.tmp / "missing"
+        env = child_env(TIKTOKEN_CACHE_DIR=str(cache))
+        res = run_cli("--check", "--json", env=env)
+        self.assertEqual(res.returncode, 2)
+        stderr = res.stderr.decode("utf-8", errors="strict")
+        self.assertEqual(res.stdout, b"")
+        self.assertIn("error:", stderr)
+        self.assertTrue("cache" in stderr or "tiktoken" in stderr or "PyYAML" in stderr, stderr)
+        self.assertIn("missing offline encoding files", stderr)
+        for encoding, filename in CACHE_FILES.items():
+            with self.subTest(encoding=encoding):
+                write_text(cache / filename, "corrupted encoding data")
+                res = run_cli("--check", "--json", env=env)
+                self.assertEqual(res.returncode, 2)
+                self.assertEqual(res.stdout, b"")
+                self.assertIn(f"checksum mismatch for {encoding}", res.stderr.decode("utf-8"))
+                (cache / filename).unlink()
+
+    def test_check_requires_a_readable_unambiguous_repository_baseline(self):
+        write_text(self.repo / "scripts/skills_token_budget.py", "")
+        for content in (None, "{", "[]", '{"same": "a", "same": "b"}'):
+            with self.subTest(content=content):
+                if content is not None:
+                    write_text(self.repo / "tests/token-baseline.json", content)
+                code, out, err = self.run_main(["--repo", self.repo, "--check", "--json"])
+                self.assertEqual(code, 2)
+                self.assertEqual(out, "")
+                self.assertIn("baseline", err)
+
+    def test_real_tokenizer_default_limit(self):
+        for total, expected in ((718, 0), (719, 1)):
+            with self.subTest(total=total):
+                for name, count in (("one", 240), ("two", 240), ("three", total - 480)):
+                    write_text(self.tmp / f"skills/engineering/{name}/SKILL.md",
+                               skill_text(name, "x" + " x" * (count - 1)))
+                res = run_cli("--repo", self.tmp, "--check", "--json")
+                self.assertEqual(res.returncode, expected, res.stderr)
+                report = json.loads(res.stdout)
+                self.assertEqual(report["evaluation"]["primary"]["value"], total)
+                self.assertEqual(report["evaluation"]["primary"]["margin"], 718 - total)
+                self.assertEqual(report["evaluation"]["check_passed"], total == 718)
+                self.assertEqual(report["thresholds"]["resident_description_max_source"], "default")
+
+    def test_check_rejects_catalog_drift_even_at_equal_token_totals(self):
+        repo = self.tmp / "catalog"
+        shutil.copytree(ROOT / "skills", repo / "skills")
+        baseline = repo / "tests/token-baseline.json"
+        write_text(baseline, (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        entry = repo / DISPATCH_DIR.relative_to(ROOT) / "SKILL.md"
+        ref = next((entry.parent / "references").glob("*.md"))
+        for case, target, replacement in (
+            ("description", entry, entry.read_bytes().replace(b"Coordinate Orca", b"Manage Orca")),
+            ("entry", entry, entry.read_bytes() + b"\nChanged body\n"),
+            ("missing entry", entry, None),
+            ("broken link", ref, None),
+            ("baseline", baseline, b"{}"),
+        ):
+            with self.subTest(case=case):
+                original = target.read_bytes()
+                self.assertNotEqual(original, replacement)
+                try:
+                    if replacement is None:
+                        target.unlink()
+                    else:
+                        target.write_bytes(replacement)
+                    res = run_cli("--repo", repo, "--check", "--json")
+                    self.assertEqual(res.returncode, 1, res.stderr)
+                    report = json.loads(res.stdout)
+                    self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
+                    self.assertFalse(report["evaluation"]["check_passed"])
+                    self.assertIn("baseline mismatch", res.stderr.decode("utf-8"))
+                    if case != "missing entry":
+                        self.assertEqual(report["resident_description_total"],
+                                         {"o200k_base": 703, "cl100k_base": 906})
+                finally:
+                    target.write_bytes(original)
+        restored = run_cli("--repo", repo, "--check", "--json")
+        self.assertEqual(restored.returncode, 0, restored.stderr)
+
     def test_cache_and_version_fail_closed_subprocess(self):
         fake_dir = self.tmp / "fake_tiktoken"
         fake_dir.mkdir()
@@ -457,7 +548,7 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(snapshot(), before)
 
     def test_dispatch_description_matches_reviewed_text(self):
-        # This check also runs on CI without the optional tokenizer cache.
+        self.assertTrue(WITH_DISPATCH)
         entries = list((ROOT / "skills").glob(f"*/{DISPATCH}/SKILL.md"))
         expected = DISPATCH_DIR / "SKILL.md"
         self.assertEqual(entries, [expected] if WITH_DISPATCH else [])
@@ -469,21 +560,26 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_real_repo_baseline_smoke(self):
         res = subprocess.run(
-            [sys.executable, "-I", "-B", str(SCRIPT), "--json"],
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check", "--json"],
             cwd=str(ROOT),
             capture_output=True,
             creationflags=NO_WINDOW,
             env=child_env(),
             timeout=120,
         )
-        if res.returncode == 2:
-            stderr = res.stderr.decode("utf-8", errors="strict")
-            self.assertEqual(res.stdout, b"")
-            self.assertIn("error:", stderr)
-            self.assertTrue("cache" in stderr or "tiktoken" in stderr or "PyYAML" in stderr, stderr)
-            return
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
         report = json.loads(res.stdout.decode("utf-8"))
+        self.assertEqual(report["encoder"]["version"], "0.14.0")
+        workflow = (ROOT / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8")
+        guide = (ROOT / "docs/skills-token-budget.md").read_text(encoding="utf-8")
+        for name, filename in CACHE_FILES.items():
+            digest = report["encoder"]["encodings"][name]["cache_sha256"]
+            self.assertIn(f'{name}.tiktoken" -o {filename}', workflow)
+            self.assertIn(f"{digest}  {filename}", workflow)
+            self.assertIn(f"`{filename}` | `{digest}`", guide)
+        self.assertTrue(report["evaluation"]["check_passed"])
+        self.assertEqual(report["totals"]["skill_count"], 22)
+        self.assertEqual(report["totals"]["references_files"], 63)
         descriptions = {"o200k_base": 690, "cl100k_base": 894}
         instructions = {"o200k_base": 23274, "cl100k_base": 29078}
         references = {"o200k_base": 79440, "cl100k_base": 100486}

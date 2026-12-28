@@ -5,6 +5,8 @@
 /scripts/gate.py @5102a
 /skills/meta/custom-skill-creator/scripts/validate_skill.py @5102a
 /scripts/meta_gate.py @5102a
+/scripts/skills_token_budget.py @5102a
+/tests/token-baseline.json @5102a
 /scripts/install.sh @5102a
 /scripts/skill_eval.py @5102a
 /scripts/skill_profiles.py @5102a
@@ -18,6 +20,7 @@
 /.harness/skills.json @5102a
 /.harness/shell-test-allowlist.json @5102a
 /docs/admission-gate.md @5102a
+/docs/skills-token-budget.md @5102a
 /docs/control-partition.md @5102a
 /docs/skill-evals.md @5102a
 /docs/pr-review.md @5102a

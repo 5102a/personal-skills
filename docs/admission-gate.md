@@ -35,6 +35,7 @@
 6. **无脏产物 & 索引同步**：禁止 `.DS_Store`、`__pycache__`、`*.pyc`、`node_modules`、单文件 > 2 MiB；每个 Skill 必须在根 `README.md` 和 `README.zh-CN.md` 的对应分类表首列各登记一次，保留两版各自的清单标题、分类标题及三列表头和分隔行，规范名与相对路径大小写都要匹配。语言切换放在一级标题下首个非空正文行且在前八行内，英文页用 `[简体中文](README.zh-CN.md)`，中文页用 `[English](README.md)`，可并列当前语言。注释和代码示例不算入口。
 
 7. **项目接入契约**：[四项固定版本](../.harness/skills.json)须匹配仓内实际目录，指引和检查入口须指向项目内的有效文件。用 `python -I -B scripts/skill_contracts.py impact .` 离线定位变更。客户端加载和实际行为另行复验。
+8. **常驻描述预算与文档基线**：CI 的 `gate` 在严格检查前单独运行[预算检查](skills-token-budget.md)。固定 `tiktoken==0.14.0`，下载两份编码文件，校验 SHA-256 后以只读缓存供计量与回归共用。主口径 `o200k_base` 硬顶为 718，附注 `cl100k_base` 仅报告。预留 10% 的运营警戒线为 `718 - ceil(718 × 0.10) = 646`，当前 703 不因超过 646 而失败。超出硬顶、文档指纹偏离 G 分区基线（退出 1），以及依赖、缓存或解析错误（退出 2）均阻断。单跑 `gate.py` 不含这一步。
 
 ### Layer 2：脱耦与安全脱敏门禁（Hard Fail）
 
@@ -168,7 +169,7 @@ git rev-parse HEAD 'HEAD^{tree}'
 
 ### 完整质量检查
 
-在隔离的 Python 3.12 环境中使用 Bash。下面额外模拟主线清单导出，结果留在本次临时目录。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
+在隔离的 Python 3.12 环境中使用 Bash，预备 `curl`、`shasum` 及依赖和编码文件下载所需的网络。下面额外模拟主线清单导出，结果留在本次临时目录。请连同首尾括号一起运行。任一步失败会停止后续检查并返回非零退出码。未发现仓库级测试也算失败。
 
 ```bash
 RUNNER_TEMP="$(mktemp -d)" || exit 1
@@ -176,7 +177,23 @@ RUNNER_TEMP="$(mktemp -d)" || exit 1
 set -euo pipefail
 lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
 if [[ ! -d "${lock%/*}" ]]; then lock=skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt; fi
-python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r "$lock"
+python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 tiktoken==0.14.0 -r "$lock"
+set -euo pipefail
+export TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken"
+mkdir "$TIKTOKEN_CACHE_DIR"
+(
+  cd "$TIKTOKEN_CACHE_DIR"
+  url=https://openaipublic.blob.core.windows.net/encodings
+  curl -fsS --max-time 120 "$url/o200k_base.tiktoken" -o fb374d419588a4632f3f557e76b4b70aebbca790
+  curl -fsS --max-time 120 "$url/cl100k_base.tiktoken" -o 9b5ad71b2ce5302211f9c61530b329a4922fc6a4
+  shasum -a 256 -c <<'SHA256'
+446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d  fb374d419588a4632f3f557e76b4b70aebbca790
+223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7  9b5ad71b2ce5302211f9c61530b329a4922fc6a4
+SHA256
+)
+chmod 444 "$TIKTOKEN_CACHE_DIR"/*
+chmod 555 "$TIKTOKEN_CACHE_DIR"
+python3 -I -B scripts/skills_token_budget.py --check --json
 python3 -B scripts/gate.py --strict --jobs 2 --timings
 python3 -B - <<'PY'
 import unittest

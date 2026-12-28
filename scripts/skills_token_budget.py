@@ -10,8 +10,8 @@ encodings are never mixed.
 Tokenizer files are loaded only from a local tiktoken cache whose size and
 SHA-256 are verified before loading. The tool never downloads encodings, never
 falls back to an estimate, and never writes to the repository. Exit codes:
-0 success (and check passed with ``--check``), 1 primary resident budget
-exceeded under ``--check``, 2 usage, tokenizer, cache or skill-tree error.
+0 success, 1 primary resident budget exceeded or catalog baseline mismatch
+under ``--check``, 2 usage, tokenizer, cache, baseline or skill-tree error.
 """
 
 from __future__ import annotations
@@ -129,7 +129,10 @@ def load_encoders() -> tuple[dict[str, object], dict[str, object]]:
             f"tiktoken {PINNED_TIKTOKEN_VERSION} is required; found {version}"
         )
     cache_records = verify_cache(resolve_cache_dir())
-    encoders = {name: tiktoken.get_encoding(name) for name in ENCODINGS}
+    try:
+        encoders = {name: tiktoken.get_encoding(name) for name in ENCODINGS}
+    except (ImportError, ValueError, RuntimeError) as exc:
+        raise BudgetError(f"unable to load tokenizer: {exc}") from exc
     encoder_meta: dict[str, object] = {
         "library": "tiktoken",
         "version": version,
@@ -262,6 +265,9 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
         "name": name,
         "category": skill_dir.relative_to(repo).parts[1],
         "path": rel_dir,
+        "documents_sha256": hashlib.sha256(
+            json.dumps(docs, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
         "description_chars": len(description),
         "description_utf8_bytes": len(description.encode("utf-8")),
         "description_tokens": {
@@ -451,6 +457,31 @@ def build_report(
     }
 
 
+def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
+    baseline = repo / "tests/token-baseline.json"
+    # Keep standalone --repo probes usable without a repository contract.
+    if repo != ROOT and not baseline.exists() and not (repo / "scripts/skills_token_budget.py").exists():
+        return []
+    if baseline.is_symlink() or not baseline.is_file():
+        raise BudgetError(f"missing or non-regular token baseline: {baseline}")
+
+    def unique_entries(pairs):
+        entries = dict(pairs)
+        if len(entries) != len(pairs):
+            raise BudgetError(f"duplicate token baseline key: {baseline}")
+        return entries
+
+    try:
+        expected = json.loads(read_utf8(baseline, "token baseline"), object_pairs_hook=unique_entries)
+    except json.JSONDecodeError as exc:
+        raise BudgetError(f"invalid token baseline: {exc}") from exc
+    if not isinstance(expected, dict):
+        raise BudgetError(f"token baseline must be a path-to-digest mapping: {baseline}")
+    actual = {item["path"]: item["documents_sha256"] for item in report["skills"]}
+    return sorted(path for path in expected.keys() | actual.keys()
+                  if path not in actual or actual[path] != expected.get(path))
+
+
 def format_tokens(tokens: dict[str, int]) -> str:
     return ", ".join(f"{encoding}={tokens[encoding]}" for encoding in ENCODINGS)
 
@@ -518,7 +549,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--json", action="store_true",
                         help="print the stable machine-readable JSON report")
     parser.add_argument("--check", action="store_true",
-                        help="exit 1 when the primary resident description total exceeds the threshold; "
+                        help="exit 1 on a catalog baseline mismatch or primary resident budget excess; "
                              "the annotation encoding is reported only")
     parser.add_argument("--max-resident", type=int, default=None,
                         help="override the primary resident description limit for tests or local probes")
@@ -534,7 +565,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         encoders, encoder_meta = load_encoders()
         report = build_report(args.repo, encoders, encoder_meta, max_resident=args.max_resident)
-    except BudgetError as exc:
+        if args.check:
+            changed = baseline_changes(args.repo.resolve(), report)
+            if changed:
+                report["evaluation"]["check_passed"] = False
+                print(f"error: token baseline mismatch: {', '.join(changed)}", file=sys.stderr)
+    except (BudgetError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.json:

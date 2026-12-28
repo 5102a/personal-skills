@@ -27,6 +27,8 @@ from pathlib import Path
 GOVERNANCE_EXACT_PATHS = {
     "scripts/gate.py",
     "scripts/meta_gate.py",
+    "scripts/skills_token_budget.py",
+    "tests/token-baseline.json",
     "scripts/install.sh",
     "skills/meta/custom-skill-creator/scripts/validate_skill.py",
     "LICENSE",
@@ -35,6 +37,7 @@ GOVERNANCE_EXACT_PATHS = {
     ".harness/shell-test-allowlist.json",
     "docs/control-partition.md",
     "docs/admission-gate.md",
+    "docs/skills-token-budget.md",
 }
 GOVERNANCE_PREFIXES = (".github/workflows/", "tests/")
 

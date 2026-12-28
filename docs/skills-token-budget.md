@@ -1,6 +1,6 @@
-# Skill Token 预算测量（KR2.2 短期基线脚本）
+# Skill Token 预算与 CI 准入
 
-本页说明 `scripts/skills_token_budget.py` 的固定加载口径、精确 tokenizer 与离线缓存要求、输出结构与退出码，并记录 2026-12-21 的 21 个 Skill 基线数字。脚本只读扫描仓库，不修改任何 Skill、门禁规则或安装目录；它提供可重复的短期基线度量，不替代真实客户端加载观测。
+主线 `43ebb4f7ae7c8167fb099488a36e28bdae48a4d1` 合入 #74 后，22 项技能的常驻描述实测 **703 / 718**，余量 **15**。`gate` 作业在严格质量检查前执行 `python3 -I -B scripts/skills_token_budget.py --check --json`，不传阈值覆盖参数。脚本、本文及 [逐技能基线](../tests/token-baseline.json) 均属 [G 治理分区](control-partition.md)，由 `@5102a` 审查。
 
 ## 口径定义
 
@@ -36,7 +36,7 @@
 | `o200k_base` | 主口径 | `fb374d419588a4632f3f557e76b4b70aebbca790` | `446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d` |
 | `cl100k_base` | 附注口径 | `9b5ad71b2ce5302211f9c61530b329a4922fc6a4` | `223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7` |
 
-缓存文件不提交到仓库；需在受控环境中预置与上表 SHA-256 一致的本地缓存。缓存文件位于系统临时目录时可能被清理，缺失时脚本按 fail-closed 报错，不会降级。
+按[完整质量检查](admission-gate.md#完整质量检查)复验。CI 安装 `tiktoken==0.14.0`，在独立步骤从 `https://openaipublic.blob.core.windows.net/encodings/` 下载 `o200k_base.tiktoken` 和 `cl100k_base.tiktoken`，以上表文件名保存，逐一校验 SHA-256。下载或校验失败立即停止。文件权限设为 444，目录设为 555，再将 `TIKTOKEN_CACHE_DIR` 传给计量和仓库测试。脚本在加载前复核两份缓存。离线复验可直接指向事先校验的缓存，缓存文件不入库。
 
 ## 运行方式与退出码
 
@@ -47,19 +47,25 @@ python -I -B scripts/skills_token_budget.py --check
 ```
 
 - `--json`：输出稳定 JSON 报告（见下节）。
-- `--check`：主口径常驻 description 总量超过阈值时退出码 `1`；附注口径超限只报告，不导致 `--check` 失败。
+- `--check`：核对主口径硬顶和文档基线。附注口径超限只报告。
 - `--repo PATH`：只读扫描指定的仓库根（默认当前仓库），仍复用本仓库的链接语法实现。
 - `--max-resident N`：仅用于测试或本地探针，覆盖主口径常驻阈值；报告的 `thresholds.resident_description_max_source` 会标明 `override:--max-resident`，不改变脚本默认阈值。
 
 | 退出码 | 含义 |
 | --- | --- |
-| `0` | 测量成功；使用 `--check` 时主口径在阈值内 |
-| `1` | `--check` 下主口径常驻 description 总量超过阈值 |
-| `2` | 参数错误、`tiktoken`/PyYAML 不可用、版本不符、缓存缺失或校验失败、Skill 树结构错误 |
+| `0` | 测量成功，使用 `--check` 时主口径在阈值内且适用基线匹配 |
+| `1` | `--check` 下主口径超限或文档基线不符 |
+| `2` | 参数错误、依赖缺失、版本不符、缓存缺失或校验失败、基线缺失或解析异常、Skill 树结构错误 |
 
 ### 阈值 718 的来源与边界
 
-默认主口径阈值 `718` 来自主线文档 `docs/SKILLS-MAINLINE-20261220.md` 的 KR2.2 中期要求（"常驻 description 总量维持在不超过 718 估算 tokens"）。本脚本只读取并比较该数值，**不修改任何既有门槛或门禁规则**；阈值变更需另立治理变更并同步文档与测试。
+主口径硬顶 `718` 来自 `docs/SKILLS-MAINLINE-20261220.md` 的 KR2.2 中期要求。718 通过预算检查，719 阻断。为预留 10% 空间，运营警戒线定为 `718 - ceil(718 × 0.10) = 646`。当前还需减少 57 tokens 才能达标，达标后按 646 监测回升。646 不触发 CI 失败，变更硬顶须另立治理变更。
+
+### 文档基线
+
+脚本按技能目录路径核对 `tests/token-baseline.json`。每项指纹把 `SKILL.md` 和全部 `references/**/*.md` 的相对路径映射至 UTF-8 文本，以 `json.dumps(docs, sort_keys=True, ensure_ascii=False)` 序列化，取 UTF-8 字节的 SHA-256。增删或移动入口、改描述、改正文、删除引用文档都会触发差异，即使双编码常驻总量完全相同。辅助程序和资产由其他质量检查覆盖。
+
+本仓必须有可读的基线。外部 `--repo` 若包含同名预算脚本或基线，也执行核对。仅含技能树的独立样本可单测硬顶。偏差路径输出至标准错误，JSON 仍返回计量结果。检查差异时用 `--json` 查看各技能的 `path` 和 `documents_sha256`，逐一核对源文件。合法文档调整也会触发指纹变化，须先通过独立 G 变更安排新旧版本过渡，再单独提交技能，最后收回旧版本许可。当前只接受本页记录的一版，不自动更新基线。
 
 ## `--json` 输出结构
 
@@ -67,12 +73,24 @@ python -I -B scripts/skills_token_budget.py --check
 
 - `methodology`：口径说明、计数规则、编码角色、离线缓存 pin 与诚实边界。
 - `encoder`：`library`、`version` 与每个编码的缓存文件 SHA-256/字节数。
-- `skills[]`：每项包含 `name`、`category`、`path`、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`。
+- `skills[]`：每项包含 `name`、`category`、`path`、`documents_sha256`、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`。
 - `totals`：`skill_count`、`description_tokens`、`skill_md_tokens`、`references_files`、`references_tokens`、`on_demand_total`、`skill_md_plus_all_references`、`directory_tokens`、`unreferenced_reference_count` 等汇总。
 - `resident_description_total`：常驻 description 总量（按编码分键）。
 - `max_single_skill_static`：各编码下单 Skill 静态按需（`on_demand_total`）最大值及其 Skill 名。
 - `unreferenced_references`：未静态可达 references 列表（`skill`、`path`、`tokens`）。
-- `thresholds` / `evaluation`：阈值来源、主口径判定（`enforced: true`）与附注口径读数（`enforced: false`、`check_passed` 只取决于主口径）。
+- `thresholds` / `evaluation`：阈值来源、主口径判定（`enforced: true`）与附注口径读数（`enforced: false`）。`check_passed` 记录主口径判定，使用 `--check` 时还要求适用的文档基线匹配。
+
+## #74 合入后的基线
+
+| 项目 | `o200k_base` | `cl100k_base` | 样本 |
+| --- | ---: | ---: | --- |
+| 常驻 description | 703 | 906 | 947 字符，2,515 字节 |
+| 相对 718 余量 | 15 | −188 | 仅主口径执行硬顶 |
+| 入口 | 24,084 | 30,113 | 22 份 |
+| references | 85,637 | 108,117 | 63 份，涉及 13 项技能 |
+| 静态按需合计 | 109,600 | 138,110 | 入口与可达引用 |
+| 入口及全部引用 | 109,721 | 138,230 | 85 份文档 |
+| 全目录 | 475,700 | 525,922 | 224 个文件 |
 
 ## 2026-12-21 基线数字
 
@@ -97,7 +115,7 @@ python -I -B scripts/skills_token_budget.py --check
 python -B -m unittest discover -s tests -p 'test_skills_token_budget.py'
 ```
 
-`tests/test_skills_token_budget.py` 使用合成 Skill 树与注入的假编码器验证：frontmatter description 解析、references 递归/行内链接/围栏代码块忽略、未引用 references 检测、双口径分键不混用、阈值判定（通过、主口径超限失败、附注超限不失败）、`--json` 结构、错误退出码、`tiktoken`/缓存缺失或校验失败的 fail-closed、清除 `PYTHONUTF8` 后含中文路径与内容的 UTF-8 输出稳定性、只读性。真实仓库 smoke 在同一文件中断言复现上表基线数字；若运行环境缺少固定 tokenizer 或缓存，则断言脚本的 fail-closed 退出码 `2` 与清晰错误信息，不以跳过代替。
+合成样本检查解析、引用可达性、双编码分离、UTF-8、只读性和错误处理。真实 tokenizer 验证 718/719 边界和临时副本篡改。旧版在缓存缺失时把退出 2 当作成功，也会放行将 `Coordinate` 换为 `Manage` 的等量描述。复验时，缺依赖或缺缓存的独立负例必须得到 2，等量替换必须得到 1。真实仓库测试只接受退出 0 和匹配的双编码读数。
 
 ## 诚实边界
 
@@ -106,5 +124,5 @@ python -B -m unittest discover -s tests -p 'test_skills_token_budget.py'
 - **阈值来源**：718 为既有主线文档估算上限，仓库内没有其原始推导；本脚本不重新定义或放宽门槛。
 - **增长趋势**：常驻增长 ≤10% 需要多个时间点的同一脚本快照，本脚本只提供单次测量能力，不构成纵向结论。
 - **静态可达性局限**：未引用 references 可能仍被客户端按任务读取，静态可达集合可能低估"必要 references"；`custom-skill-creator/references/output-format.md` 即为一例，本脚本只如实单列。
-- **环境依赖**：本地缓存是易失资产且不提交；缺少固定版 `tiktoken` 或校验通过的缓存的运行环境只能得到 fail-closed 错误，本切片未修改 CI 依赖安装。
+- **环境依赖**：临时缓存可能被清理。任一编码文件不可用时须重新预置，CI 下载源不可用也会阻断。
 - **能力等价未验证**：本脚本不改动 Skill 内容，也不证明 Skill 能力不缩水或真实行为等价；真实安装、客户端加载与实验属于另行授权范围。

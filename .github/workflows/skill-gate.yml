@@ -68,7 +68,31 @@ jobs:
         run: |
           lock=skills/frontend-qa/ui-screenshot-comparator/requirements.lock.txt
           if [[ ! -d "${lock%/*}" ]]; then lock=skills/frontend-qa/ui-screenshot-compare/requirements.lock.txt; fi
-          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 -r "$lock"
+          python3 -m pip install --disable-pip-version-check PyYAML==6.0.3 tiktoken==0.14.0 -r "$lock"
+
+      - name: Prepare verified read-only tokenizer cache
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TIKTOKEN_CACHE_DIR="$RUNNER_TEMP/tiktoken"
+          mkdir "$TIKTOKEN_CACHE_DIR"
+          (
+            cd "$TIKTOKEN_CACHE_DIR"
+            url=https://openaipublic.blob.core.windows.net/encodings
+            curl -fsS --max-time 120 "$url/o200k_base.tiktoken" -o fb374d419588a4632f3f557e76b4b70aebbca790
+            curl -fsS --max-time 120 "$url/cl100k_base.tiktoken" -o 9b5ad71b2ce5302211f9c61530b329a4922fc6a4
+            shasum -a 256 -c <<'SHA256'
+          446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d  fb374d419588a4632f3f557e76b4b70aebbca790
+          223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7  9b5ad71b2ce5302211f9c61530b329a4922fc6a4
+          SHA256
+          )
+          chmod 444 "$TIKTOKEN_CACHE_DIR"/*
+          chmod 555 "$TIKTOKEN_CACHE_DIR"
+
+      - name: Check resident description budget and catalog baseline
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken
+        run: python3 -I -B scripts/skills_token_budget.py --check --json
 
       - name: Run Skill Quality Gate (strict + full tests)
         env:
@@ -76,6 +100,8 @@ jobs:
         run: python3 -B scripts/gate.py --strict --jobs 2 --timings
 
       - name: Test repository gates
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken
         run: |
           python3 -B - <<'PY'
           import unittest
