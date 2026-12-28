@@ -158,6 +158,107 @@ class AdmissionGateTest(unittest.TestCase):
                 source.write_text("def _read_v2(): pass\nclass Example:\n    def setUp(self): pass\n", encoding="utf-8")
                 self.assertEqual(self.run_gate()[0], 0)
 
+    def write_model_contract(self):
+        owner = self.skill.parent / "agent-dispatch-coordinator"
+        self.write_indexes("sample", owner.name)
+        doc = owner / "references/dispatch.md"
+        cases = owner / "assets/examples/cases.json"
+        doc.parent.mkdir(parents=True)
+        cases.parent.mkdir(parents=True)
+        entry = (self.skill / "SKILL.md").read_text(encoding="utf-8")
+        (owner / "SKILL.md").write_text(entry.replace("name: sample", f"name: {owner.name}"), encoding="utf-8")
+        ids = ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "claude-opus-5-5"]
+        doc.write_text("## 模型白名单与契约映射\n\n" + " / ".join(ids) + "\n", encoding="utf-8")
+        cases.write_text(json.dumps({
+            "purpose": "offline-model-contract",
+            "invariants": {"execution_allowed": False, "dispatch": False},
+            "preview": [{"model": model} for model in ids],
+        }), encoding="utf-8")
+        return owner, doc, cases
+
+    def test_model_contract_accepts_only_registered_resources(self):
+        owner, doc, cases = self.write_model_contract()
+        rc, report = self.run_gate()
+        self.assertEqual(rc, 0, report)
+        self.assertEqual(report["warnings"], [])
+        for path, source in (
+            (self.skill / "references/dispatch.md", doc),
+            (self.skill / "assets/examples/cases.json", cases),
+            (owner / "references/route.md", doc),
+            (owner / "assets/examples/other.json", cases),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+        for skill in (owner, self.skill):
+            with (skill / "SKILL.md").open("a", encoding="utf-8") as file:
+                file.write(doc.read_text(encoding="utf-8"))
+        rc, report = self.run_gate()
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(len(report["warnings"]), 6)
+        for path in ("sample/SKILL.md", "sample/references/dispatch.md", "sample/assets/examples/cases.json",
+                     "agent-dispatch-coordinator/SKILL.md", "agent-dispatch-coordinator/references/route.md",
+                     "agent-dispatch-coordinator/assets/examples/other.json"):
+            self.assertTrue(any(f"/{path}:" in w and "hardcoded model version" in w for w in report["warnings"]))
+
+    def test_model_contract_rejects_missing_and_invalid_paths(self):
+        owner, doc, cases = self.write_model_contract()
+        (owner / "tool.py").write_text('# gemini-4-neon\n', encoding="utf-8")
+        for invalid in ("tool.py", "SKILL.md", "references/../SKILL.md", "assets/examples/*.json"):
+            paths = gate.MODEL_CONTRACT_FILES | {invalid}
+            with self.subTest(path=invalid), patch.object(gate, "MODEL_CONTRACT_FILES", paths):
+                rc, report = self.run_gate()
+                self.assertEqual(rc, 1)
+                self.assertIn(f"/{invalid}]: invalid model contract path", str(report["errors"]))
+                self.assertIn("tool.py:1]: hardcoded model version", str(report["warnings"]))
+        (owner / "tool.py").unlink()
+        cases.unlink()
+        rc, report = self.run_gate()
+        self.assertEqual(rc, 1)
+        self.assertIn("cases.json]: missing model contract path", str(report["errors"]))
+
+    def test_model_contract_requires_visible_heading_and_offline_json(self):
+        _, doc, cases = self.write_model_contract()
+        original = doc.read_text(encoding="utf-8")
+        for prefix in ("", "<!-- ## 模型白名单与契约映射 -->", "```\n## 模型白名单与契约映射\n```"):
+            with self.subTest(prefix=prefix):
+                doc.write_text(prefix + "\ngemini-4-neon", encoding="utf-8")
+                rc, report = self.run_gate()
+                self.assertEqual(rc, 1)
+                self.assertIn("dispatch.md]: invalid model contract", str(report["errors"]))
+                self.assertIn("hardcoded model version", str(report["warnings"]))
+        doc.write_text(original, encoding="utf-8")
+        valid = cases.read_text(encoding="utf-8")
+        for invalid in (valid[:-1], '{"x":NaN,' + valid[1:], valid.replace('"purpose"', '"other"'),
+                        '{"purpose":"other",' + valid[1:], valid.replace("false", "0"),
+                        valid.replace('"dispatch": false', '"dispatch": true'),
+                        valid.replace('"execution_allowed": false', '"execution_allowed": true')):
+            with self.subTest(data=invalid):
+                cases.write_text(invalid, encoding="utf-8")
+                rc, report = self.run_gate()
+                self.assertEqual(rc, 1)
+                self.assertIn("cases.json]: invalid model contract", str(report["errors"]))
+                self.assertIn("cases.json:1]: hardcoded model version", str(report["warnings"]))
+
+    def test_model_contract_keeps_other_ids_sections_and_secret_checks(self):
+        _, doc, cases = self.write_model_contract()
+        with doc.open("a", encoding="utf-8") as file:
+            file.write("gemini-4-neon gpt-5.4\n```\ngemini-4-carbon\n```\n## Other\ngemini-4-neon\n")
+        cases.write_text(cases.read_text(encoding="utf-8").replace("gemini-4-carbon", "gemini-4-carbon-extra"),
+                         encoding="utf-8")
+        rc, report = self.run_gate()
+        self.assertEqual(rc, 1)
+        self.assertEqual(report["errors"], [])
+        self.assertEqual(len(report["warnings"]), 4)
+        for location in ("dispatch.md:4", "dispatch.md:6", "dispatch.md:9", "cases.json:1"):
+            self.assertIn(f"{location}]: hardcoded model version", str(report["warnings"]))
+        fake = "ghp_" + "Y" * 24
+        doc.write_text("## 模型白名单与契约映射\ngemini-4-neon " + fake, encoding="utf-8")
+        rc, report = self.run_gate()
+        self.assertEqual(rc, 1)
+        self.assertIn("github_pat", str(report["errors"]))
+        self.assertNotIn(fake, str(report))
+
     def test_sensitive_lines_do_not_reach_either_output(self):
         fake = "ghp_" + "Z" * 24
         self.write_skill(f"{fake} gpt-5.4")
