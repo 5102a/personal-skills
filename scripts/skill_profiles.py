@@ -29,6 +29,9 @@ DIAGRAM_SKILLS = ("svg-diagram-creator", "excalidraw-diagram-creator")
 if any((ROOT / "skills/writing" / name / "SKILL.md").is_file() for name in DIAGRAM_SKILLS):
     PROFILES["engineering"] += DIAGRAM_SKILLS
 
+if (ROOT / "skills/engineering/agent-dispatch-coordinator/SKILL.md").is_file():
+    PROFILES["coordination"] += ("agent-dispatch-coordinator",)
+
 
 def catalog(root):
     counts = Counter(name for group in PROFILES.values() for name in group)
