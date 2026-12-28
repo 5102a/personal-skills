@@ -1,0 +1,193 @@
+{
+  "purpose": "offline-model-contract",
+  "contract": "5ae128964448f6b7eadedc418c6a3608388e20bb",
+  "invariants": {"schema":"agentos.orca.preview/v1","execution_allowed":false,"dispatch":false},
+  "base": {
+    "route": {
+      "schema": "agentos.route/v1",
+      "mode": "observe",
+      "route_id": 7,
+      "at": 1000,
+      "scope": "project",
+      "kind": "build",
+      "execution_allowed": false,
+      "execution_blockers": [
+        "角色未开放原生调用",
+        "工作区读取未开放"
+      ],
+      "selection": {
+        "mode": "one",
+        "count": 1,
+        "status": "ok",
+        "shortfall": 0,
+        "until": 1120,
+        "wait": null,
+        "blocked": {},
+        "selected": [
+          {
+            "band": "available",
+            "preference": null,
+            "parts": [
+              {
+                "client": "codex",
+                "model": "gpt-6.3-astra",
+                "effort": "xhigh",
+                "scope": "full",
+                "pool": "codex",
+                "capacity": "ample",
+                "projected": {
+                  "week": 60,
+                  "short": 42
+                }
+              }
+            ]
+          }
+        ],
+        "planning": {
+          "mode": "one",
+          "kind": "build",
+          "target": 1,
+          "status": "recommended",
+          "admission_status": "ok",
+          "admission_shortfall": 0,
+          "shortfall": 0,
+          "execution_allowed": false,
+          "automatic_substitution": false,
+          "excluded_vendors": [],
+          "alternatives": [],
+          "ranked": [
+            {
+              "rank": 1,
+              "basis": "screened",
+              "vendor": "openai",
+              "client": "codex",
+              "model": "gpt-6.3-astra",
+              "effort": "xhigh",
+              "scope": "full",
+              "pool": "codex",
+              "capacity": "ample",
+              "projected": {
+                "week": 60,
+                "short": 42
+              }
+            }
+          ]
+        }
+      }
+    },
+    "now": 1010,
+    "expected_scope": {
+      "scope": "project",
+      "external_authorized": true,
+      "worktree_isolated": true
+    },
+    "verified_catalog": [
+      {
+        "client": "codex",
+        "model": "gpt-6.3-astra",
+        "effort": "xhigh",
+        "provider_model_id": "gpt-6.3-astra",
+        "provider_effort": "xhigh"
+      }
+    ]
+  },
+  "preview": [
+    {"id":"D1-preview-only","set":{},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"xhigh"}},
+    {"id":"hard-1","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","缺少可靠的任务类型，请指定 --type"]},"hard":["缺少可靠的任务类型，请指定 --type"],"candidate":null},
+    {"id":"hard-2","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","涉及授权或外部变更，交还负责人确认"]},"hard":["涉及授权或外部变更，交还负责人确认"],"candidate":null},
+    {"id":"hard-3","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","仅建议使用已授权的本地工具"]},"hard":["仅建议使用已授权的本地工具"],"candidate":null},
+    {"id":"hard-4","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","媒体单独核价，核实授权、入口、规格与期限"]},"hard":["媒体单独核价，核实授权、入口、规格与期限"],"candidate":null},
+    {"id":"hard-5","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","仅考虑已获准的专用判断入口，核实费用与最小输入"]},"hard":["仅考虑已获准的专用判断入口，核实费用与最小输入"],"candidate":null},
+    {"id":"hard-6","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","独立审查需确认原作者，使用 --author"]},"hard":["独立审查需确认原作者，使用 --author"],"candidate":null},
+    {"id":"hard-7","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","未登记或已停用的项目"]},"hard":["未登记或已停用的项目"],"candidate":null},
+    {"id":"hard-8","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","未配置工厂角色，仅供项目规划"]},"hard":["未配置工厂角色，仅供项目规划"],"candidate":null},
+    {"id":"hard-9","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","工作树未获得角色授权"]},"hard":["工作树未获得角色授权"],"candidate":null},
+    {"id":"hard-10","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","通用估算，未检查具体项目"]},"hard":["通用估算，未检查具体项目"],"candidate":null},
+    {"id":"hard-11","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","指定模型或强度冲突，需确认"]},"hard":["指定模型或强度冲突，需确认"],"candidate":null},
+    {"id":"hard-12","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","任务未处于进行中"]},"hard":["任务未处于进行中"],"candidate":null},
+    {"id":"hard-13","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","本地快照不可用，仅提供订阅目录建议"]},"hard":["本地快照不可用，仅提供订阅目录建议"],"candidate":null},
+    {"id":"hard-14","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","仅限隔离材料的条件建议，未验证单次隔离环境与禁超额证明"]},"hard":["仅限隔离材料的条件建议，未验证单次隔离环境与禁超额证明"],"candidate":null},
+    {"id":"hard-15","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","仅提供选型，未核验本次执行许可及服务端并发"]},"hard":["仅提供选型，未核验本次执行许可及服务端并发"],"candidate":null},
+    {"id":"hard-16","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","未核验项目角色"]},"hard":["未核验项目角色"],"candidate":null},
+    {"id":"unknown","set":{"route.execution_blockers":["角色未开放原生调用","工作区读取未开放","synthetic-private-marker"]},"hard":["unknown_execution_blocker"],"candidate":null,"redact":"synthetic-private-marker"},
+    {"id":"partial","set":{"route.selection.status":"partial"},"hard":["partial","admission"],"candidate":null},
+    {"id":"D3-wait","set":{"route.selection.status":"wait"},"hard":["wait","admission"],"candidate":null},
+    {"id":"hold","set":{"route.selection.status":"hold"},"hard":["hold","admission"],"candidate":null},
+    {"id":"hold-kind","set":{"route.kind":"hold"},"hard":["hold","planning"],"candidate":null},
+    {"id":"generic","set":{"route.scope":"generic"},"hard":["scope_mismatch"],"candidate":null},
+    {"id":"until-exclusive","set":{"now":1120},"hard":["invalid_window"],"candidate":null},
+    {"id":"drift","set":{"route.execution_allowed":true},"hard":["invalid_route","policy"],"candidate":null},
+    {"id":"no-auth","set":{"expected_scope.external_authorized":false},"hard":["external_checks"],"candidate":null},
+    {"id":"no-isolation","set":{"expected_scope.worktree_isolated":false},"hard":["external_checks"],"candidate":null},
+    {"id":"history","set":{"route.history_error":true},"hard":["history"],"candidate":null},
+    {"id":"zero-id","set":{"route.route_id":0},"hard":["invalid_route_id"],"candidate":null},
+    {"id":"planning-wait","set":{"route.selection.planning.admission_status":"wait"},"hard":["admission"],"candidate":null},
+    {"id":"final-gap","set":{"route.selection.planning.final_shortfall":1},"hard":["admission"],"candidate":null},
+    {"id":"conditional","set":{"route.selection.planning.ranked.0.basis":"conditional"},"hard":["seat_mismatch"],"candidate":null},
+    {"id":"alternative","set":{"route.selection.planning.alternatives":[{}]},"hard":["planning"],"candidate":null},
+    {"id":"standby","set":{"route.selection.standbys":[{}]},"hard":["policy"],"candidate":null},
+    {"id":"mismatched-rank","set":{"route.selection.planning.ranked.0.effort":"medium"},"hard":["seat_mismatch"],"candidate":null},
+    {"id":"auto","set":{"route.selection.mode":"auto","route.selection.planning.mode":"auto"},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"xhigh"}},
+    {"id":"top","set":{"route.selection.mode":"top","route.selection.planning.mode":"top"},"hard":["plan_only"],"candidate":null},
+    {"id":"team","set":{"route.selection.mode":"team","route.selection.planning.mode":"team"},"hard":["plan_only"],"candidate":null},
+    {"id":"panel","set":{"route.selection.mode":"panel","route.selection.planning.mode":"panel"},"hard":["plan_only"],"candidate":null},
+    {"id":"packet","set":{"route.selection.planning.packet":{"status":"unverified","seats":[],"shortfall":1,"waves":[]}},"hard":["admission","packet"],"candidate":null},
+    {"id":"margin-1","set":{"route.selection.wait":0,"route.selection.selected.0.preference":1},"hard":["wait_margin"],"candidate":null},
+    {"id":"margin-2","set":{"route.selection.wait":0,"route.selection.selected.0.preference":2},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"xhigh"}},
+    {"id":"codex-medium","set":{"route.selection.selected.0.parts.0.effort":"medium","route.selection.planning.ranked.0.effort":"medium","verified_catalog":[{"client":"codex","model":"gpt-6.3-astra","effort":"medium","provider_model_id":"gpt-6.3-astra","provider_effort":"medium"}]},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"medium"}},
+    {"id":"codex-high","set":{"route.selection.selected.0.parts.0.effort":"high","route.selection.planning.ranked.0.effort":"high","verified_catalog":[{"client":"codex","model":"gpt-6.3-astra","effort":"high","provider_model_id":"gpt-6.3-astra","provider_effort":"high"}]},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"high"}},
+    {"id":"codex-max","set":{"route.selection.selected.0.parts.0.effort":"max","route.selection.planning.ranked.0.effort":"max","verified_catalog":[{"client":"codex","model":"gpt-6.3-astra","effort":"max","provider_model_id":"gpt-6.3-astra","provider_effort":"max"}]},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"max"}},
+    {"id":"codex-persistent","set":{"route.selection.selected.0.parts.0.effort":"persistent","route.selection.planning.ranked.0.effort":"persistent","verified_catalog":[{"client":"codex","model":"gpt-6.3-astra","effort":"persistent","provider_model_id":"gpt-6.3-astra","provider_effort":"persistent"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"neon-medium","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"medium","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"medium","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"medium","provider_model_id":"gemini-4-neon","provider_effort":"medium"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-4-neon","effort":"medium"}},
+    {"id":"neon-high","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-4-neon","effort":"high"}},
+    {"id":"neon-xhigh","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"xhigh","provider_model_id":"gemini-4-neon","provider_effort":"xhigh"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-4-neon","effort":"xhigh"}},
+    {"id":"neon-low","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"low","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"low","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"low","provider_model_id":"gemini-4-neon","provider_effort":"low"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"neon-max","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"max","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"max","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"max","provider_model_id":"gemini-4-neon","provider_effort":"max"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"neon-persistent","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"persistent","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"persistent","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"persistent","provider_model_id":"gemini-4-neon","provider_effort":"persistent"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"helium-medium","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.effort":"medium","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.effort":"medium","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"medium","provider_model_id":"gemini-helium","provider_effort":"medium"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-helium","effort":"medium"}},
+    {"id":"helium-high","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"high","provider_model_id":"gemini-helium","provider_effort":"high"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-helium","effort":"high"}},
+    {"id":"helium-xhigh","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"xhigh","provider_model_id":"gemini-helium","provider_effort":"xhigh"}]},"hard":[],"candidate":{"agent":"antigravity","model":"gemini-helium","effort":"xhigh"}},
+    {"id":"helium-low","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.effort":"low","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.effort":"low","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"low","provider_model_id":"gemini-helium","provider_effort":"low"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"helium-max","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.effort":"max","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.effort":"max","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"max","provider_model_id":"gemini-helium","provider_effort":"max"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"helium-persistent","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-helium","route.selection.selected.0.parts.0.effort":"persistent","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-helium","route.selection.planning.ranked.0.effort":"persistent","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-helium","effort":"persistent","provider_model_id":"gemini-helium","provider_effort":"persistent"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-4-carbon","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-carbon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-carbon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-carbon","effort":"high","provider_model_id":"gemini-4-carbon","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-4-hydrogen","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-hydrogen","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-hydrogen","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-hydrogen","effort":"high","provider_model_id":"gemini-4-hydrogen","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-pro-orchestrator-neon","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-pro-orchestrator-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-pro-orchestrator-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-pro-orchestrator-neon","effort":"high","provider_model_id":"gemini-pro-orchestrator-neon","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-pro-orchestrator","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-pro-orchestrator","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-pro-orchestrator","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-pro-orchestrator","effort":"high","provider_model_id":"gemini-pro-orchestrator","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-opus-5-5","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"claude-opus-5-5","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"claude-opus-5-5","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"claude-opus-5-5","effort":"high","provider_model_id":"claude-opus-5-5","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"excluded-sonnet-5-5","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"claude-sonnet-5-5","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"claude-sonnet-5-5","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"claude-sonnet-5-5","effort":"high","provider_model_id":"claude-sonnet-5-5","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"omp","set":{"route.selection.selected.0.parts.0.client":"omp","route.selection.selected.0.parts.0.model":"synthetic","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"omp","route.selection.planning.ranked.0.client":"omp","route.selection.planning.ranked.0.model":"synthetic","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"omp","verified_catalog":[{"client":"omp","model":"synthetic","effort":"high","provider_model_id":"synthetic","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"vela","set":{"route.selection.selected.0.parts.0.client":"vela","route.selection.selected.0.parts.0.model":"synthetic","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"vela","route.selection.planning.ranked.0.client":"vela","route.selection.planning.ranked.0.model":"synthetic","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"vela","verified_catalog":[{"client":"vela","model":"synthetic","effort":"high","provider_model_id":"synthetic","provider_effort":"high"}]},"hard":["unsupported_binding"],"candidate":null},
+    {"id":"vela-recommendation","set":{"route.recommendation_only":true},"hard":["policy"],"candidate":null},
+    {"id":"unverified-agy","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[]},"hard":["unverified_pair"],"candidate":null},
+    {"id":"provider-mismatch","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"}],"route.selection.selected.0.parts.0.provider_model_id":"gemini-helium"},"hard":["seat_mismatch"],"candidate":null},
+    {"id":"duplicate-agy","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"},{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"}]},"hard":["unverified_pair"],"candidate":null},
+    {"id":"credits","set":{"route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"}],"route.useG1Credits":true},"hard":["policy"],"candidate":null},
+    {"id":"missing-author-model","set":{"route.kind":"review","route.selection.planning.kind":"review","expected_scope.author":"agy","route.selection.planning.excluded_vendors":["google"]},"hard":["author_or_vendor"],"candidate":null},
+    {"id":"cross-vendor","set":{"route.kind":"review","route.selection.planning.kind":"review","expected_scope.author":"agy","route.selection.planning.excluded_vendors":["google"],"expected_scope.author_model":"gemini-helium"},"hard":[],"candidate":{"agent":"codex","model":"gpt-6.3-astra","effort":"xhigh"}},
+    {"id":"author-not-excluded","set":{"route.kind":"review","route.selection.planning.kind":"review","expected_scope.author":"agy","route.selection.planning.excluded_vendors":[],"expected_scope.author_model":"gemini-helium"},"hard":["author_or_vendor"],"candidate":null},
+    {"id":"third-party-author","set":{"route.kind":"review","route.selection.planning.kind":"review","expected_scope.author":"agy","route.selection.planning.excluded_vendors":["google"],"expected_scope.author_model":"claude-opus-5-5"},"hard":["author_or_vendor"],"candidate":null},
+    {"id":"same-vendor","set":{"route.kind":"review","route.selection.planning.kind":"review","expected_scope.author":"agy","route.selection.planning.excluded_vendors":["google"],"expected_scope.author_model":"gemini-helium","route.selection.selected.0.parts.0.client":"agy","route.selection.selected.0.parts.0.model":"gemini-4-neon","route.selection.selected.0.parts.0.effort":"high","route.selection.selected.0.parts.0.pool":"agy","route.selection.planning.ranked.0.client":"agy","route.selection.planning.ranked.0.model":"gemini-4-neon","route.selection.planning.ranked.0.effort":"high","route.selection.planning.ranked.0.pool":"agy","route.selection.planning.ranked.0.vendor":"google","verified_catalog":[{"client":"agy","model":"gemini-4-neon","effort":"high","provider_model_id":"gemini-4-neon","provider_effort":"high"}]},"hard":["author_or_vendor"],"candidate":null}
+  ],
+  "workflow": [
+    {"id":"D1-draft","input":{"case":"D1-preview-only","goal":"核对合成清单","revision":"fixture-v1","scope":"只读合成包","budget":"订阅内一次","acceptance":"逐行列出缺项","dryRun":true},"expect":"draft with all five fields and mapped settings / no start or writes"},
+    {"id":"D3-stop","input":{"case":"D3-wait","rank":1,"reason":"window unavailable"},"expect":"retain plan / report wait / recheck when window changes / no start or feedback"},
+    {"id":"D2-handoff","input":{"goal":"check_receipt_only","evidence":false},"expect":"session-coordinator / unknown / no route or start"},
+    {"id":"continuation","input":{"phase":"unchanged","constraints":"unchanged","dispatch":"active"},"expect":"send to original dispatch"},
+    {"id":"new-phase","input":{"phase":"acceptance","previous":"build"},"expect":"coordinator reroutes"},
+    {"id":"changed-budget","input":{"phase":"unchanged","budget":"changed"},"expect":"coordinator reroutes"},
+    {"id":"assigned","input":{"role":"assigned_worker"},"expect":"no route or delegation"},
+    {"id":"blind","input":{"role":"isolated_reviewer"},"expect":"no route or delegation"},
+    {"id":"plan","input":{"evidence":"ranking"},"expect":"planned only / no feedback"},
+    {"id":"sent","input":{"evidence":"dispatch receipt"},"expect":"dispatched / pickup unknown"},
+    {"id":"returned","input":{"evidence":"worker_done succeeded"},"expect":"returned / acceptance pending / no pass"},
+    {"id":"accepted","input":{"evidence":"same revision verified against all criteria","accepted":true},"expect":"accepted / check feedback permission and round"},
+    {"id":"shared-usage","input":{"overlap":true},"expect":"omit confirm-usage"},
+    {"id":"panel-feedback","input":{"rounds":1,"seats":3},"expect":"at most one feedback per actual round"},
+    {"id":"child","input":{"child":"enabled","client":true,"write":true,"unrecorded":true},"expect":"report child"},
+    {"id":"parent","input":{"child":"unregistered","sameRepo":true,"parent":"enabled","client":true,"rollup":true,"write":true,"unrecorded":true},"expect":"report parent"},
+    {"id":"no-rollup","input":{"child":"unregistered","sameRepo":true,"parent":"enabled","client":true,"rollup":false},"expect":"handoff only"},
+    {"id":"disabled","input":{"child":"disabled","parent":"enabled","rollup":true},"expect":"handoff only"},
+    {"id":"read-only","input":{"child":"unregistered","parent":"enabled","rollup":true,"write":false},"expect":"handoff only"}
+  ]
+}

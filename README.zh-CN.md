@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-这里收录 21 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
+这里收录 22 个可跨项目复用的 Agent Skill，覆盖研发、协作、前端验收、Git 和写作。部分技能指令和描述使用中文。首次使用建议只安装一项，再确认客户端实际加载了什么。
 
 [安装一个 Skill](#安装与跨设备同步) · [按任务选择](#按任务选择) · [查看清单](#技能清单) · [按角色核验](#按角色核验) · [贡献与安全](#贡献与安全)
 
@@ -12,7 +12,7 @@
 
 ### 预览、安装和卸载一个 Skill
 
-使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 21 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
+使用 Git 和 Bash。克隆到新目录，确认检出内容可信后，在仓库根目录逐步执行。清单应显示 22 个 `分类/名称` 条目。预览不写入客户端目录，也不测试软链权限。
 
 ```bash
 git clone https://github.com/5102a/personal-skills.git
@@ -80,6 +80,7 @@ python -I -B "$dest/scripts/assess.py" .
 | 实现与预期不符 | `design-reviewer` 对照需求和工程规范 | 复现不稳定或根因有多种解释时用 `bug-diagnostician` |
 | 实现可独立验收的行为 | `test-first-developer` | 只评估是否需要抽象时用 `complexity-reviewer` |
 | 多个会话同时推进 | `session-coordinator` 交接状态 | 在同一工作树编辑前用 `worktree-coordinator` 检查占用 |
+| 按 AgentOS 选型规划 Orca 派工 | `agent-dispatch-coordinator` | 只查原会话接手情况用 `session-coordinator`，已受派执行者不再选型 |
 | 给项目分阶段建质量保障体系 | `quality-assurance-coordinator` 从一个风险做试点，再复验和推广 | 仓库协作与防改闸体检用 `engineering-controls-auditor`，单个行为的测试先行开发用 `test-first-developer` |
 | 任务反复返工 | `engineering-controls-auditor` 核查环境 | 能复现 Skill 漏判时用 `skill-evaluator`，确认缺少可复用能力后用 `custom-skill-creator` |
 
@@ -100,6 +101,7 @@ python -I -B "$dest/scripts/assess.py" .
 | [`design-reviewer`](skills/engineering/design-reviewer/SKILL.md) | 审视方案与实现偏差 → 收敛最终态设计 → 落地并验证的完整闭环 | `SKILL.md` |
 | [`worktree-coordinator`](skills/engineering/worktree-coordinator/SKILL.md) | 多 Agent 共享同一 worktree 时的文件/符号占用登记与冲突避让 | `scripts/`, `tests/` |
 | [`session-coordinator`](skills/engineering/session-coordinator/SKILL.md) | 核对原项目会话、写入负责人和任务版本，区分已接手与已完成。 | [跨客户端交接](skills/engineering/session-coordinator/references/handoff.md) · `scripts/`、`tests/` |
+| [`agent-dispatch-coordinator`](skills/engineering/agent-dispatch-coordinator/SKILL.md) | 核对准入与型号，拟定任务单，按回执验收后再登记实绩。 | [派发指南](skills/engineering/agent-dispatch-coordinator/references/dispatch.md) · [任务单](skills/engineering/agent-dispatch-coordinator/assets/templates/spec.md) · [回执](skills/engineering/agent-dispatch-coordinator/assets/templates/receipt.md) |
 | [`open-source-maintainer`](skills/engineering/open-source-maintainer/SKILL.md) | Open Source Maintainer，开源项目 SDLC 体检、文档与治理、审查合码、CI、发布维护和公开准入 | `SKILL.md` + [分场景指南与离线体检](skills/engineering/open-source-maintainer/references/project-assessment.md) |
 | [`quality-assurance-coordinator`](skills/engineering/quality-assurance-coordinator/SKILL.md) | 从一项风险试点，评估是否值得推广。核对有效结论、额外等待和成本。 | [设计基线](skills/engineering/quality-assurance-coordinator/references/quality-model.md) · [项目示例](skills/engineering/quality-assurance-coordinator/references/examples.md) · [覆盖口径](skills/engineering/quality-assurance-coordinator/references/coverage.md) · [PR 门禁引入](skills/engineering/quality-assurance-coordinator/references/pr-gates.md) · [运行复盘](skills/engineering/quality-assurance-coordinator/references/pr-runs.md) |
 | [`engineering-controls-auditor`](skills/engineering/engineering-controls-auditor/SKILL.md) | 新项目构建或存量项目改造 AI-Native 工程控制系统：只读体检、最小核心落地、痛点触发升级、实测探针（指导 SOP，需因地制宜） | `references/`, `assets/` |
@@ -165,7 +167,7 @@ python3 -B scripts/skill_profiles.py --profile personal --profile engineering
 python3 -B scripts/skill_profiles.py --profile personal --installed ~/.agents/skills --exact
 ```
 
-重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 21 项版本并输出选路题包。上述检查不修改安装目录。
+重复 `--skill` 或 `--profile` 取并集，两种不能混用，都省略时列出全部。核验逐项比较技能的版本指纹。`--exact` 还会拒绝其他本库入口，包括同名别名和旧名副本。**整库安装**后可执行 `python3 -B scripts/skill_eval.py --installed ~/.agents/skills` 核对 22 项版本并输出选路题包。上述检查不修改安装目录。
 
 ### 核对项目技能版本
 
