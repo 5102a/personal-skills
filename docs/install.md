@@ -2,6 +2,22 @@
 
 从[任务表](../README.zh-CN.md#按任务选择)选一个入口。下面用 `open-source-maintainer` 演示。只想检查目录时直接跳到[只读核验](#只读核验)。安装和卸载会改变本机的技能目录，先确认没有其他进程在更新它。
 
+## Orca 与旧端的边界
+
+Orca 会话中仅使用 `bash scripts/install.sh --list` 和 `bash scripts/install.sh --dry-run`。预演不创建软链探针，`auto` 按可创建软链展示计划。需要核对受管副本时用 `--dry-run --mode copy`。不带目标和技能名的预演以 `agents` 全库为例。
+
+- 检测到任何 `ORCA_*` 环境变量（包括 `ORCA_SESSION_ID`、`ORCA_AGENT_SESSION_ID`、`ORCA_TERMINAL_HANDLE`、`ORCA_CLI_COMMAND`）时，安装和卸载均拒绝执行。改动旧端请在独立的普通终端按授权操作。改 HOME 或加批量确认都不能解除限制。
+- 目标只能是 `agents`、`claude`、`codex`、`trae`。一个客户端用 `--target agents`，多个用一次 `--targets agents,codex`。兼容旧写法 `--targets agents`。路径、Orca（任意大小写）、未知目标、空项、重复目标和重复目标参数都会被拒绝。不要用空格分隔客户端。
+- 写入前检查 HOME、所有客户端目录、技能目录及软链探针目录的原路径与物理路径。任何一处指向 `.orca`、`Orca`（含 workspaces、sessions）、`Orca.app`、`bots`、`.bots` 等目录时，整次请求失败。检查不区分大小写。原有指向本检出的技能软链按链接本身核对归属和卸载，不沿它写入源码。执行期间不要并发改动目标或父链。
+- 安装器不自动扫描、迁移或清理旧全局链接。无参调用返回 1。安装与卸载都要指定旧端和技能名。全量用 `--all`，按分类用 `--category`，两者都须加 `--legacy-global`，不能与点名选择混用。批量确认不扩大客户端范围。全库和 Git 分类包含两个手动调用的 Git 技能，先核对客户端权限。
+
+以下仅预览。核对清单后才可去掉 `--dry-run`。卸载时另加 `--uninstall`，先从原检出预演。
+
+```bash
+bash scripts/install.sh --dry-run --target agents --all --legacy-global
+bash scripts/install.sh --dry-run --targets agents,codex --category writing --legacy-global
+```
+
 ## 固定一个提交
 
 在 Bash 中准备一个全新目录。需要 Git、Python 3.12 和 PyYAML 6.0.3（建议在虚拟环境运行 `python -m pip install PyYAML==6.0.3`）。仅在确认仓库和提交可信后运行其中的脚本。
@@ -34,19 +50,19 @@ git log -1 --format='%H %s' -- skills/engineering/open-source-maintainer
 ```bash
 name=open-source-maintainer
 dest="$HOME/.agents/skills"
-bash scripts/install.sh --dry-run --targets agents "$name"
-bash scripts/install.sh --targets agents "$name"
+bash scripts/install.sh --dry-run --target agents "$name"
+bash scripts/install.sh --target agents "$name"
 test -L "$dest/$name" && test "$dest/$name" -ef "skills/engineering/$name"
 ```
 
-遇到 `[preserve]`、`[drift]` 或 `Skip unknown skill` 时停止并查明来源，默认兼容模式下这些情况仍返回退出码 `0`。需要由安装器直接拦截时，加上 `--strict`（见下节）。重复安装且内容与模式一致时显示 `[skip]`，视为已安装并返回 `0`。检查所有客户端来源，避免重复启用。
+遇到 `[preserve]`、`[drift]` 或 `Skip unknown skill` 时停止并查明来源。为避免把空格分隔的客户端误当技能，实际执行时用 `--target` 指定未知名称或将未知名称与已知技能混用都会报错。旧式 `--targets` 在全部名称未知时默认只警告并退出，不创建目录。需要统一拦截未知名称、漂移与冲突时，加上 `--strict`（见下节）。重复安装且内容与模式一致时显示 `[skip]`，视为已安装并返回 `0`。检查所有客户端来源，避免重复启用。
 
 ## 严格模式、漂移判定与回滚语义
 
 - **`--strict`（可选严格模式）**：在触及任何目标目录前执行只读预检。检测到未知技能名、同名冲突（`[preserve]`：外链、其他来源受管副本、非受管文件或目录）、受管副本内容漂移（`[drift]`）或模式不匹配（`[drift]`：例如期望受管副本但目标为软链，或反之）时，汇总报告问题并以退出码 `1` 终止，不做任何写入。`--dry-run --strict` 同样执行预检并返回对应退出码。
 - **漂移判定**：软链模式校验 `readlink` 指向是否与源目录一致；受管副本模式除 `.personal-skills-install-source` 单行来源标记外，还逐项核对目录结构、文件类型、软链目标及常规文件字节摘要（仅忽略顶层标记文件）。发现差异时报告 `[drift]` 且不自动覆盖。
 - **事务回滚**：正式执行（非 `--dry-run`）会记录本次新建目录、新建软链、新建受管副本、安装暂存目录（`.skill-copy.*`）以及卸载前的暂存备份（软链原目标或受管副本临时备份目录 `.skill-backup.*`）。任意步骤失败（含跨技能或跨 `--targets` 失败）或收到 `INT`/`TERM` 时，按逆序回滚本次改动并返回非零退出码；不会删除安装前已存在且非本次写入的文件或目录。卸载全部成功后才清理暂存备份。
-- **退出码**：`0` 表示完成（含内容一致的重复安装、非严格模式下的 `[preserve]`/`[drift]`/`Skip unknown skill` 及 `--dry-run` 预演通过）；`1` 表示参数或模式校验失败、`--mode symlink` 下环境不支持软链、`--strict` 预检失败、运行期步骤失败并触发回滚，或提交阶段清理暂存备份失败（输出 `[cleanup-error]`）；`130`/`143` 表示收到 `INT`/`TERM` 并触发回滚。
+- **退出码**：`0` 表示完成（含内容一致的重复安装、非严格模式下的 `[preserve]`/`[drift]`、旧式未知名称空操作及 `--dry-run` 预演通过）；`1` 表示参数或模式校验失败、`--mode symlink` 下环境不支持软链、`--strict` 预检失败、运行期步骤失败并触发回滚，或提交阶段清理暂存备份失败（输出 `[cleanup-error]`）；`130`/`143` 表示收到 `INT`/`TERM` 并触发回滚。
 
 ## 只读核验
 
@@ -84,8 +100,8 @@ python -B scripts/skill_profiles.py --skill open-source-maintainer --installed "
 ```bash
 name=open-source-maintainer
 dest="$HOME/.agents/skills"
-bash scripts/install.sh --dry-run --uninstall --targets agents "$name"
-bash scripts/install.sh --uninstall --targets agents "$name"
+bash scripts/install.sh --dry-run --uninstall --target agents "$name"
+bash scripts/install.sh --uninstall --target agents "$name"
 test ! -L "$dest/$name" && test ! -e "$dest/$name"
 ```
 
@@ -99,7 +115,7 @@ test ! -L "$dest/$name" && test ! -e "$dest/$name"
 python -I -B scripts/rollback_drill.py --mode auto --json
 ```
 
-该演练只证明脚本与合成环境流程，不代表真实客户端已加载；真实发布、安装、卸载与回滚仍需按上述验收与恢复步骤由授权方执行。
+演练仅在核实合成 HOME 和客户端目录未重定向后，为安装器子进程移除继承的 Orca 变量，保留父进程环境。该演练只证明脚本与合成环境流程，不代表真实客户端已加载；真实发布、安装、卸载与回滚仍需按上述验收与恢复步骤由授权方执行。
 
 ## 客户端差异
 

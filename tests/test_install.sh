@@ -6,6 +6,12 @@ test_home="$(mktemp -d "$temp_root/skill-install.XXXXXXXX")"
 [[ "$(cd "$test_home" && pwd -P)" == "$temp_root"/skill-install.* ]]
 trap 'rm -rf -- "$test_home"' EXIT
 
+# Emulate a legacy shell only after pinning HOME and probe files to this
+# fresh fixture. The installer itself has no test switch or HOME exception.
+export HOME="$test_home" TMPDIR="$test_home" USERPROFILE="$test_home"
+unset BASH_ENV
+for key in "${!ORCA_@}"; do unset "$key"; done
+
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 marker=".personal-skills-install-source"
 
@@ -45,7 +51,7 @@ run_symlink_suite() {
   install_skills --targets agents,codex grill
   [[ "$(readlink "$agents/$clarifier")" == "$external/skill" ]] || fail "installation replaced an external symlink"
   [[ -L "$codex/$clarifier" && "$codex/$clarifier" -ef "$skill" ]] || fail "installation did not link the Codex skill"
-  install_skills yagni-ladder design-audit-implement
+  install_skills --target agents yagni-ladder design-audit-implement
   [[ -f "$agents/$reviewer/keep" && ! -L "$agents/$reviewer" ]] || fail "installation replaced an existing directory"
   [[ "$(readlink "$agents/$design")" == "$external/missing" ]] || fail "installation replaced a dangling external symlink"
 
@@ -87,7 +93,7 @@ run_copy_suite() {
   local codex="$suite_home/.codex/skills"
   install_skills() { HOME="$suite_home" bash "$repo/scripts/install.sh" "$@"; }
 
-  if install_skills --mode invalid grill; then
+  if install_skills --target agents --mode invalid grill; then
     fail "invalid mode accepted"
   fi
   [[ ! -e "$agents" ]] || fail "partial install before mode validation"
@@ -113,7 +119,7 @@ run_copy_suite() {
   [[ -f "$codex/$clarifier/SKILL.md" && "$(<"$codex/$clarifier/$marker")" == "$skill" ]] || fail "copy install missing SKILL.md or ownership marker"
   cmp -s "$skill/SKILL.md" "$codex/$clarifier/SKILL.md" || fail "copied SKILL.md differs from source"
 
-  install_skills "${mode_args[@]}" yagni-ladder design-audit-implement
+  install_skills "${mode_args[@]}" --target agents yagni-ladder design-audit-implement
   [[ -f "$agents/$reviewer/keep" && ! -e "$agents/$reviewer/$marker" ]] || fail "copy install replaced an unmanaged directory"
   [[ -f "$agents/$design/keep" && "$(<"$agents/$design/$marker")" == "$external/missing" ]] || fail "copy install replaced a foreign managed copy"
 
@@ -305,6 +311,118 @@ make_wrapper() {
   printf '#!/usr/bin/env bash\n%s\n' "$body" > "$wrapper_path"
   chmod +x "$wrapper_path"
 }
+
+# Catch transient probes as well as persistent directory or content changes.
+check_read_only() {
+  local expected="$1" rc=0 output before after
+  shift
+  before="$(find "$fixture" -print -type f -exec cksum {} + | LC_ALL=C sort)"
+  output="$(PATH="$audit_bin:$PATH" bash "$repo/scripts/install.sh" "$@" 2>&1)" || rc=$?
+  [[ "$rc" -eq "$expected" ]] || fail "expected $expected for [$*], got $rc: $output"
+  [[ -n "$output" && ! -e "$audit_log" ]] || fail "missing diagnostic or attempted write for [$*]: $output"
+  after="$(find "$fixture" -print -type f -exec cksum {} + | LC_ALL=C sort)"
+  [[ "$before" == "$after" ]] || fail "tree changed for [$*]"
+}
+
+run_isolation_suite() (
+  local fixture="$test_home/isolation" audit_bin="$test_home/audit-bin" tool key path
+  export audit_log="$test_home/write-attempt"
+  export HOME="$fixture/home" TMPDIR="$fixture/tmp"
+  mkdir -p "$HOME" "$TMPDIR" "$audit_bin"
+  for tool in mkdir ln cp mv rm rmdir; do
+    make_wrapper "$audit_bin/$tool" 'printf "%s\n" "$0" >> "$audit_log"; exit 1'
+  done
+  check_read_only 1
+  check_read_only 1 "$clarifier"
+  check_read_only 1 --uninstall
+  check_read_only 1 --target agents
+  check_read_only 1 --targets agents --all
+  check_read_only 1 --all --legacy-global
+  check_read_only 1 --target agents --legacy-global
+  check_read_only 1 --target agents --category writing
+  check_read_only 1 --target agents --category writing,unknown --legacy-global
+  check_read_only 1 --target agents --category '' --legacy-global
+  check_read_only 1 --target agents --all --legacy-global "$clarifier"
+  check_read_only 1 --target orca "$clarifier"
+  check_read_only 1 --target OrCa "$clarifier"
+  check_read_only 1 --target "$fixture/.orca/bots/demo" "$clarifier"
+  check_read_only 1 --target agents,orca "$clarifier"
+  check_read_only 1 --targets agents,ORCA "$clarifier"
+  check_read_only 1 --targets "agents orca" "$clarifier"
+  check_read_only 1 --target agents orca "$clarifier"
+  check_read_only 1 --target agents unknown-client "$clarifier"
+  check_read_only 1 --strict --target agents unknown-client "$clarifier"
+  check_read_only 1 --targets agents unknown-client "$clarifier"
+  check_read_only 1 --targets invalid --targets agents "$clarifier"
+  check_read_only 1 --target orca --target agents "$clarifier"
+  check_read_only 1 --target agents --targets orca "$clarifier"
+  check_read_only 1 --target agents --target codex "$clarifier"
+  check_read_only 1 --targets agents,,codex "$clarifier"
+  check_read_only 1 --targets agents,agents "$clarifier"
+  check_read_only 1 --targets=orca "$clarifier"
+  check_read_only 1 --dry-run --target ORCA "$clarifier"
+  check_read_only 1 --list --targets orca,agents
+  check_read_only 0 --list
+  check_read_only 0 --dry-run
+  [[ ! -e "$HOME/.agents" ]] || fail "read-only commands created a client"
+
+  bash "$repo/scripts/install.sh" --target agents --mode copy "$clarifier"
+  local copy="$HOME/.agents/skills/$clarifier"
+  [[ -f "$copy/$marker" ]] || fail "explicit install missing marker"
+  for key in ORCA_SESSION_ID ORCA_AGENT_SESSION_ID ORCA_TERMINAL_HANDLE ORCA_CLI_COMMAND; do
+    export "$key=fixture"
+    check_read_only 1 --target codex --mode copy "$clarifier"
+    check_read_only 1 --target agents --uninstall "$clarifier"
+    check_read_only 1 --target agents --all --legacy-global
+    check_read_only 0 --list
+    check_read_only 0 --dry-run "$clarifier"
+    check_read_only 0 --dry-run --mode symlink "$clarifier"
+    check_read_only 0 --uninstall --dry-run "$clarifier"
+    unset "$key"
+  done
+  check_read_only 1 --target agents --uninstall --all
+  cmp -s "$copy/SKILL.md" "$skill/SKILL.md" || fail "refused request changed installed bytes"
+  bash "$repo/scripts/install.sh" --target agents --uninstall "$clarifier"
+  [[ ! -e "$copy" ]] || fail "explicit uninstall left a managed copy"
+
+  for path in .OrCa/bots/demo Orca/workspaces/example orca/sessions/example; do
+    mkdir -p "$fixture/$path"
+    HOME="$fixture/$path" check_read_only 1 --target agents --mode copy "$clarifier"
+    TMPDIR="$fixture/$path" check_read_only 1 --target agents "$clarifier"
+  done
+  bash "$repo/scripts/install.sh" --target claude --category writing --legacy-global --mode copy >/dev/null
+  [[ -f "$HOME/.claude/skills/workplace-writer/$marker" && ! -e "$HOME/.claude/skills/$clarifier" ]] || fail "wrong category scope"
+  bash "$repo/scripts/install.sh" --target trae --all --legacy-global --mode copy >/dev/null
+  [[ -f "$HOME/.trae/skills/workplace-writer/$marker" && -f "$HOME/.trae/skills/$clarifier/$marker" ]] || fail "bulk selection incomplete"
+  bash "$repo/scripts/install.sh" --target trae --all --legacy-global --uninstall >/dev/null
+  [[ -z "$(ls -A "$HOME/.trae/skills")" ]] || fail "bulk uninstall left managed skills"
+)
+
+run_redirect_suite() (
+  local fixture="$test_home/redirect" audit_bin="$test_home/audit-bin"
+  export audit_log="$test_home/write-attempt"
+  export HOME="$fixture/home" TMPDIR="$fixture/tmp"
+  local bot="$fixture/.orca/bots/demo" copy="$HOME/.agents/skills/$clarifier"
+  mkdir -p "$bot/skills/$clarifier" "$HOME/.trae" "$TMPDIR"
+  printf '%s\n' "$skill" > "$bot/skills/$clarifier/$marker"
+  printf 'keep\n' > "$bot/skills/$clarifier/keep"
+  ln -s "$bot" "$fixture/alias"
+  ln -s "$fixture/alias" "$HOME/.codex"
+  ln -s "$fixture/alias/skills" "$HOME/.trae/skills"
+  check_read_only 1 --targets agents,codex "$reviewer"
+  check_read_only 1 --target trae --mode copy "$reviewer"
+  HOME="$fixture/alias" check_read_only 1 --target agents "$reviewer"
+  TMPDIR="$fixture/alias" check_read_only 1 --target agents "$reviewer"
+  bash "$repo/scripts/install.sh" --target agents --mode copy "$clarifier"
+  check_read_only 1 --targets agents,codex --uninstall "$clarifier"
+  check_read_only 1 --target trae --uninstall "$clarifier"
+  [[ ! -e "$bot/skills/$reviewer" && ! -e "$HOME/.agents/skills/$reviewer" ]] || fail "redirected install wrote a skill"
+  ln -s "$fixture/alias/skills/$clarifier" "$HOME/.agents/skills/$reviewer"
+  check_read_only 1 --target agents "$reviewer"
+  check_read_only 1 --target agents --uninstall "$reviewer"
+  [[ "$(<"$bot/skills/$clarifier/keep")" == keep && -f "$copy/$marker" ]] || fail "redirected uninstall changed content"
+  [[ "$(readlink "$HOME/.agents/skills/$reviewer")" == "$fixture/alias/skills/$clarifier" ]] || fail "changed protected link"
+)
 
 run_copy_rollback_suite() {
   local suite_root="$test_home/rollback-copy-suite"
@@ -547,7 +665,9 @@ exec \"$real_mktemp\" \"\$@\""
   [[ -z "$leftover" ]] || fail "TERM after uninstall staging create left staging dir: $leftover"
 }
 
+run_isolation_suite
 if probe_native_symlinks; then
+  run_redirect_suite
   run_symlink_suite
   run_copy_suite explicit --mode copy
   run_strict_copy_suite
@@ -569,6 +689,7 @@ else
   [[ ! -e "$strict_home/.codex" ]] || fail "strict symlink mode created client directory on failure"
   (
     export MSYS=winsymlinks:sys
+    run_redirect_suite
     run_symlink_suite
     run_strict_symlink_suite
     run_symlink_rollback_suite
