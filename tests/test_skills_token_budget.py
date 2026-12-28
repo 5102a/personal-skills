@@ -5,7 +5,7 @@ Logic tests use a synthetic skill tree with injected fake encoders so they do
 not depend on repository skill content or on tiktoken. CLI tests that need the
 real tokenizer run against the repository and fail closed when the pinned
 encoder or its local cache is unavailable; a read-only smoke assertion replays
-the recorded 2026-12-21 KR2.2 baseline numbers on the real catalog.
+the recorded KR2.2 baseline plus the dispatch increment when present.
 """
 
 from __future__ import annotations
@@ -20,6 +20,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+from catalog_names import DISPATCH, DISPATCH_DIR, EXPECTED_SKILLS, WITH_DISPATCH
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -454,6 +456,17 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(snapshot(), before)
 
+    def test_dispatch_description_matches_reviewed_text(self):
+        # This check also runs on CI without the optional tokenizer cache.
+        entries = list((ROOT / "skills").glob(f"*/{DISPATCH}/SKILL.md"))
+        expected = DISPATCH_DIR / "SKILL.md"
+        self.assertEqual(entries, [expected] if WITH_DISPATCH else [])
+        if WITH_DISPATCH:
+            description, _, _ = budget.parse_skill_metadata(
+                expected, expected.read_text(encoding="utf-8"), DISPATCH
+            )
+            self.assertEqual(description, "Coordinate Orca dispatch via AgentOS. Exclude assigned workers.")
+
     def test_real_repo_baseline_smoke(self):
         res = subprocess.run(
             [sys.executable, "-I", "-B", str(SCRIPT), "--json"],
@@ -471,23 +484,37 @@ class TokenBudgetTest(unittest.TestCase):
             return
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
         report = json.loads(res.stdout.decode("utf-8"))
-        self.assertEqual(report["totals"]["skill_count"], 21)
-        self.assertEqual(report["resident_description_total"], {
-            "o200k_base": 690, "cl100k_base": 894,
-        })
-        self.assertEqual(report["totals"]["skill_md_tokens"], {
-            "o200k_base": 23274, "cl100k_base": 29078,
-        })
-        self.assertEqual(report["totals"]["references_files"], 59)
-        self.assertEqual(report["totals"]["references_tokens"], {
-            "o200k_base": 79440, "cl100k_base": 100486,
-        })
-        self.assertEqual(report["totals"]["on_demand_total"], {
-            "o200k_base": 102593, "cl100k_base": 129444,
-        })
-        self.assertEqual(report["totals"]["skill_md_plus_all_references"], {
-            "o200k_base": 102714, "cl100k_base": 129564,
-        })
+        descriptions = {"o200k_base": 690, "cl100k_base": 894}
+        instructions = {"o200k_base": 23274, "cl100k_base": 29078}
+        references = {"o200k_base": 79440, "cl100k_base": 100486}
+        on_demand = {"o200k_base": 102593, "cl100k_base": 129444}
+        combined = {"o200k_base": 102714, "cl100k_base": 129564}
+        files = 59
+        if WITH_DISPATCH:
+            descriptions = {"o200k_base": 703, "cl100k_base": 906}
+            entry, = [item for item in report["skills"] if item["name"] == DISPATCH]
+            self.assertEqual(entry["description_tokens"], {"o200k_base": 13, "cl100k_base": 12})
+            # Only the description is frozen before the implementation PR.
+            # Count its new documents directly, requiring every reference to be reachable.
+            text = (DISPATCH_DIR / "SKILL.md").read_text(encoding="utf-8")
+            refs = [path.read_text(encoding="utf-8")
+                    for path in (DISPATCH_DIR / "references").rglob("*.md") if path.is_file()]
+            files += len(refs)
+            encoders, _ = budget.load_encoders()
+            for name, encoder in encoders.items():
+                body = len(encoder.encode(text, disallowed_special=()))
+                extra = sum(len(encoder.encode(ref, disallowed_special=())) for ref in refs)
+                instructions[name] += body
+                references[name] += extra
+                on_demand[name] += body + extra
+                combined[name] += body + extra
+        self.assertEqual(report["totals"]["skill_count"], EXPECTED_SKILLS)
+        self.assertEqual(report["resident_description_total"], descriptions)
+        self.assertEqual(report["totals"]["skill_md_tokens"], instructions)
+        self.assertEqual(report["totals"]["references_files"], files)
+        self.assertEqual(report["totals"]["references_tokens"], references)
+        self.assertEqual(report["totals"]["on_demand_total"], on_demand)
+        self.assertEqual(report["totals"]["skill_md_plus_all_references"], combined)
         self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
             "skill": "ui-screenshot-comparator", "tokens": 14670,
         })
@@ -496,11 +523,12 @@ class TokenBudgetTest(unittest.TestCase):
             "path": "references/output-format.md",
             "tokens": {"o200k_base": 121, "cl100k_base": 120},
         }])
-        self.assertEqual(report["evaluation"]["primary"]["value"], 690)
+        self.assertEqual(report["evaluation"]["primary"]["value"], descriptions["o200k_base"])
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
+        self.assertEqual(report["evaluation"]["primary"]["margin"], 15 if WITH_DISPATCH else 28)
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
-        self.assertEqual(report["evaluation"]["annotation"]["value"], 894)
+        self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
         self.assertFalse(report["evaluation"]["annotation"]["enforced"])
         check = subprocess.run(
             [sys.executable, "-I", "-B", str(SCRIPT), "--check"],
