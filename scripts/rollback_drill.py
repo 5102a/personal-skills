@@ -292,6 +292,15 @@ class Drill:
     def base_env(self, home: Path | None = None) -> dict[str, str]:
         env = os.environ.copy()
         target_home = self.home if home is None else Path(home)
+        if home is not None:
+            # Only the installer runs as a legacy shell. Never strip Orca
+            # context for an arbitrary HOME or a redirected client directory.
+            expected = self.workspace.resolve() / "scenario-installer" / "home"
+            require(target_home.resolve() == expected, "installer requires the synthetic HOME")
+            for path in (expected / ".agents", expected / ".agents" / "skills"):
+                require(path.resolve() == path, "redirected synthetic installer directory")
+            env = {key: value for key, value in env.items() if not key.startswith("ORCA_")}
+            env.pop("BASH_ENV", None)
         env["HOME"] = target_home.as_posix()
         if os.name == "nt":
             env["USERPROFILE"] = str(target_home)
@@ -648,7 +657,7 @@ def scenario_installer(drill: Drill) -> None:
     conflict_snapshot = snapshot_tree(conflict)
 
     def strict_conflict() -> dict[str, object]:
-        rc, out, err = drill.bash_install("--strict", "--mode", "copy", "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--strict", "--mode", "copy", "--target", "agents", *skills, home=home)
         require(rc == 1, f"strict preflight exited {rc}, expected 1; out={clip(out)} err={clip(err)}")
         require("[preserve]" in err, "strict preflight did not report the conflict")
         require("[strict] Preflight failed" in err, "strict preflight did not report failure")
@@ -661,7 +670,7 @@ def scenario_installer(drill: Drill) -> None:
 
     def preview() -> dict[str, object]:
         before = snapshot_tree(home)
-        rc, out, err = drill.bash_install("--dry-run", "--mode", "copy", "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--dry-run", "--mode", "copy", "--target", "agents", *skills, home=home)
         require(rc == 0, f"dry-run exited {rc}: out={clip(out)} err={clip(err)}")
         require(out.count("[dry-run] Would copy") == len(skills), f"unexpected dry-run output: {clip(out)}")
         require(snapshots_equal(snapshot_tree(home), before), "dry-run modified synthetic home")
@@ -670,7 +679,7 @@ def scenario_installer(drill: Drill) -> None:
     drill.run_step("installer.preview_zero_write", preview)
 
     def install_auto() -> dict[str, object]:
-        rc, out, err = drill.bash_install("--mode", "auto", "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--mode", "auto", "--target", "agents", *skills, home=home)
         require(rc == 0, f"auto install exited {rc}: out={clip(out)} err={clip(err)}")
         linked = [is_link(flat / name) for name in skills]
         if all(linked):
@@ -709,7 +718,7 @@ def scenario_installer(drill: Drill) -> None:
     def repeat_installer() -> dict[str, object]:
         effective = drill.effective_modes["installer"]
         before = snapshot_tree(home)
-        rc, out, err = drill.bash_install("--mode", effective, "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--mode", effective, "--target", "agents", *skills, home=home)
         require(rc == 0, f"repeat install exited {rc}: out={clip(out)} err={clip(err)}")
         expected_marker = "[skip] already linked" if effective == "symlink" else "[skip] already copied"
         require(out.count(expected_marker) == len(skills), f"unexpected repeat install output: {clip(out)}")
@@ -719,7 +728,7 @@ def scenario_installer(drill: Drill) -> None:
     drill.run_step("installer.idempotent_repeat", repeat_installer)
 
     def uninstall_installer() -> dict[str, object]:
-        rc, out, err = drill.bash_install("--uninstall", "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--uninstall", "--target", "agents", *skills, home=home)
         require(rc == 0, f"uninstall exited {rc}: out={clip(out)} err={clip(err)}")
         for name in skills:
             target = flat / name
@@ -733,7 +742,7 @@ def scenario_installer(drill: Drill) -> None:
             f"post-uninstall verification should reject missing skills: rc={missing.returncode} "
             f"stderr={clip(missing.stderr)}",
         )
-        rc, out, err = drill.bash_install("--mode", "copy", "--targets", "agents", *skills, home=home)
+        rc, out, err = drill.bash_install("--mode", "copy", "--target", "agents", *skills, home=home)
         require(rc == 0, f"reinstall before rollback exited {rc}: out={clip(out)} err={clip(err)}")
         for name in skills:
             require((flat / name / MARKER_NAME).is_file(), f"reinstall missing marker for {name}")

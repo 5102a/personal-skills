@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
@@ -127,13 +128,39 @@ class RollbackDrillTest(unittest.TestCase):
             self.assertFalse(root.exists())
             self.assertEqual((external / "keep.txt").read_text(encoding="utf-8"), "external\n")
 
+    def test_installer_environment_is_scoped_to_synthetic_home(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            drill = rollback_drill.Drill(workspace, "auto", ROOT)
+            home = workspace / "scenario-installer" / "home"
+            home.mkdir(parents=True)
+            with patch.dict(os.environ, {"ORCA_SESSION_ID": "fixture", "BASH_ENV": "fixture"}):
+                child = drill.base_env(home)
+                self.assertEqual(child["HOME"], home.as_posix())
+                self.assertFalse(any(name.startswith("ORCA_") for name in child))
+                self.assertNotIn("BASH_ENV", child)
+                self.assertEqual(os.environ["ORCA_SESSION_ID"], "fixture")
+                self.assertEqual(drill.base_env()["ORCA_SESSION_ID"], "fixture")
+                with self.assertRaisesRegex(rollback_drill.DrillFailure, "synthetic HOME"):
+                    drill.base_env(workspace / "unrelated")
+                try:
+                    (home / ".agents").symlink_to(workspace, target_is_directory=True)
+                except OSError:
+                    self.assertFalse((home / ".agents").exists())
+                else:
+                    with self.assertRaisesRegex(rollback_drill.DrillFailure, "redirected"):
+                        drill.base_env(home)
+
     def test_drill_json_copy_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
-            env, sentinel, _ = isolated_env(Path(tmp))
+            env, sentinel, isolated_tmp = isolated_env(Path(tmp))
+            env.update(ORCA_SESSION_ID="fixture", ORCA_TERMINAL_HANDLE="fixture", ORCA_CLI_COMMAND="fixture")
             completed = run_drill(["--mode", "copy", "--json"], env=env)
             self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
             report = json.loads(completed.stdout)
             self.assertTrue(report["ok"])
+            self.assertTrue(Path(report["workspace"]).resolve().is_relative_to(isolated_tmp.resolve()))
+            self.assertEqual(list(isolated_tmp.iterdir()), [])
             self.assertEqual(report["command"], "rollback-drill")
             self.assertEqual(report["mode"], "copy")
             self.assertEqual(report["effective_modes"]["skills_cli"], "copy")

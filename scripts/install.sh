@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Install skills from skills/<category>/<skill-name>/ into flat local Agent skill directories.
-# Uses real directory symlinks by default and falls back to managed copies when symlinks are unavailable.
-# Usage:
-#   ./scripts/install.sh                                      # install all skills to ~/.agents/skills
-#   ./scripts/install.sh --list                               # list available categories and skills
-#   ./scripts/install.sh --dry-run                            # preview install/uninstall actions without modifying disk
-#   ./scripts/install.sh --uninstall                          # remove repo-owned symlinks or managed copies only
-#   ./scripts/install.sh --mode auto|symlink|copy             # choose auto fallback, strict symlink, or managed copy
-#   ./scripts/install.sh --targets agents,claude,codex        # install/uninstall for multiple clients
-#   ./scripts/install.sh --category git-workflow,writing      # filter by categories
-#   ./scripts/install.sh requirements-clarifier complexity-reviewer                   # filter by skill names
-#   ./scripts/install.sh --strict                             # fail on unknown skills, conflicts, or drift
+# Legacy global installer. Orca sessions and Orca/Bot destinations are read-only.
+#   ./scripts/install.sh --list
+#   ./scripts/install.sh --dry-run [--uninstall] [skills...]
+#   ./scripts/install.sh --target agents requirements-clarifier
+#   ./scripts/install.sh --targets agents,codex --mode copy complexity-reviewer
+#   ./scripts/install.sh --target claude --uninstall requirements-clarifier
+#   ./scripts/install.sh --target agents --all --legacy-global
+#   ./scripts/install.sh --target trae --category writing,git-workflow --legacy-global
+# Use one --target or one comma-separated --targets (agents, claude, codex, trae).
+# --mode auto|symlink|copy selects fallback, strict symlinks or managed copies.
+# --strict fails preflight on unknown skills, conflicts or drift.
+# See docs/install.md for ownership and rollback rules.
 
 _normalize_posix_path() {
   local p="${1//\\//}" result="" segment
@@ -47,6 +47,9 @@ if [[ -z "$REPO_ROOT" ]]; then
 fi
 SKILLS_DIR="$REPO_ROOT/skills"
 TARGETS="agents"
+TARGET_OPTION=""
+ALL=0
+LEGACY_GLOBAL=0
 CATEGORIES=""
 MODE="auto"
 MARKER_NAME=".personal-skills-install-source"
@@ -65,21 +68,29 @@ ACTION_EXTRA=()
 STAGED_BACKUPS=()
 STAGE_DIR=""
 
+die() { echo "$*" >&2; exit 1; }
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --targets)
-      if [[ $# -lt 2 ]]; then
-        echo "Missing value for --targets" >&2
-        exit 1
-      fi
+    --target|--targets)
+      [[ $# -ge 2 ]] || die "Missing value for $1"
+      [[ -z "$TARGET_OPTION" ]] || die "Use --target or --targets only once."
+      TARGET_OPTION="$1"
       TARGETS="$2"
+      [[ "$1" != --target || "$2" != *,* ]] || die "Use --target for one client or --targets for a comma-separated list."
       shift 2
       ;;
+    --all)
+      ALL=1
+      shift
+      ;;
+    --legacy-global)
+      LEGACY_GLOBAL=1
+      shift
+      ;;
     --category)
-      if [[ $# -lt 2 ]]; then
-        echo "Missing value for --category" >&2
-        exit 1
-      fi
+      [[ $# -ge 2 && -z "$CATEGORIES" ]] || die "Supply --category once with a comma-separated list."
+      [[ "$2" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "Invalid --category list."
       CATEGORIES="$2"
       shift 2
       ;;
@@ -111,12 +122,66 @@ while [[ $# -gt 0 ]]; do
       sed -n '4,15p' "$0"
       exit 0
       ;;
+    -*) die "Unknown option: $1 (see --help)" ;;
+    [Oo][Rr][Cc][Aa]) die "Orca is not a legacy target." ;;
     *)
       SELECTED+=("$1")
       shift
       ;;
   esac
 done
+
+if [[ "$LIST_ONLY" -eq 0 && -z "${HOME-}" ]]; then
+  die "Set HOME to an absolute directory."
+fi
+IFS=',' read -ra TARGET_LIST < <(printf '%s\n' "$TARGETS")
+
+resolve_target_dir() {
+  case "$1" in
+    agents) TARGET_DIR="${HOME-}/.agents/skills" ;;
+    claude) TARGET_DIR="${HOME-}/.claude/skills" ;;
+    codex)  TARGET_DIR="${HOME-}/.codex/skills" ;;
+    trae)   TARGET_DIR="${HOME-}/.trae/skills" ;;
+    *)
+      echo "Unsupported target: $1 (legacy clients only: agents, claude, codex, trae. Orca is disabled.)" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# Resolve the entire request before touching even the first client.
+case "$MODE" in
+  auto|symlink|copy) ;;
+  *)
+    echo "Unknown mode: $MODE (expected: auto, symlink, copy)" >&2
+    exit 1
+    ;;
+esac
+
+if [[ -z "$TARGETS" || "$TARGETS" == ,* || "$TARGETS" == *, || "$TARGETS" == *,,* || "$TARGETS" == *$'\n'* ]]; then
+  echo "Expected non-empty comma-separated client targets" >&2
+  exit 1
+fi
+DESTINATIONS=()
+seen_targets=""
+for target in "${TARGET_LIST[@]}"; do
+  resolve_target_dir "$target"
+  [[ " $seen_targets " != *" $target "* ]] || die "Duplicate target: $target"
+  seen_targets="$seen_targets $target"
+  DESTINATIONS+=("$TARGET_DIR")
+done
+
+if [[ "$DRY_RUN" -eq 0 && "$LIST_ONLY" -eq 0 ]]; then
+  [[ -n "$TARGET_OPTION" ]] || die "Specify --target <agents|claude|codex|trae> and skill names, or use --dry-run."
+  if [[ ${#SELECTED[@]} -eq 0 ]]; then
+    [[ "$ALL" -eq 1 || -n "$CATEGORIES" ]] || die "Name skills or select --all or --category with --legacy-global."
+    [[ "$LEGACY_GLOBAL" -eq 1 ]] || die "Bulk install or uninstall requires --legacy-global."
+  fi
+  [[ -z "${!ORCA_*}" ]] || die "Orca context detected. Global install and uninstall are disabled. Use --list or --dry-run."
+fi
+if [[ "$ALL" -eq 1 && -n "$CATEGORIES" ]] || [[ ${#SELECTED[@]} -gt 0 && ( "$ALL" -eq 1 || -n "$CATEGORIES" ) ]]; then
+  die "Choose only one selection: skill names, --all, or --category."
+fi
 
 # Discover all skills under skills/<category>/<skill-name>/SKILL.md
 ALL_PATHS=()
@@ -181,7 +246,10 @@ if [[ ${#SELECTED[@]} -gt 0 ]]; then
     fi
   done
 elif [[ -n "$CATEGORIES" ]]; then
-  IFS=',' read -ra CAT_LIST <<< "$CATEGORIES"
+  IFS=',' read -ra CAT_LIST < <(printf '%s\n' "$CATEGORIES")
+  for want_cat in "${CAT_LIST[@]}"; do
+    [[ -d "$SKILLS_DIR/$want_cat" ]] || die "Unknown category: $want_cat (see --list)"
+  done
   for item in "${ALL_PATHS[@]}"; do
     cname="${item%%/*}"
     for want_cat in "${CAT_LIST[@]}"; do
@@ -195,9 +263,18 @@ else
   MATCHED=("${ALL_PATHS[@]}")
 fi
 
+# A space-separated client list can look like positional skill names. Never
+# partially apply a mixed request. Preserve the legacy unknown-only no-op.
+if [[ "$STRICT" -eq 0 && ${#UNKNOWN_SKILLS[@]} -gt 0 ]]; then
+  if [[ "$TARGET_OPTION" == --target || ${#MATCHED[@]} -gt 0 ]]; then
+    die "Unknown selection. Use --list for skills and --targets for legacy clients."
+  fi
+  exit 0
+fi
+
 # Only an explicit uninstall may drop old links. The same literal
 # target check below protects unrelated and external symlinks.
-if [[ "$UNINSTALL" -eq 1 ]]; then
+if [[ "$UNINSTALL" -eq 1 && ${#MATCHED[@]} -gt 0 ]]; then
   for item in "${MATCHED[@]}"; do
     for pair in "${LEGACY[@]}"; do
       if [[ "${pair#*:}" == "$item" ]]; then
@@ -207,39 +284,57 @@ if [[ "$UNINSTALL" -eq 1 ]]; then
   done
 fi
 
-IFS=',' read -ra TARGET_LIST <<< "$TARGETS"
-
-resolve_target_dir() {
-  case "$1" in
-    agents) TARGET_DIR="$HOME/.agents/skills" ;;
-    claude) TARGET_DIR="$HOME/.claude/skills" ;;
-    codex)  TARGET_DIR="$HOME/.codex/skills" ;;
-    trae)   TARGET_DIR="$HOME/.trae/skills" ;;
-    *)
-      echo "Unknown target: $1 (expected: agents, claude, codex, trae)" >&2
-      exit 1
-      ;;
+# Check both spellings. cd -P resolves all existing parents even on systems
+# without realpath -m. Check each level before creating missing descendants.
+check_location() {
+  local path="${1//\\//}"
+  case "/$path/" in
+    */.orca/*|*/orca/*|*/orca.app/*|*/bots/*|*/.bots/*)
+      die "Refusing an Orca/Bot destination: $1" ;;
   esac
 }
 
-# Resolve the entire request before touching even the first client.
-case "$MODE" in
-  auto|symlink|copy) ;;
-  *)
-    echo "Unknown mode: $MODE (expected: auto, symlink, copy)" >&2
-    exit 1
-    ;;
-esac
+check_directory() {
+  local physical
+  check_location "$1"
+  if [[ -e "$1" || -L "$1" ]]; then
+    physical="$(cd -P -- "$1" && pwd -P)" || die "Cannot resolve directory: $1"
+    check_location "$physical"
+  fi
+}
 
-if [[ -z "$TARGETS" || "$TARGETS" == ,* || "$TARGETS" == *, || "$TARGETS" == *,,* || "$TARGETS" == *$'\n'* ]]; then
-  echo "Expected non-empty comma-separated client targets" >&2
-  exit 1
+check_write_paths() (
+  shopt -s nocasematch
+  unset CDPATH
+  [[ ( "$HOME" == /* || "$HOME" == [a-z]:/* ) && -d "$HOME" ]] || die "HOME must be an existing absolute directory."
+  check_directory "$HOME"
+  local root item dest link
+  for root in "${DESTINATIONS[@]}"; do
+    check_directory "${root%/*}"
+    check_directory "$root"
+    [[ ${#MATCHED[@]} -gt 0 ]] || continue
+    for item in "${MATCHED[@]}"; do
+      dest="$root/${item#*/}"
+      # Existing links to this checkout are compared or unlinked by name,
+      # never written through. The checkout itself may be an Orca workspace.
+      if [[ -L "$dest" ]]; then
+        link="$(readlink "$dest")" || die "Cannot inspect link: $dest"
+        [[ "$link" == "$SKILLS_DIR/"* ]] && continue
+        check_location "$link"
+      fi
+      if [[ -d "$dest" ]]; then
+        check_directory "$dest"
+      fi
+    done
+  done
+  if [[ "$UNINSTALL" -eq 0 && "$MODE" != copy ]]; then
+    check_directory "${TMPDIR:-/tmp}"
+  fi
+)
+
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  check_write_paths
 fi
-DESTINATIONS=()
-for target in "${TARGET_LIST[@]}"; do
-  resolve_target_dir "$target"
-  DESTINATIONS+=("$TARGET_DIR")
-done
 
 # Git Bash's default ln can copy the source when it cannot create a symlink.
 if [[ ( "$OSTYPE" == cygwin || "$OSTYPE" == msys* ) && " ${MSYS-} " != *" winsymlinks:sys "* ]]; then
@@ -261,12 +356,8 @@ read_managed_source() {
 }
 
 can_create_symlinks() {
-  local previous_pwd="$PWD" probe_root probe_link link_target attempt=0
-  if ! cd -P "${TMPDIR:-/tmp}" 2>/dev/null; then
-    return 1
-  fi
-  probe_root="$PWD"
-  cd "$previous_pwd" || return 1
+  local probe_root probe_link link_target attempt=0
+  probe_root="$(unset CDPATH; cd -P -- "${TMPDIR:-/tmp}" && pwd -P)" || return 1
   while (( attempt < 16 )); do
     attempt=$((attempt + 1))
     probe_link="$probe_root/skill-install-probe.$$.$attempt"
@@ -314,7 +405,7 @@ copy_matches_source() {
     else
       return 1
     fi
-  done <<< "$src_entries"
+  done < <(printf '%s\n' "$src_entries")
 
   if [[ ${#reg_files[@]} -gt 0 ]]; then
     if command -v sha256sum >/dev/null 2>&1; then
@@ -678,7 +769,8 @@ copy_skill() {
     return 1
   fi
   tmp_dir="$STAGE_DIR"
-  if ! cp -RP "$src/." "$tmp_dir/" || ! printf '%s\n' "$src" > "$tmp_dir/$MARKER_NAME" || ! mv -- "$tmp_dir" "$dest"; then
+  if ! cp -RP "$src/." "$tmp_dir/" || [[ -L "$tmp_dir/$MARKER_NAME" ]] ||
+     ! printf '%s\n' "$src" > "$tmp_dir/$MARKER_NAME" || ! mv -- "$tmp_dir" "$dest"; then
     if [[ -d "$tmp_dir" ]]; then
       rm -rf -- "$tmp_dir" 2>/dev/null || true
     fi
@@ -782,45 +874,14 @@ run_strict_preflight() {
 }
 
 EFFECTIVE_MODE="$MODE"
-MODE_PENDING_AUTO_DRY=0
-ensure_effective_mode() {
-  if [[ "$MODE_PENDING_AUTO_DRY" -eq 1 ]]; then
-    MODE_PENDING_AUTO_DRY=0
-    if can_create_symlinks; then
-      EFFECTIVE_MODE="symlink"
-    else
-      EFFECTIVE_MODE="copy"
-      echo "[fallback] Symlinks unavailable; using managed copy mode." >&2
-    fi
-  fi
-}
-preview_has_existing_destinations() {
-  local dest_root item sname dest
-  for dest_root in "${DESTINATIONS[@]}"; do
-    if [[ ! -d "$dest_root" || -L "$dest_root" ]]; then
-      continue
-    fi
-    for item in "${MATCHED[@]}"; do
-      sname="${item#*/}"
-      dest="$dest_root/$sname"
-      if [[ -L "$dest" || -e "$dest" ]]; then
-        return 0
-      fi
-    done
-  done
-  return 1
-}
 if [[ "$UNINSTALL" -eq 0 ]]; then
-  if [[ "$MODE" == "auto" ]]; then
-    if [[ "$DRY_RUN" -eq 1 ]]; then
-      # Preview does not test symlink permissions unless an existing
-      # destination needs state classification.
-      MODE_PENDING_AUTO_DRY=1
+  if [[ "$DRY_RUN" -eq 1 || ${#UNKNOWN_SKILLS[@]} -gt 0 ]]; then
+    # Never create a probe for a preview or an invalid selection.
+    if [[ "$MODE" == auto ]]; then
       EFFECTIVE_MODE="symlink"
-      if preview_has_existing_destinations; then
-        ensure_effective_mode
-      fi
-    elif can_create_symlinks; then
+    fi
+  elif [[ "$MODE" == "auto" ]]; then
+    if can_create_symlinks; then
       EFFECTIVE_MODE="symlink"
     else
       EFFECTIVE_MODE="copy"
