@@ -11,6 +11,12 @@ python3 scripts/compare_ui.py figma.png web-design-size.png --pair figma-web -o 
   --responsive-actual web-mobile.png
 ```
 
+## 同状态配对
+
+保真签收按视口、原始分辨率和交互状态分别配对。已知视口或分辨率不同就重截，不能混比判通过。例如，桌面基准与手机实拍的局部交集即使完全相同，也只能辅助诊断。跨视口的响应式检查另报。
+
+稳态、键盘焦点、悬停、按压分别留图核验。松开即清除按压指示，指针移出后清除悬停效果。焦点仍在时保留焦点指示，失焦后再核对恢复状态。只有静态截图时，未捕获的状态转换标为未验证。
+
 ## Screenshot-only checks
 
 - `component_edge_clipping`：紧凑前景组件接触横向 viewport 边缘，fail；不把正常纵向滚动截断当成响应式失败。
