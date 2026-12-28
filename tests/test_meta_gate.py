@@ -232,6 +232,16 @@ class MetaGateTest(unittest.TestCase):
                 self.commit("fix: replace budget control")
                 self.assertEqual(self.rules(base), {"protected_path_modified"})
 
+    def test_rollback_controls_are_governance_only(self):
+        for path in ("scripts/rollback_drill.py", "docs/install.md"):
+            with self.subTest(path=path):
+                self.assertTrue(meta_gate.is_governance_path(path))
+                self.assertFalse(meta_gate.is_contract_or_eval_path(path))
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, "Changed\n")
+                self.commit("fix: change rollback control")
+                self.assertEqual(self.rules(base), {"protected_path_modified"})
+
     def test_token_budget_is_mandatory_before_quality_gate(self):
         root = GATE.parents[1]
         workflow = yaml.safe_load((root / ".github/workflows/skill-gate.yml").read_bytes())

@@ -49,7 +49,7 @@ python -I -B scripts/skills_token_budget.py --check
 - `--json`：输出稳定 JSON 报告（见下节）。
 - `--check`：核对主口径硬顶和文档基线。附注口径超限只报告。
 - `--repo PATH`：只读扫描指定的仓库根（默认当前仓库），仍复用本仓库的链接语法实现。
-- `--max-resident N`：仅用于测试或本地探针，覆盖主口径常驻阈值；报告的 `thresholds.resident_description_max_source` 会标明 `override:--max-resident`，不改变脚本默认阈值。
+- `--max-resident N`：仅在报告模式覆盖阈值。与 `--check` 同用立即退出 2，即使 N 为 718。报告的 `thresholds.resident_description_max_source` 会标明 `override:--max-resident`，不改变脚本默认阈值。
 
 | 退出码 | 含义 |
 | --- | --- |
@@ -65,7 +65,11 @@ python -I -B scripts/skills_token_budget.py --check
 
 脚本按技能目录路径核对 `tests/token-baseline.json`。每项指纹把 `SKILL.md` 和全部 `references/**/*.md` 的相对路径映射至 UTF-8 文本，以 `json.dumps(docs, sort_keys=True, ensure_ascii=False)` 序列化，取 UTF-8 字节的 SHA-256。增删或移动入口、改描述、改正文、删除引用文档都会触发差异，即使双编码常驻总量完全相同。辅助程序和资产由其他质量检查覆盖。
 
-本仓必须有可读的基线。外部 `--repo` 若包含同名预算脚本或基线，也执行核对。仅含技能树的独立样本可单测硬顶。偏差路径输出至标准错误，JSON 仍返回计量结果。检查差异时用 `--json` 查看各技能的 `path` 和 `documents_sha256`，逐一核对源文件。合法文档调整也会触发指纹变化，须先通过独立 G 变更安排新旧版本过渡，再单独提交技能，最后收回旧版本许可。当前只接受本页记录的一版，不自动更新基线。
+本仓必须有可读的基线。外部 `--repo` 若包含同名预算脚本或基线，也执行核对。仅含技能树的独立样本可单测硬顶。偏差路径输出至标准错误，JSON 仍返回计量结果。检查差异时用 `--json` 查看各技能的 `path` 和 `documents_sha256`，逐一核对源文件。顶层 `transitions` 缺省或为 `{}` 时，每项只接受现有指纹。
+
+1. **G 注册**。保留原路径的指纹（from）。在 `transitions` 下用同一完整技能路径登记目标（to）。仅允许四个字段，分别为预审的 `documents_sha256`（入口和所有引用文档的联合指纹，64 位小写十六进制，须与原值不同）、`description_tokens`（仅含 `o200k_base` 和 `cl100k_base` 两个正整数）、非空字符串 `reason` 和 `expires`（UTC 日期 YYYY-MM-DD，当天有效）。同时预审受影响的回归测试固定总量。禁止通配、跳过和从待测树生成期望值。未知技能键、结构错误或过期均退出 2，原态也不能绕过。
+2. **S 落地**。只提交已审内容。目标指纹和两项描述计数必须同时匹配，引用文档须可达，资源链接须有效。仅改引用可保持常驻增量为零。第三种内容、断链、漏引用或实测主口径合计超过 718 均退出 1。附注计数用于识别目标，无总量硬顶。
+3. **G 收口**。在期限内将已核实的目标指纹替换原指纹，删除该过渡项并固定新总量。复验新态通过、旧态被拒。若取消变更则恢复原态后删除过渡项。
 
 ## `--json` 输出结构
 
