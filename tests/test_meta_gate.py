@@ -221,6 +221,36 @@ class MetaGateTest(unittest.TestCase):
         self.commit("chore(harness): mixed change")
         self.assertIn("mixed_governance_and_skills", self.rules())
 
+    def test_token_budget_controls_are_governance_only(self):
+        for path in ("scripts/skills_token_budget.py", "docs/skills-token-budget.md",
+                     "tests/token-baseline.json"):
+            with self.subTest(path=path):
+                self.assertTrue(meta_gate.is_governance_path(path))
+                self.assertFalse(meta_gate.is_contract_or_eval_path(path))
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, "{}\n")
+                self.commit("fix: replace budget control")
+                self.assertEqual(self.rules(base), {"protected_path_modified"})
+
+    def test_token_budget_is_mandatory_before_quality_gate(self):
+        root = GATE.parents[1]
+        workflow = yaml.safe_load((root / ".github/workflows/skill-gate.yml").read_bytes())
+        steps = workflow["jobs"]["gate"]["steps"]
+        install, = [step for step in steps if "pip install" in step.get("run", "")]
+        self.assertIn("tiktoken==0.14.0", install["run"])
+        prepare, check, quality, tests = steps[steps.index(install) + 1:steps.index(install) + 5]
+        for step in (install, prepare, check, tests):
+            self.assertNotIn("if", step)
+            self.assertFalse(step.get("continue-on-error", False))
+        self.assertIn("set -euo pipefail", prepare["run"])
+        self.assertIn("shasum -a 256 -c", prepare["run"])
+        self.assertIn('chmod 444 "$TIKTOKEN_CACHE_DIR"/*', prepare["run"])
+        self.assertIn('chmod 555 "$TIKTOKEN_CACHE_DIR"', prepare["run"])
+        self.assertEqual(check["run"], "python3 -I -B scripts/skills_token_budget.py --check --json")
+        self.assertIn("scripts/gate.py --strict", quality["run"])
+        for step in (check, tests):
+            self.assertEqual(step["env"]["TIKTOKEN_CACHE_DIR"], "${{ runner.temp }}/tiktoken")
+
     def test_governance_prefix_does_not_authorize_contract_changes_in_skill_pr(self):
         self.write("scripts/skill_eval.py", "VALUE = 1\n")
         self.commit("docs: evaluation contract update")
