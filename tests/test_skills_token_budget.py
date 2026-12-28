@@ -667,24 +667,15 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertTrue(report["evaluation"]["check_passed"])
         self.assertEqual(report["totals"]["skill_count"], 22)
         design, = [item for item in report["skills"] if item["name"] == "design-reviewer"]
-        updated = (ROOT / "skills/engineering/design-reviewer/references/design-version.md").is_file()
-        self.assertEqual(design["reachable_references"], ["references/design-version.md"] if updated else [])
-        self.assertEqual(report["totals"]["references_files"], 64 if updated else 63)
+        self.assertEqual(design["reachable_references"], ["references/design-version.md"])
+        self.assertEqual(report["totals"]["references_files"], 64)
+        self.assertEqual(report["totals"]["skills_with_references"], 14)
         descriptions = {"o200k_base": 690, "cl100k_base": 894}
-        instructions = {"o200k_base": 23274, "cl100k_base": 29078}
-        references = {"o200k_base": 79440, "cl100k_base": 100486}
-        on_demand = {"o200k_base": 102593, "cl100k_base": 129444}
-        combined = {"o200k_base": 102714, "cl100k_base": 129564}
-        files = 59
-        screenshot_tokens = 14670
-        if updated:
-            # Freeze the complete second state, including both encodings, until cutover.
-            instructions = {"o200k_base": 23305, "cl100k_base": 29119}
-            references = {"o200k_base": 80893, "cl100k_base": 102356}
-            on_demand = {"o200k_base": 104077, "cl100k_base": 131355}
-            combined = {"o200k_base": 104198, "cl100k_base": 131475}
-            files = 60
-            screenshot_tokens = 15003
+        instructions = {"o200k_base": 23305, "cl100k_base": 29119}
+        references = {"o200k_base": 80893, "cl100k_base": 102356}
+        on_demand = {"o200k_base": 104077, "cl100k_base": 131355}
+        combined = {"o200k_base": 104198, "cl100k_base": 131475}
+        files = 60
         if WITH_DISPATCH:
             descriptions = {"o200k_base": 703, "cl100k_base": 906}
             entry, = [item for item in report["skills"] if item["name"] == DISPATCH]
@@ -711,7 +702,7 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(report["totals"]["on_demand_total"], on_demand)
         self.assertEqual(report["totals"]["skill_md_plus_all_references"], combined)
         self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
-            "skill": "ui-screenshot-comparator", "tokens": screenshot_tokens,
+            "skill": "ui-screenshot-comparator", "tokens": 15003,
         })
         self.assertEqual(report["unreferenced_references"], [{
             "skill": "custom-skill-creator",
