@@ -342,6 +342,102 @@ class MetaGateTest(unittest.TestCase):
         self.commit("chore(harness): mix contract and skill")
         self.assertEqual(self.rules(), {"mixed_governance_and_skills"})
 
+    def test_g00_partition_boundaries_are_classified(self):
+        expected = (
+            ("scripts/skills_cli.py", "governance"),
+            ("scripts/skills_routing.py", "contract"),
+            ("scripts/skills_trace.py", "contract"),
+            ("contracts/registry.json", "contract"),
+            ("contracts/schema/routing.schema.json", "contract"),
+            ("contracts/proposal/P-001.md", "contract"),
+        )
+        for path, partition in expected:
+            with self.subTest(path=path):
+                self.assertTrue(meta_gate.is_protected_path(path))
+                self.assertEqual(meta_gate.is_governance_path(path), partition == "governance")
+                self.assertEqual(meta_gate.is_contract_or_eval_path(path), partition == "contract")
+                self.assertFalse(meta_gate.is_skill_change_path(path))
+        for path in ("contracts", "contracts.md", "docs/contracts/registry.json",
+                     "scripts/skills_cli.py.bak", "scripts/skills_routing.py.orig",
+                     "scripts/skills_trace.py.orig"):
+            with self.subTest(path=path, mode="outside"):
+                self.assertFalse(meta_gate.is_protected_path(path))
+                self.assertFalse(meta_gate.is_governance_path(path))
+                self.assertFalse(meta_gate.is_contract_or_eval_path(path))
+
+    def test_partition_path_sets_are_disjoint(self):
+        self.assertEqual(
+            meta_gate.GOVERNANCE_EXACT_PATHS & meta_gate.CONTRACT_OR_EVAL_EXACT_PATHS, set()
+        )
+        self.assertEqual(
+            set(meta_gate.GOVERNANCE_PREFIXES) & set(meta_gate.CONTRACT_OR_EVAL_PREFIXES), set()
+        )
+
+    def test_g00_pure_partitions_are_allowed(self):
+        cases = (
+            ("scripts/skills_cli.py", "chore(harness): governance control only"),
+            ("scripts/skills_routing.py", "chore(harness): routing contract only"),
+            ("scripts/skills_trace.py", "chore(harness): trace contract only"),
+            ("contracts/registry.json", "chore(harness): shared contract only"),
+            ("skills/demo/SKILL.md", "docs: skill note only"),
+        )
+        for index, (path, subject) in enumerate(cases):
+            with self.subTest(path=path):
+                base = self.git("rev-parse", "HEAD")
+                self.write(path, f"value = {index}\n")
+                self.commit(subject)
+                self.assertEqual(self.rules(base), set())
+
+    def test_g00_mixed_partitions_are_rejected(self):
+        governance = "scripts/skills_cli.py"
+        contract = ("scripts/skills_routing.py", "scripts/skills_trace.py", "contracts/registry.json")
+        skill = "skills/demo/SKILL.md"
+        cases = [(governance, path) for path in contract]
+        cases.append((governance, skill))
+        cases.extend((path, skill) for path in contract)
+        for index, (first, second) in enumerate(cases):
+            with self.subTest(first=first, second=second):
+                base = self.git("rev-parse", "HEAD")
+                self.write(first, f"first = {index}\n")
+                self.write(second, f"second = {index}\n")
+                self.commit("chore(harness): mix two partitions")
+                self.assertEqual(self.rules(base), {"mixed_governance_and_skills"})
+
+    def test_g00_cross_partition_rename_is_rejected(self):
+        cases = (
+            ("scripts/skills_cli.py", "scripts/skills_routing.py"),
+            ("scripts/skills_cli.py", "skills/demo/g00_cli.py"),
+            ("scripts/skills_trace.py", "skills/demo/g00_trace.py"),
+            ("contracts/g00_proposal.md", "scripts/skills_cli.py"),
+        )
+        for index, (source, destination) in enumerate(cases):
+            with self.subTest(source=source, destination=destination):
+                target = self.repo / destination
+                if target.exists():
+                    target.unlink()
+                self.write(source, f"value = {index}\n")
+                self.commit("chore(harness): seed rename source")
+                base = self.git("rev-parse", "HEAD")
+                (self.repo / source).rename(target)
+                self.commit("chore(harness): rename across partitions")
+                self.assertEqual(self.rules(base), {"mixed_governance_and_skills"})
+
+    def test_g00_codeowners_matches_partition_boundaries(self):
+        root = GATE.parents[1]
+        rules = {
+            line.split()[0]
+            for line in (root / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        }
+        for path in ("scripts/skills_cli.py", "scripts/skills_routing.py", "scripts/skills_trace.py"):
+            with self.subTest(path=path):
+                self.assertIn(f"/{path}", rules)
+        self.assertIn("/contracts/", rules)
+        self.assertEqual(
+            rules,
+            {f"/{path}" for path in (*meta_gate.PROTECTED_EXACT_PATHS, *meta_gate.PROTECTED_PREFIXES)},
+        )
+
     def test_new_suppression_patterns_are_reported(self):
         cases = (
             ("skills/demo/pragma_case.py", "# " + "pragma: no cover\n", "pragma_no_cover"),
