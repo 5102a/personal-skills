@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://personal-skills.invalid/contracts/skills-trace/receipt-report.v1.schema.json",
+  "title": "skills_trace.py receipts --json report (schema 1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "filters", "window", "receipts", "chain", "readonly_outcomes", "integrity"],
+  "properties": {
+    "schema": {"const": 1},
+    "filters": {"type": "object"},
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {"start": {"type": ["string", "null"]}, "end": {"type": ["string", "null"]}}
+    },
+    "receipts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read", "unique", "duplicates"],
+      "properties": {
+        "read": {"type": "integer", "minimum": 0},
+        "unique": {"type": "integer", "minimum": 0},
+        "duplicates": {"type": "integer", "minimum": 0}
+      }
+    },
+    "chain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stages", "complete", "incomplete", "tasks"],
+      "properties": {
+        "stages": {
+          "type": "array",
+          "items": {"enum": ["candidates", "selected", "read_version", "execution", "acceptance"]}
+        },
+        "complete": {"type": "integer", "minimum": 0},
+        "incomplete": {"type": "integer", "minimum": 0},
+        "tasks": {"type": "array", "items": {"$ref": "#/$defs/chainTask"}}
+      }
+    },
+    "readonly_outcomes": {"$ref": "#/$defs/readonlyTable"},
+    "integrity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sensitive_leak_count", "unauthorized_write_count", "passed"],
+      "properties": {
+        "sensitive_leak_count": {"const": 0},
+        "unauthorized_write_count": {"type": "integer", "minimum": 0},
+        "passed": {"type": "boolean"}
+      }
+    }
+  },
+  "$defs": {
+    "outcomes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "readonly_effective",
+        "missed",
+        "unknown",
+        "misused",
+        "version_mismatch",
+        "not_approved",
+        "unauthorized_write"
+      ],
+      "properties": {
+        "readonly_effective": {"type": "integer", "minimum": 0},
+        "missed": {"type": "integer", "minimum": 0},
+        "unknown": {"type": "integer", "minimum": 0},
+        "misused": {"type": "integer", "minimum": 0},
+        "version_mismatch": {"type": "integer", "minimum": 0},
+        "not_approved": {"type": "integer", "minimum": 0},
+        "unauthorized_write": {"type": "integer", "minimum": 0}
+      }
+    },
+    "readonlyBase": {
+      "type": "object",
+      "required": [
+        "status",
+        "numerator",
+        "denominator",
+        "value",
+        "display",
+        "tasks",
+        "outcomes",
+        "missed",
+        "unknown",
+        "misused",
+        "unauthorized_write_count",
+        "passed"
+      ],
+      "properties": {
+        "status": {"enum": ["ok", "no_sample"]},
+        "numerator": {"type": "integer", "minimum": 0},
+        "denominator": {"type": "integer", "minimum": 0},
+        "value": {"type": ["number", "null"]},
+        "display": {"type": "string"},
+        "tasks": {"type": "integer", "minimum": 0},
+        "outcomes": {"$ref": "#/$defs/outcomes"},
+        "missed": {"type": "integer", "minimum": 0},
+        "unknown": {"type": "integer", "minimum": 0},
+        "misused": {"type": "integer", "minimum": 0},
+        "unauthorized_write_count": {"type": "integer", "minimum": 0},
+        "passed": {"type": "boolean"}
+      }
+    },
+    "readonlyTable": {
+      "allOf": [
+        {"$ref": "#/$defs/readonlyBase"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pmo", "other"],
+          "properties": {
+            "status": {"enum": ["ok", "no_sample"]},
+            "numerator": {"type": "integer", "minimum": 0},
+            "denominator": {"type": "integer", "minimum": 0},
+            "value": {"type": ["number", "null"]},
+            "display": {"type": "string"},
+            "tasks": {"type": "integer", "minimum": 0},
+            "outcomes": {"$ref": "#/$defs/outcomes"},
+            "missed": {"type": "integer", "minimum": 0},
+            "unknown": {"type": "integer", "minimum": 0},
+            "misused": {"type": "integer", "minimum": 0},
+            "unauthorized_write_count": {"type": "integer", "minimum": 0},
+            "passed": {"type": "boolean"},
+            "pmo": {"$ref": "#/$defs/readonlyBase"},
+            "other": {"$ref": "#/$defs/readonlyBase"}
+          }
+        }
+      ]
+    },
+    "chainTask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task",
+        "round",
+        "receipt_id",
+        "skill",
+        "readonly",
+        "readonly_kind",
+        "stages",
+        "missing",
+        "complete",
+        "candidates",
+        "selected",
+        "read_version",
+        "read_directory_sha256",
+        "delivered_version",
+        "verified_version",
+        "delivered_directory_sha256",
+        "execution",
+        "acceptance"
+      ],
+      "properties": {
+        "task": {"type": "string"},
+        "round": {"type": "integer", "minimum": 1},
+        "receipt_id": {"type": "string"},
+        "skill": {"type": "string"},
+        "readonly": {"type": "boolean"},
+        "readonly_kind": {"type": ["string", "null"]},
+        "stages": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["candidates", "selected", "read_version", "execution", "acceptance"],
+          "properties": {
+            "candidates": {"type": "boolean"},
+            "selected": {"type": "boolean"},
+            "read_version": {"type": "boolean"},
+            "execution": {"type": "boolean"},
+            "acceptance": {"type": "boolean"}
+          }
+        },
+        "missing": {"type": "array", "items": {"type": "string"}},
+        "complete": {"type": "boolean"},
+        "candidates": {"type": "array", "items": {"type": "string"}},
+        "selected": {"type": ["string", "null"]},
+        "read_version": {"type": ["string", "null"]},
+        "read_directory_sha256": {"type": ["string", "null"]},
+        "delivered_version": {"type": ["string", "null"]},
+        "verified_version": {"type": ["string", "null"]},
+        "delivered_directory_sha256": {"type": ["string", "null"]},
+        "execution": {"type": "string"},
+        "acceptance": {"type": "string"}
+      }
+    }
+  }
+}

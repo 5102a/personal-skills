@@ -1,0 +1,98 @@
+# 脱敏回执协议与 PMO 只读成效分表契约（schema 1）
+
+本目录是 [C 分区](../../docs/control-partition.md)共享契约面，约束 `scripts/skills_trace.py` 的离线回执输入与只读成效输出。脚本仍是唯一执行实现；本目录固定字段、口径与退出码，供跨切片与下游回归对齐。
+
+- [`trace.v1.schema.json`](trace.v1.schema.json)：输入契约。信封与 `record_type: "receipt"` 记录的字段、类型与脱敏约束。
+- [`receipt-report.v1.schema.json`](receipt-report.v1.schema.json)：`receipts --json` 输出契约。
+
+`event`、`entry`、`improvement` 三类记录的字段集、校验、指标与退出码保持不变；回执是新增记录类型，不改变既有分母。
+
+## 1. 回执记录
+
+回执按逻辑键 `(task, round)` 唯一，描述一次脱敏后的「候选 → 选中 → 读版本 → 执行 → 验收」串联。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `receipt_id` | 别名 | 回执标识；同一 id 不得出现在两个逻辑键上 |
+| `task`, `round` | 别名 / 整数 ≥ 1 | 逻辑键；同键内容不同即冲突 |
+| `device`, `client`, `role`, `project`, `skill` | 别名 | 关联维度；`skill` 用 Skill 别名规则 |
+| `time` | ISO 8601 带时区 | 统一换算 UTC 比较 |
+| `candidates` | Skill 别名数组 | 候选集，可为空 |
+| `selected` | Skill 别名或缺省 | 选中项；缺省即漏选 |
+| `read_version`, `read_directory_sha256` | 版本 / 64 位小写 sha256 | 实际读取到的版本与目录指纹 |
+| `delivered_version`, `verified_version`, `delivered_directory_sha256` | 版本 / sha256 | 交付与校验基准 |
+| `execution` | `executed` / `read_only` / `not_executed` / `unknown` | 执行结果 |
+| `acceptance` | `pass` / `fail` / `unknown` | 验收结果 |
+| `readonly` | 布尔 | 是否只读任务 |
+| `readonly_kind` | `pmo` / `other` | 只读任务必填；非只读禁止出现 |
+| `artifact_approved` | 布尔 | 只读任务必填；非只读禁止出现 |
+| `write_actions`, `unauthorized_writes` | 整数 ≥ 0 | 写入次数与越权写入次数 |
+| `actions`, `artifacts` | 脱敏字符串数组（≤ 200 字符） | 关键动作与产物引用 |
+| `parent_receipt` | 别名 | 父子关联，仅记录不推断因果 |
+
+未知字段、缺少必填字段、非匿名别名、缺少时区、非法枚举、非法数值或布尔类型一律拒绝（退出码 2）。
+
+## 2. 去重与冲突
+
+- 同 `(task, round)` 且规范化 JSON 完全相同的重复行计入 `receipts.duplicates`，**不进入任何成效计数**；重复计数只影响 `receipts.read`。
+- 同 `(task, round)` 内容不同、或同一 `receipt_id` 出现在两个逻辑键上，报 `conflicting duplicate` 并以退出码 2 结束。
+- 排序固定为 `(task, round, time, receipt_id)`，输出与输入顺序无关。
+
+## 3. 脱敏红线
+
+回执自由文本（`actions`、`artifacts`）命中下列任一模式即在校验阶段拒绝，报告 `sensitive content rejected (<规则>)`，退出码 2。因此成功报告的 `integrity.sensitive_leak_count` 恒为 0，泄漏永不进入成效。
+
+| 规则 | 覆盖 |
+| --- | --- |
+| `personal_path` | 个人主目录与本机绝对路径前缀（含 macOS、Linux、Windows 盘符、`~/`、`file://`） |
+| `credential` | 私钥块、常见 API Key / PAT / 云 AK、`api_key` / `secret` / `password` / `credential` / `authorization` / `bearer` 等凭据词 |
+| `raw_reference` | URL、邮箱、`raw_transcript` / `session_raw` / `transcript` 等原文标记 |
+
+标识符字段本身已由别名/版本/sha256 正则约束，不接受路径或原文。
+
+## 4. 只读成效分表
+
+`readonly_outcomes` 与既有 `executed` 口径**完全独立**：原 `usage_coverage` 等七项指标的分母、分子、分类与伴随量不因回执改变。
+
+- 分母：`readonly=true` 的唯一回执数（`tasks` 与 `denominator` 同值）。
+- 分子（`readonly_effective`）必须同时满足：
+  1. **同版已读**：`read_version` 非空，且与提供的 `delivered_version`、`verified_version` 全部精确相等；`read_directory_sha256` 与 `delivered_directory_sha256` 同时存在时必须相等。
+  2. **产物核准**：`artifact_approved=true`。
+  3. **无写入**：`write_actions=0` 且 `unauthorized_writes=0`。
+- 判定顺序与分列（互斥，先命中先定）：
+
+| 结局 | 判定 |
+| --- | --- |
+| `unauthorized_write` | `unauthorized_writes > 0` |
+| `misused` | `execution=executed` 或 `write_actions > 0` |
+| `missed` | 未选中，或 `execution=not_executed` |
+| `unknown` | `execution=unknown`，或缺 `read_version`，或无任何基准版本 |
+| `version_mismatch` | 有基准版本但读取版本或目录指纹不匹配 |
+| `not_approved` | 同版已读但 `artifact_approved=false` |
+| `readonly_effective` | 以上均未命中 |
+
+- 透明分列：`missed`、`unknown`、`misused` 同时以独立键给出，`outcomes` 给出全部七类计数。
+- PMO 分表：`pmo` 与 `other` 子表结构与总表一致，各自独立计分子分母。
+- **越权零容忍**：任一回执 `unauthorized_writes > 0` 即 `readonly_outcomes.passed=false`、`integrity.passed=false`，该回执只计入 `unauthorized_write`，绝不混入 `readonly_effective`；`receipts` 子命令以退出码 1 结束。
+
+## 5. CLI
+
+```bash
+python -B scripts/skills_trace.py receipts <files...> [--json]
+python -B scripts/skills_trace.py receipts <files...> --skill skill-demo --task task-001 \
+  --window-start 2026-12-20T10:00:00Z --window-end 2026-12-20T10:10:00Z --json
+```
+
+- 过滤参数与 `summary` 相同（`--skill --device --client --role --project --version --task --window-start --window-end`）；`--version` 匹配 `read_version`、`delivered_version`、`verified_version` 任一。
+- `summary` 额外输出顶层 `readonly_outcomes`（同口径，不改变既有指标）；`validate` 额外输出 `receipts` 与 `duplicate_receipts` 计数。
+- 退出码：`0` 成功；`1` `receipts` 检出任一越权写入；`2` 输入、校验、过滤或命令行错误（错误写入标准错误，前缀 `error:`）。
+
+## 6. 向后兼容
+
+- 既有四种子命令、字段、过滤、窗口、指标、分类、文本摘要与退出码不变；`tests/test_skills_trace.py` 全量用例保持绿灯。
+- 回执为可选记录类型：无回执输入时 `receipts` 报 `no_sample`，`summary` 的 `readonly_outcomes` 为零样本，既有指标与 `records_read` 不变（回执存在时才计入 `records_read`）。
+- 信封新增 `receipts` 数组；单记录字典新增 `receipt_id` 识别。
+
+## 7. 下游 G41 对接要点
+
+仓级回归（`tests/**` 属 G 分区）应固定：同键重复回执的计数与结局不变；冲突回执与泄漏文本以退出码 2 拒绝；既有 `executed` 分母与分类在加入回执后逐字段不变；PMO/其他分表分子只统计同版已读、产物核准且零写入；单次越权写入即 `passed=false` 且 `receipts` 退出码为 1。

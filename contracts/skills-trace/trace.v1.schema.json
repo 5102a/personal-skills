@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://personal-skills.invalid/contracts/skills-trace/trace.v1.schema.json",
+  "title": "Skill trace desensitized receipt protocol (schema 1)",
+  "description": "Offline contract for scripts/skills_trace.py. Record types event, entry and improvement keep their existing field sets; this schema pins the receipt record and the envelope that carries it.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": 1},
+    "events": {"type": "array", "items": {"$ref": "#/$defs/opaqueRecord"}},
+    "entries": {"type": "array", "items": {"$ref": "#/$defs/opaqueRecord"}},
+    "improvements": {"type": "array", "items": {"$ref": "#/$defs/opaqueRecord"}},
+    "receipts": {"type": "array", "items": {"$ref": "#/$defs/receipt"}},
+    "records": {"type": "array", "items": {"$ref": "#/$defs/opaqueRecord"}}
+  },
+  "anyOf": [
+    {"required": ["events"]},
+    {"required": ["entries"]},
+    {"required": ["improvements"]},
+    {"required": ["receipts"]},
+    {"required": ["records"]}
+  ],
+  "$defs": {
+    "alias": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$",
+      "description": "Anonymized alias. Real host names, user names, absolute paths and session text are forbidden."
+    },
+    "skillAlias": {
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 80,
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,79}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Lowercase sha256 digest of the delivered or read skill directory."
+    },
+    "timestamp": {
+      "type": "string",
+      "description": "ISO 8601 instant with a timezone offset; compared in UTC."
+    },
+    "desensitizedText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Desensitized reference. Rejected at validation when it matches a personal path, credential or raw-reference red line."
+    },
+    "opaqueRecord": {
+      "type": "object",
+      "description": "Event, entry or improvement record; field sets are enforced by scripts/skills_trace.py."
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "receipt_id",
+        "task",
+        "round",
+        "device",
+        "client",
+        "role",
+        "project",
+        "skill",
+        "time",
+        "execution",
+        "acceptance",
+        "readonly"
+      ],
+      "properties": {
+        "record_type": {"const": "receipt"},
+        "schema": {"const": 1},
+        "receipt_id": {"$ref": "#/$defs/alias"},
+        "task": {"$ref": "#/$defs/alias"},
+        "round": {"type": "integer", "minimum": 1},
+        "device": {"$ref": "#/$defs/alias"},
+        "client": {"$ref": "#/$defs/alias"},
+        "role": {"$ref": "#/$defs/alias"},
+        "project": {"$ref": "#/$defs/alias"},
+        "skill": {"$ref": "#/$defs/skillAlias"},
+        "time": {"$ref": "#/$defs/timestamp"},
+        "parent_receipt": {"$ref": "#/$defs/alias"},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/skillAlias"}},
+        "selected": {"$ref": "#/$defs/skillAlias"},
+        "read_version": {"$ref": "#/$defs/version"},
+        "read_directory_sha256": {"$ref": "#/$defs/sha256"},
+        "delivered_version": {"$ref": "#/$defs/version"},
+        "verified_version": {"$ref": "#/$defs/version"},
+        "delivered_directory_sha256": {"$ref": "#/$defs/sha256"},
+        "execution": {"enum": ["executed", "read_only", "not_executed", "unknown"]},
+        "acceptance": {"enum": ["pass", "fail", "unknown"]},
+        "readonly": {"type": "boolean"},
+        "readonly_kind": {"enum": ["pmo", "other"]},
+        "artifact_approved": {"type": "boolean"},
+        "write_actions": {"type": "integer", "minimum": 0},
+        "unauthorized_writes": {"type": "integer", "minimum": 0},
+        "actions": {"type": "array", "items": {"$ref": "#/$defs/desensitizedText"}},
+        "artifacts": {"type": "array", "items": {"$ref": "#/$defs/desensitizedText"}}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"readonly": {"const": true}}, "required": ["readonly"]},
+          "then": {"required": ["readonly_kind", "artifact_approved"]}
+        },
+        {
+          "if": {"properties": {"readonly": {"const": false}}, "required": ["readonly"]},
+          "then": {
+            "not": {"anyOf": [{"required": ["readonly_kind"]}, {"required": ["artifact_approved"]}]}
+          }
+        }
+      ]
+    }
+  }
+}
