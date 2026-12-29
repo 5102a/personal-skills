@@ -153,8 +153,8 @@ SENSITIVE_PATTERNS = (
     (
         "raw_reference",
         re.compile(
-            r"(?i:https?://|file://)"
-            r"|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+            r"(?i:(?<![a-z0-9+.-])(?:https?|ftp|ssh|wss?|git)://|file://)"
+            r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
             r"|(?i:(?<![A-Za-z0-9])(?:full[_-]?)?raw[_-]?(?:transcript|prompt|log|output)(?![A-Za-z0-9]))"
             r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full)[_-]?)?(?:session|conversation)[_-]?(?:raw|transcript|log)(?![A-Za-z0-9]))"
             r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full|raw)[_-]?)?transcript(?![A-Za-z0-9]))"
@@ -183,7 +183,10 @@ SENSITIVE_PATTERNS = (
             r"(?i:/users/|/home/|/root/|/private/|/var/folders/|/etc/hosts|/tmp/"
             r"|\$home/|~/|~[a-z0-9._-]+/)"
             r"|(?i:\$\{home\}[\\/]|%userprofile%[\\/])"
-            r"|(?<![A-Za-z0-9_])(?:[A-Za-z]:\\|[A-Z]:/|(?<!:)[a-z]:/)"
+            r"|(?<![A-Za-z0-9_:])[A-Za-z]:[\\/]"
+            r"|(?<![A-Za-z0-9_])[A-Za-z]:\\"
+            r"|(?<=:)[A-Za-z]:/[^/\s]+/[^/\s]+"
+            r"|(?i:(?<![A-Za-z0-9_])(?:path|file|dir|cwd|root|home):[A-Za-z]:/)"
             r"|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9.$_-]+"
         ),
     ),
@@ -314,14 +317,21 @@ def check_required(record, required, label):
 
 
 def check_allowed(record, allowed, label):
-    unknown = sorted(set(record) - allowed)
+    unknown = sorted(set(record) - allowed - {"_source"})
     if unknown:
         raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
 
 
-def validate_event(raw):
-    require_mapping(raw, "event")
-    label = f"event {raw.get('event_id', '?')}"
+def record_label(kind, raw, ident_field, base):
+    ident = raw.get(ident_field)
+    prefix = f"{base}: " if base else ""
+    short = f" {ident}" if isinstance(ident, str) and len(ident) <= 64 else ""
+    return f"{prefix}{kind}{short}"
+
+
+def validate_event(raw, base=None):
+    require_mapping(raw, base or "event")
+    label = record_label("event", raw, "event_id", base)
     check_allowed(raw, EVENT_ALLOWED, label)
     if raw.get("record_type", "event") != "event":
         raise TraceError(f"{label}: record_type must be event")
@@ -405,9 +415,9 @@ def validate_event(raw):
     return record
 
 
-def validate_entry(raw):
-    require_mapping(raw, "entry")
-    label = f"entry {raw.get('entry_id', '?')}"
+def validate_entry(raw, base=None):
+    require_mapping(raw, base or "entry")
+    label = record_label("entry", raw, "entry_id", base)
     check_allowed(raw, ENTRY_ALLOWED, label)
     if raw.get("record_type") != "entry":
         raise TraceError(f"{label}: record_type must be entry")
@@ -452,9 +462,9 @@ def validate_entry(raw):
     }
 
 
-def validate_improvement(raw):
-    require_mapping(raw, "improvement")
-    label = f"improvement {raw.get('improvement_id', '?')}"
+def validate_improvement(raw, base=None):
+    require_mapping(raw, base or "improvement")
+    label = record_label("improvement", raw, "improvement_id", base)
     check_allowed(raw, IMPROVEMENT_ALLOWED, label)
     if raw.get("record_type") != "improvement":
         raise TraceError(f"{label}: record_type must be improvement")
@@ -491,15 +501,26 @@ def validate_improvement(raw):
     }
 
 
-def normalized_scan_text(value):
-    """Decode percent-escapes (bounded), NFKC-fold and strip Cf for matching only."""
+def decoded_scan_stages(value):
+    """Original text plus each bounded percent-decoding round (at most two)."""
+    stages = [value]
     text = value
     for _ in range(2):
         decoded = unquote(text)
         if decoded == text:
             break
+        stages.append(decoded)
         text = decoded
-    text = unicodedata.normalize("NFKC", text)
+    return stages
+
+
+def has_format_char(text):
+    return any(unicodedata.category(ch) == "Cf" for ch in text)
+
+
+def normalized_scan_text(value):
+    """NFKC-fold, drop Cf and unify slashes on the fully decoded text for matching only."""
+    text = unicodedata.normalize("NFKC", decoded_scan_stages(value)[-1])
     text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
     return text.translate(str.maketrans({"\uff0f": "/", "\uff3c": "\\"}))
 
@@ -508,9 +529,13 @@ def check_sensitive(value, label):
     """Reject desensitization red lines in receipt free text."""
     if not isinstance(value, str):
         return value
+    for stage in decoded_scan_stages(value):
+        folded = unicodedata.normalize("NFKC", stage)
+        if has_format_char(stage) or has_format_char(folded):
+            raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
+        if CONTROL_OR_ANSI_RE.search(stage) or CONTROL_OR_ANSI_RE.search(folded):
+            raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
     normalized = normalized_scan_text(value)
-    if CONTROL_OR_ANSI_RE.search(value) or CONTROL_OR_ANSI_RE.search(normalized):
-        raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
     for name, pattern in SENSITIVE_PATTERNS:
         if pattern.search(normalized):
             raise TraceError(f"{label}: sensitive content rejected ({name})")
@@ -560,9 +585,9 @@ def parse_json_strict(text, label):
     return data
 
 
-def validate_receipt(raw):
-    require_mapping(raw, "receipt")
-    label = f"receipt {raw.get('receipt_id', '?')}"
+def validate_receipt(raw, base=None):
+    require_mapping(raw, base or "receipt")
+    label = record_label("receipt", raw, "receipt_id", base)
     check_allowed(raw, RECEIPT_ALLOWED, label)
     if raw.get("record_type", "receipt") != "receipt":
         raise TraceError(f"{label}: record_type must be receipt")
@@ -663,14 +688,14 @@ def expand_document(data, label):
         for index, item in enumerate(data, 1):
             if not isinstance(item, dict):
                 raise TraceError(f"{label}[{index}]: expected a JSON object")
-            items.append(item)
+            items.append({**item, "_source": f"{label}[{index}]"})
         return items
     if not isinstance(data, dict):
         raise TraceError(f"{label}: expected a JSON object or array")
     if "record_type" in data or any(
         key in data for key in ("event_id", "entry_id", "improvement_id", "receipt_id")
     ):
-        return [data]
+        return [{**data, "_source": label}]
     envelope_keys = {"schema", "events", "entries", "improvements", "receipts", "records"}
     unknown = sorted(set(data) - envelope_keys)
     if unknown:
@@ -701,6 +726,7 @@ def expand_document(data, label):
                     f"envelope slot {key!r} (expected {record_type!r})"
                 )
             copy.setdefault("record_type", record_type)
+            copy["_source"] = f"{label}.{key}[{index}]"
             items.append(copy)
     records = data.get("records", [])
     if not isinstance(records, list):
@@ -708,7 +734,7 @@ def expand_document(data, label):
     for index, item in enumerate(records, 1):
         if not isinstance(item, dict):
             raise TraceError(f"{label}.records[{index}]: expected a JSON object")
-        items.append(item)
+        items.append({**item, "_source": f"{label}.records[{index}]"})
     return items
 
 
@@ -758,11 +784,13 @@ def prepare(records):
     receipt_ids = {}
     duplicate_receipt_rows = []
     for index, raw in enumerate(records, 1):
+        base = raw.get("_source") if isinstance(raw, dict) else None
+        base = base if isinstance(base, str) and base else f"record[{index}]"
         if not isinstance(raw, dict):
-            raise TraceError(f"record {index}: expected a JSON object")
+            raise TraceError(f"{base}: expected a JSON object")
         record_type = raw.get("record_type", "event")
         if record_type == "event":
-            event = validate_event(raw)
+            event = validate_event(raw, base)
             event_id = event["event_id"]
             existing = events_by_id.get(event_id)
             if existing is None:
@@ -772,7 +800,7 @@ def prepare(records):
             else:
                 raise TraceError(f"event {event_id}: conflicting duplicate event_id")
         elif record_type == "entry":
-            entry = validate_entry(raw)
+            entry = validate_entry(raw, base)
             entry_id = entry["entry_id"]
             existing = entries_by_id.get(entry_id)
             if existing is None:
@@ -782,7 +810,7 @@ def prepare(records):
             else:
                 raise TraceError(f"entry {entry_id}: conflicting duplicate entry_id")
         elif record_type == "improvement":
-            improvement = validate_improvement(raw)
+            improvement = validate_improvement(raw, base)
             improvement_id = improvement["improvement_id"]
             rows = improvements_by_id.setdefault(improvement_id, [])
             seen_canonicals = improvement_canonicals.setdefault(improvement_id, set())
@@ -795,7 +823,7 @@ def prepare(records):
                 seen_canonicals.add(record_canonical)
                 rows.append(improvement)
         elif record_type == "receipt":
-            receipt = validate_receipt(raw)
+            receipt = validate_receipt(raw, base)
             receipt_key = (receipt["task"], receipt["round"])
             existing = receipts_by_key.get(receipt_key)
             if existing is None:
@@ -813,7 +841,7 @@ def prepare(records):
                 raise TraceError(f"receipt {receipt['receipt_id']}: conflicting duplicate receipt_id")
         else:
             raise TraceError(
-                f"record {index}: record_type must be event, entry, improvement or receipt"
+                f"{base}: record_type must be event, entry, improvement or receipt"
             )
     events = sorted(
         events_by_id.values(),

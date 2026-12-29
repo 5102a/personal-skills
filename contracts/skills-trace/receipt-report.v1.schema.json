@@ -7,7 +7,19 @@
   "required": ["schema", "filters", "window", "receipts", "chain", "readonly_outcomes", "integrity"],
   "properties": {
     "schema": {"const": 1},
-    "filters": {"type": "object"},
+    "filters": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "skill": {"type": "array", "items": {"type": "string"}},
+        "device": {"type": "array", "items": {"type": "string"}},
+        "client": {"type": "array", "items": {"type": "string"}},
+        "role": {"type": "array", "items": {"type": "string"}},
+        "project": {"type": "array", "items": {"type": "string"}},
+        "version": {"type": "array", "items": {"type": "string"}},
+        "task": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "window": {
       "type": "object",
       "additionalProperties": false,

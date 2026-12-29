@@ -42,13 +42,13 @@
 
 回执自由文本（`actions`、`artifacts`）命中下列任一模式即在校验阶段拒绝，报告 `sensitive content rejected (<规则>)`，退出码 2。因此成功报告的 `integrity.sensitive_leak_count` 恒为 0，泄漏永不进入成效。
 
-扫描前对自由文本做有界百分号解码（至多 2 轮）、NFKC 归一化（含全角斜杠/反斜杠）并剥离 Unicode `Cf` 零宽/格式字符，仅用于判定，不改写输出；含 `\r`/`\n`、C0/C1 控制字符、ANSI 序列、Unicode `Cf`（如 `\u200b`/`\ufeff`/`\u00ad`）或双向/段落控制符（`\u2028`/`\u2029`/`\u202e` 等）直接以 `control_sequence` 拒绝。
+扫描前对自由文本做有界百分号解码（至多 2 轮），并对原文及每一轮解码后的文本（含 NFKC 归一化前后）检查控制与格式字符：含 `\r`/`\n`、C0/C1 控制字符、ANSI 序列或**任意** Unicode `Cf` 格式字符（如 `\u200b`/`\ufeff`/`\u00ad`/`\u0600`/`\u06dd`/`\u110bd`/`\ue0001`，完整覆盖 Unicode 15.0 的 170 个 `Cf`）直接以 `control_sequence` 拒绝，原文、一次及二次百分号编码均拦截；内部 TAB（`\u0009`）为例外，不拒绝合法文本。此步骤不凭编码前的剥离结果放行，也不改写原输出。规则匹配本身在 NFKC 归一化（含全角斜杠/反斜杠）并统一斜杠后的解码文本上进行，仅用于判定。
 
 | 规则 | 覆盖 |
 | --- | --- |
-| `raw_reference`（先判） | `http://` / `https://` / `file://`、邮箱，以及大小写不敏感、以边界分隔的 `raw_transcript` / `full_raw_transcript` / `raw_prompt` / `my_transcript` / `conversation_log` / `session_transcript` 等原文标记 |
+| `raw_reference`（先判） | `http://` / `https://` / `ssh://` / `ftp://` / `ws://` / `wss://` / `git://` / `file://`（大小写不敏感）、邮箱，以及大小写不敏感、以边界分隔的 `raw_transcript` / `full_raw_transcript` / `raw_prompt` / `my_transcript` / `conversation_log` / `session_transcript` 等原文标记 |
 | `credential` | 私钥块、`sk-` / `sk-proj-` / `github_pat_` / `gh[pousr]_` / `glpat-` / `xox[abprs]-` / `AIza` / `AKIA` / `ASIA` 等 Key 与 PAT、`bearer`，以及 `client_secret=` / `my_api_key=` / `user_password=` 等含凭据词拼接形式（安全关键词独立边界匹配，线性时间无嵌套量词，`"secretarial-note"` 不误杀） |
-| `personal_path` | `/users/`、`/home/`、`/root/`、`/private/`、`/var/folders/`、`/etc/hosts`、`/tmp/`、`$HOME/`、`${HOME}/`、`%USERPROFILE%\`、`~/`、`~user/`、UNC `\\server\share`（尾反斜杠可省略），以及带严格前边界的 Windows 盘符（`path:C:\work\demo`、`path:C:/work/demo`、`c:/work/demo` 均拦截；`key:/value`、`note:foo:/bar`、`drive:d:/tmp` 不误杀） |
+| `personal_path` | `/users/`、`/home/`、`/root/`、`/private/`、`/var/folders/`、`/etc/hosts`、`/tmp/`、`$HOME/`、`${HOME}/`、`%USERPROFILE%\`、`~/`、`~user/`、UNC `\\server\share`（尾反斜杠可省略），以及带严格前边界的 Windows 盘符（含大小写与正/反斜杠、百分号编码变体）：`path:C:\work\demo`、`path:C:/work/demo`、`path:c:/work/demo`、`path:c:%2Fwork%2Fdemo`、`path:C:\Users\demo`、`c:/work/demo` 均拦截；`key:/value`、`note:foo:/bar`、`drive:d:/tmp` 不误杀 |
 
 规则按 `raw_reference` → `credential` → `personal_path` 顺序先命中先定，因此 URL 不会被盘符规则抢先归类。标识符字段本身已由别名/版本/sha256 正则约束，不接受路径或原文。
 
@@ -87,14 +87,17 @@ python -B scripts/skills_trace.py receipts <files...> --skill skill-demo --task 
 ```
 
 - 过滤参数与 `summary` 相同（`--skill --device --client --role --project --version --task --window-start --window-end`）；`--version` 匹配 `read_version`、`delivered_version`、`verified_version` 任一。
-- `summary` 额外输出顶层 `readonly_outcomes`（同口径，不改变既有指标），中文摘要末尾追加一行 `只读成效:` 伴随量；`validate` 仅在 `--json` 输出中额外给出 `receipts` 与 `duplicate_receipts` 计数，人类可读 `valid:` 行保持原格式。
+- `summary` 额外输出顶层 `readonly_outcomes`（同口径，不改变既有指标）；`summary` 文本输出中，原有各旧行及其相对顺序不变，新增的 `只读成效:` 行位于分类行之后、`per_task=` 逐任务明细之前（无回执时亦输出该行）。
+- `validate` 仅在 `--json` 输出中额外给出 `receipts` 与 `duplicate_receipts` 计数，人类可读 `valid:` 行保持原格式不变。
+- `receipts --json` 的 `filters` 仅含合法过滤键 `skill`、`device`、`client`、`role`、`project`、`version`、`task`，每键为字符串数组；其他键在校验阶段即以退出码 2 拒绝，Schema 以 `additionalProperties: false` 收紧同一边界。
 - 退出码：`0` 成功；`1` `receipts` 检出任一越权写入；`2` 输入、校验、过滤或命令行错误（错误写入标准错误，前缀 `error:`）。
 
 ## 6. 向后兼容
 
-- 既有四种子命令、字段、过滤、窗口、指标、分类、文本摘要与退出码不变；`tests/test_skills_trace.py` 全量用例保持绿灯。
+- 既有四种子命令、字段、过滤、窗口、指标、分类、文本摘要与退出码不变（文本差异仅限 §5 所述的 `只读成效:` 插入行）；`tests/test_skills_trace.py` 全量用例保持绿灯。
+- 字段级校验报错保留记录来源位置（如 `file.json:3: receipt ...`、`file.json.receipts[2]: ...`）；`receipt_id` 等 ID 在通过类型与长度校验前只以简短来源标签（如 `record[0]`）定位，不把超长原文拼入报错。
 - 回执为可选记录类型：无回执输入时 `receipts` 报 `no_sample`，`summary` 的 `readonly_outcomes` 为零样本，既有指标与 `records_read` 不变（回执存在时才计入 `records_read`）。
-- 信封新增 `receipts` 数组；单记录字典新增 `receipt_id` 识别。信封槽位与记录内 `record_type` 不一致时报错指明槽位与实际类型；JSON 解析对重复键与非有限数（`NaN`/`Infinity`）fail-closed 退 2；可选字段显式 `null` 与 Schema 一致按非法类型拒绝；纯空白 `actions`/`artifacts` 项按 Schema `\S` 约束拒绝；深嵌套 JSON 的 `RecursionError` 统一转为 `error:` 退 2，不输出 Traceback。
+- 信封新增 `receipts` 数组；单记录字典新增 `receipt_id` 识别。信封槽位与记录内 `record_type` 不一致时报错指明槽位与实际类型；JSON 解析对重复键与非有限数（`NaN`/`Infinity`）fail-closed 退 2；可选字段显式 `null` 与 Schema 一致按非法类型拒绝；纯空白 `actions`/`artifacts` 项按 Schema `\S` 约束拒绝；深嵌套 JSON 的 `RecursionError` 统一转为带文件/行号的简短 `error:` 退 2，不输出 Traceback。
 
 ## 7. 下游 G41 对接要点
 
