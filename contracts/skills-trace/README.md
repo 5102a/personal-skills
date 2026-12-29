@@ -42,13 +42,15 @@
 
 回执自由文本（`actions`、`artifacts`）命中下列任一模式即在校验阶段拒绝，报告 `sensitive content rejected (<规则>)`，退出码 2。因此成功报告的 `integrity.sensitive_leak_count` 恒为 0，泄漏永不进入成效。
 
+扫描前对自由文本做有界百分号解码（至多 2 轮）与 NFKC 归一化（含全角斜杠/反斜杠），仅用于判定，不改写输出；含 `\r`/`\n`、控制字符或 ANSI 序列直接以 `control_sequence` 拒绝。
+
 | 规则 | 覆盖 |
 | --- | --- |
-| `personal_path` | 个人主目录与本机绝对路径前缀（含 macOS、Linux、Windows 盘符、`~/`、`file://`） |
-| `credential` | 私钥块、常见 API Key / PAT / 云 AK、`api_key` / `secret` / `password` / `credential` / `authorization` / `bearer` 等凭据词 |
-| `raw_reference` | URL、邮箱、`raw_transcript` / `session_raw` / `transcript` 等原文标记 |
+| `raw_reference`（先判） | `http://` / `https://` / `file://`、邮箱，以及大小写不敏感、以边界分隔的 `raw_transcript` / `full_raw_transcript` / `raw_prompt` / `my_transcript` / `conversation_log` / `session_transcript` 等原文标记 |
+| `credential` | 私钥块、`sk-` / `sk-proj-` / `github_pat_` / `gh[pousr]_` / `xox[abprs]-` / `AIza` / `AKIA` 等 Key 与 PAT、`bearer`，以及 `client_secret=` / `my_api_key=` / `user_password=` 等含凭据词拼接形式 |
+| `personal_path` | `/users/`、`/home/`、`/root/`、`/private/`、`/var/folders/`、`/etc/hosts`、`/tmp/`、`$HOME/`、`~/`、`~user/`、UNC `\\server\share\`，以及带严格前边界的 Windows 盘符（`key:/value`、`drive:d:/tmp` 不误杀） |
 
-标识符字段本身已由别名/版本/sha256 正则约束，不接受路径或原文。
+规则按 `raw_reference` → `credential` → `personal_path` 顺序先命中先定，因此 URL 不会被盘符规则抢先归类。标识符字段本身已由别名/版本/sha256 正则约束，不接受路径或原文。
 
 ## 4. 只读成效分表
 
@@ -56,24 +58,25 @@
 
 - 分母：`readonly=true` 的唯一回执数（`tasks` 与 `denominator` 同值）。
 - 分子（`readonly_effective`）必须同时满足：
-  1. **同版已读**：`read_version` 非空，且与提供的 `delivered_version`、`verified_version` 全部精确相等；`read_directory_sha256` 与 `delivered_directory_sha256` 同时存在时必须相等。
-  2. **产物核准**：`artifact_approved=true`。
-  3. **无写入**：`write_actions=0` 且 `unauthorized_writes=0`。
+  1. **选中所属**：`selected == skill`（选中项必须等于该回执的 `skill`），且 `acceptance != "fail"`。
+  2. **同版已读**：`read_version` 非空，且与提供的 `delivered_version`、`verified_version` 全部精确相等；`read_directory_sha256` 与 `delivered_directory_sha256` 同时存在时必须相等，仅一方存在时判 `unknown`。
+  3. **产物核准**：`artifact_approved=true`。
+  4. **无写入**：`write_actions=0` 且 `unauthorized_writes=0`。
 - 判定顺序与分列（互斥，先命中先定）：
 
 | 结局 | 判定 |
 | --- | --- |
 | `unauthorized_write` | `unauthorized_writes > 0` |
 | `misused` | `execution=executed` 或 `write_actions > 0` |
-| `missed` | 未选中，或 `execution=not_executed` |
-| `unknown` | `execution=unknown`，或缺 `read_version`，或无任何基准版本 |
+| `missed` | 未选中、`selected != skill`，或 `execution=not_executed` |
+| `unknown` | `execution=unknown`，或缺 `read_version`，或无任何基准版本，或目录指纹只给一侧 |
 | `version_mismatch` | 有基准版本但读取版本或目录指纹不匹配 |
-| `not_approved` | 同版已读但 `artifact_approved=false` |
+| `not_approved` | 同版已读但 `artifact_approved=false`，或 `acceptance=fail` |
 | `readonly_effective` | 以上均未命中 |
 
 - 透明分列：`missed`、`unknown`、`misused` 同时以独立键给出，`outcomes` 给出全部七类计数。
 - PMO 分表：`pmo` 与 `other` 子表结构与总表一致，各自独立计分子分母。
-- **越权零容忍**：任一回执 `unauthorized_writes > 0` 即 `readonly_outcomes.passed=false`、`integrity.passed=false`，该回执只计入 `unauthorized_write`，绝不混入 `readonly_effective`；`receipts` 子命令以退出码 1 结束。
+- **越权零容忍**：任一回执 `unauthorized_writes > 0` 即 `readonly_outcomes.passed=false`、`integrity.passed=false`，该回执只计入 `unauthorized_write`，绝不混入 `readonly_effective`；`receipts` 子命令以退出码 1 结束。`readonly=false` 的回执不进入只读分表，其 `write_actions`/`unauthorized_writes` 仍参与 `integrity.unauthorized_write_count` 与 `passed` 判定（越权同样触发退出码 1），但禁止携带 `readonly_kind` 与 `artifact_approved`。
 
 ## 5. CLI
 
@@ -91,7 +94,7 @@ python -B scripts/skills_trace.py receipts <files...> --skill skill-demo --task 
 
 - 既有四种子命令、字段、过滤、窗口、指标、分类、文本摘要与退出码不变；`tests/test_skills_trace.py` 全量用例保持绿灯。
 - 回执为可选记录类型：无回执输入时 `receipts` 报 `no_sample`，`summary` 的 `readonly_outcomes` 为零样本，既有指标与 `records_read` 不变（回执存在时才计入 `records_read`）。
-- 信封新增 `receipts` 数组；单记录字典新增 `receipt_id` 识别。
+- 信封新增 `receipts` 数组；单记录字典新增 `receipt_id` 识别。信封槽位与记录内 `record_type` 不一致时报错指明槽位与实际类型；JSON 解析对重复键与非有限数（`NaN`/`Infinity`）fail-closed 退 2；可选字段显式 `null` 与 Schema 一致按非法类型拒绝。
 
 ## 7. 下游 G41 对接要点
 

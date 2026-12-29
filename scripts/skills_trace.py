@@ -6,9 +6,12 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import re
 import sys
+from urllib.parse import unquote
+import unicodedata
 
 SCHEMA = 1
 PENDING_REASONS = ("low_frequency", "not_rechecked", "insufficient_window", "deferred")
@@ -143,10 +146,46 @@ RECEIPT_OUTCOMES = (
 )
 # Desensitization red lines for receipt free text. Any hit is rejected at
 # validation time, so a reported receipt set can never carry a leak.
+# Order matters: raw_reference URLs win over Windows drive letters that
+# personal_path would otherwise claim; a normalized copy only feeds matching
+# and never rewrites the stored text.
 SENSITIVE_PATTERNS = (
-    ("personal_path", re.compile(r"(?:/Users/|/home/|/root/|/private/|/var/folders/|[A-Za-z]:[\\/]|~/|file://)")),
-    ("credential", re.compile(r"(?:-----BEGIN|\bPRIVATE KEY\b|\bsk-[A-Za-z0-9]{16,}|\bgh[pousr]_[A-Za-z0-9]{16,}|\bAKIA[0-9A-Z]{16}\b|(?i:\b(?:api[_-]?key|secret|password|passwd|credential|authorization|bearer)\b))")),
-    ("raw_reference", re.compile(r"(?:https?://|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}|(?i:\b(?:raw[_-]?transcript|session[_-]?raw|transcript)\b))")),
+    (
+        "raw_reference",
+        re.compile(
+            r"(?i:https?://|file://)"
+            r"|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+            r"|(?i:(?<![A-Za-z0-9])(?:full[_-]?)?raw[_-]?(?:transcript|prompt|log|output)(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full)[_-]?)?(?:session|conversation)[_-]?(?:raw|transcript|log)(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full|raw)[_-]?)?transcript(?![A-Za-z0-9]))"
+        ),
+    ),
+    (
+        "credential",
+        re.compile(
+            r"(?i:-----begin [a-z ]*(?:private key|certificate)-----)"
+            r"|(?i:(?<![A-Za-z0-9])private key(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])sk-(?:proj-)?[a-z0-9_-]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])github[_-]?pat[_-][a-z0-9_]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])(?:gh[pousr]|glo)_[a-z0-9]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])xox[abprs]-[a-z0-9-]{10,})"
+            r"|(?i:(?<![A-Za-z0-9])(?:akia[0-9a-z]{16}|aiza[0-9a-z_-]{16,})(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])bearer(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:[a-z0-9]+[_-]?)*?(?:api[_-]?key|secret|password|passwd|credential|authorization|access[_-]?token|auth[_-]?token))"
+        ),
+    ),
+    (
+        "personal_path",
+        re.compile(
+            r"(?i:/users/|/home/|/root/|/private/|/var/folders/|/etc/hosts|/tmp/"
+            r"|\$home/|~/|~[a-z0-9._-]+/)"
+            r"|(?<![A-Za-z0-9_:])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+\\"
+        ),
+    ),
+)
+CONTROL_OR_ANSI_RE = re.compile(r"[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]")
+RECEIPT_TIME_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
 )
 
 
@@ -444,14 +483,68 @@ def validate_improvement(raw):
     }
 
 
+def normalized_scan_text(value):
+    """Decode percent-escapes (bounded) and NFKC-fold for matching only."""
+    text = value
+    for _ in range(2):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    text = unicodedata.normalize("NFKC", text)
+    return text.translate(str.maketrans({"\uff0f": "/", "\uff3c": "\\"}))
+
+
 def check_sensitive(value, label):
     """Reject desensitization red lines in receipt free text."""
     if not isinstance(value, str):
         return value
+    normalized = normalized_scan_text(value)
+    if CONTROL_OR_ANSI_RE.search(value) or CONTROL_OR_ANSI_RE.search(normalized):
+        raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
     for name, pattern in SENSITIVE_PATTERNS:
-        if pattern.search(value):
+        if pattern.search(normalized):
             raise TraceError(f"{label}: sensitive content rejected ({name})")
     return value
+
+
+def reject_json_constant(token):
+    raise TraceError(f"non-finite number {token} is not allowed")
+
+
+def unique_object_pairs(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise TraceError(f"duplicate JSON key {key!r}")
+        record[key] = value
+    return record
+
+
+def reject_non_finite(value):
+    if isinstance(value, float) and not math.isfinite(value):
+        raise TraceError("non-finite number is not allowed")
+    if isinstance(value, list):
+        for item in value:
+            reject_non_finite(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            reject_non_finite(item)
+    return value
+
+
+def parse_json_strict(text, label):
+    try:
+        data = json.loads(
+            text,
+            object_pairs_hook=unique_object_pairs,
+            parse_constant=reject_json_constant,
+        )
+    except json.JSONDecodeError:
+        return None
+    except TraceError as exc:
+        raise TraceError(f"{label}: {exc}") from exc
+    return reject_non_finite(data)
 
 
 def validate_receipt(raw):
@@ -462,8 +555,19 @@ def validate_receipt(raw):
         raise TraceError(f"{label}: record_type must be receipt")
     check_schema(raw, label)
     check_required(raw, RECEIPT_REQUIRED, label)
+    for field in RECEIPT_OPTIONAL:
+        if field in raw and raw[field] is None:
+            raise TraceError(f"{label}.{field}: null is not allowed for an optional field")
+    candidates = raw.get("candidates", [])
+    if not isinstance(candidates, list):
+        raise TraceError(f"{label}.candidates: expected a list of skill aliases")
+    if not isinstance(raw["time"], str) or not RECEIPT_TIME_RE.fullmatch(raw["time"]):
+        raise TraceError(f"{label}.time: expected an ISO 8601 instant with a timezone offset")
     moment = parse_timestamp(raw["time"], f"{label}.time")
     readonly = validate_bool(raw["readonly"], f"{label}.readonly")
+    for field in ("actions", "artifacts"):
+        for index, item in enumerate(validate_string_list(raw.get(field, []), f"{label}.{field}"), 1):
+            check_sensitive(item, f"{label}.{field}[{index}]")
     record = {
         "record_type": "receipt",
         "receipt_id": validate_alias(raw["receipt_id"], f"{label}.receipt_id"),
@@ -479,7 +583,10 @@ def validate_receipt(raw):
         "acceptance": validate_enum(raw["acceptance"], f"{label}.acceptance", RECEIPT_ACCEPTANCES),
         "readonly": readonly,
         "parent_receipt": None,
-        "candidates": validate_alias_list(raw.get("candidates", []), f"{label}.candidates"),
+        "candidates": [
+            validate_alias(item, f"{label}.candidates[{index}]", skill=True)
+            for index, item in enumerate(candidates, 1)
+        ],
         "selected": None,
         "read_version": None,
         "read_directory_sha256": None,
@@ -493,47 +600,41 @@ def validate_receipt(raw):
         "actions": [],
         "artifacts": [],
     }
-    parent = raw.get("parent_receipt")
-    if parent is not None:
-        record["parent_receipt"] = validate_alias(parent, f"{label}.parent_receipt")
-    selected = raw.get("selected")
-    if selected is not None:
-        record["selected"] = validate_alias(selected, f"{label}.selected", skill=True)
+    if "parent_receipt" in raw:
+        record["parent_receipt"] = validate_alias(raw["parent_receipt"], f"{label}.parent_receipt")
+    if "selected" in raw:
+        record["selected"] = validate_alias(raw["selected"], f"{label}.selected", skill=True)
     for field in ("read_version", "delivered_version", "verified_version"):
-        value = raw.get(field)
-        if value is not None:
-            record[field] = validate_version(value, f"{label}.{field}")
+        if field in raw:
+            record[field] = validate_version(raw[field], f"{label}.{field}")
     for field in ("read_directory_sha256", "delivered_directory_sha256"):
-        value = raw.get(field)
-        if value is not None:
+        if field in raw:
+            value = raw[field]
             if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
                 raise TraceError(f"{label}.{field}: expected a lowercase sha256 digest")
             record[field] = value
     for field in ("actions", "artifacts"):
-        for index, item in enumerate(validate_string_list(raw.get(field, []), f"{label}.{field}"), 1):
-            record[field].append(check_sensitive(item, f"{label}.{field}[{index}]"))
+        record[field] = list(raw.get(field, []))
+    if "write_actions" in raw:
+        record["write_actions"] = validate_int(raw["write_actions"], f"{label}.write_actions", 0)
+    if "unauthorized_writes" in raw:
+        record["unauthorized_writes"] = validate_int(
+            raw["unauthorized_writes"], f"{label}.unauthorized_writes", 0
+        )
     if readonly:
+        if "artifact_approved" not in raw:
+            raise TraceError(f"{label}: artifact_approved is required for readonly receipts")
         record["readonly_kind"] = validate_enum(
             raw.get("readonly_kind"), f"{label}.readonly_kind", READONLY_KINDS
         )
-        if "artifact_approved" not in raw:
-            raise TraceError(f"{label}: artifact_approved is required for readonly receipts")
         record["artifact_approved"] = validate_bool(
             raw["artifact_approved"], f"{label}.artifact_approved"
         )
-        record["write_actions"] = validate_int(raw.get("write_actions", 0), f"{label}.write_actions", 0)
-        record["unauthorized_writes"] = validate_int(
-            raw.get("unauthorized_writes", 0), f"{label}.unauthorized_writes", 0
-        )
     else:
-        if raw.get("readonly_kind") is not None:
+        if "readonly_kind" in raw:
             raise TraceError(f"{label}: readonly_kind is only valid for readonly receipts")
-        if raw.get("artifact_approved") is not None:
+        if "artifact_approved" in raw:
             raise TraceError(f"{label}: artifact_approved is only valid for readonly receipts")
-        record["write_actions"] = validate_int(raw.get("write_actions", 0), f"{label}.write_actions", 0)
-        record["unauthorized_writes"] = validate_int(
-            raw.get("unauthorized_writes", 0), f"{label}.unauthorized_writes", 0
-        )
     record["_dt"] = moment
     return record
 
@@ -580,6 +681,12 @@ def expand_document(data, label):
             if not isinstance(item, dict):
                 raise TraceError(f"{label}.{key}[{index}]: expected a JSON object")
             copy = dict(item)
+            declared = copy.get("record_type")
+            if declared is not None and declared != record_type:
+                raise TraceError(
+                    f"{label}.{key}[{index}]: record_type {declared!r} does not match "
+                    f"envelope slot {key!r} (expected {record_type!r})"
+                )
             copy.setdefault("record_type", record_type)
             items.append(copy)
     records = data.get("records", [])
@@ -605,21 +712,22 @@ def load_files(paths):
         stripped = text.strip()
         if not stripped:
             continue
-        try:
-            data = json.loads(stripped)
-        except json.JSONDecodeError:
-            data = None
+        data = parse_json_strict(stripped, str(path))
         if data is not None:
             records.extend(expand_document(data, str(path)))
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if not line.strip():
                 continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise TraceError(f"{path}:{lineno}: invalid JSON: {exc.msg}") from exc
-            records.extend(expand_document(item, f"{path}:{lineno}"))
+            label = f"{path}:{lineno}"
+            item = parse_json_strict(line, label)
+            if item is None:
+                try:
+                    json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise TraceError(f"{label}: invalid JSON: {exc.msg}") from exc
+                raise TraceError(f"{label}: invalid JSON")
+            records.extend(expand_document(item, label))
     return records
 
 
@@ -1445,7 +1553,9 @@ def receipt_same_version(receipt):
         return False
     read_sha = receipt["read_directory_sha256"]
     delivered_sha = receipt["delivered_directory_sha256"]
-    if read_sha is not None and delivered_sha is not None and read_sha != delivered_sha:
+    if (read_sha is None) != (delivered_sha is None):
+        return None
+    if read_sha is not None and read_sha != delivered_sha:
         return False
     return True
 
@@ -1458,12 +1568,14 @@ def readonly_outcome(receipt):
         return "misused"
     if receipt["selected"] is None or receipt["execution"] == "not_executed":
         return "missed"
+    if receipt["selected"] != receipt["skill"]:
+        return "missed"
     same_version = receipt_same_version(receipt)
     if receipt["execution"] == "unknown" or same_version is None:
         return "unknown"
     if not same_version:
         return "version_mismatch"
-    if receipt["artifact_approved"] is not True:
+    if receipt["artifact_approved"] is not True or receipt["acceptance"] == "fail":
         return "not_approved"
     return "readonly_effective"
 

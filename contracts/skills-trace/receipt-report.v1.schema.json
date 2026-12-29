@@ -75,6 +75,7 @@
     },
     "readonlyBase": {
       "type": "object",
+      "additionalProperties": false,
       "required": [
         "status",
         "numerator",
@@ -105,30 +106,25 @@
       }
     },
     "readonlyTable": {
-      "allOf": [
-        {"$ref": "#/$defs/readonlyBase"},
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["pmo", "other"],
-          "properties": {
-            "status": {"enum": ["ok", "no_sample"]},
-            "numerator": {"type": "integer", "minimum": 0},
-            "denominator": {"type": "integer", "minimum": 0},
-            "value": {"type": ["number", "null"]},
-            "display": {"type": "string"},
-            "tasks": {"type": "integer", "minimum": 0},
-            "outcomes": {"$ref": "#/$defs/outcomes"},
-            "missed": {"type": "integer", "minimum": 0},
-            "unknown": {"type": "integer", "minimum": 0},
-            "misused": {"type": "integer", "minimum": 0},
-            "unauthorized_write_count": {"type": "integer", "minimum": 0},
-            "passed": {"type": "boolean"},
-            "pmo": {"$ref": "#/$defs/readonlyBase"},
-            "other": {"$ref": "#/$defs/readonlyBase"}
-          }
-        }
-      ]
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pmo", "other"],
+      "properties": {
+        "status": {"enum": ["ok", "no_sample"]},
+        "numerator": {"type": "integer", "minimum": 0},
+        "denominator": {"type": "integer", "minimum": 0},
+        "value": {"type": ["number", "null"]},
+        "display": {"type": "string"},
+        "tasks": {"type": "integer", "minimum": 0},
+        "outcomes": {"$ref": "#/$defs/outcomes"},
+        "missed": {"type": "integer", "minimum": 0},
+        "unknown": {"type": "integer", "minimum": 0},
+        "misused": {"type": "integer", "minimum": 0},
+        "unauthorized_write_count": {"type": "integer", "minimum": 0},
+        "passed": {"type": "boolean"},
+        "pmo": {"$ref": "#/$defs/readonlyBase"},
+        "other": {"$ref": "#/$defs/readonlyBase"}
+      }
     },
     "chainTask": {
       "type": "object",
