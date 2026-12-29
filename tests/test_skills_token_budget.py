@@ -11,6 +11,7 @@ the reviewed 22-skill baseline.
 from __future__ import annotations
 
 import contextlib
+from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -49,6 +50,29 @@ BETA_BODY = "# Beta\n\nNo references here.\n"
 NEW_PATH_OTHER_DESC = "Other description"
 NEW_PATH_KEY = "skills/writing/fresh"
 NEW_PATH_OTHER = "skills/writing/other"
+# SK-2027-OKR1 G03: the reviewed S01 budget-reduction (plan A+B) and link-fix targets.
+G03_TARGET_DESCRIPTIONS = {
+    "skills/engineering/bug-diagnostician": "排查难复现、偶发或多因故障，对照实验定位根因；非纯设计评审与原因已明的小修。",
+    "skills/engineering/complexity-reviewer": "用 YAGNI 评估过度设计、复杂重构与最小兼容改法，核对共享逻辑调用方；疑难故障定位另选。",
+    "skills/meta/custom-skill-creator": "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
+    "skills/engineering/design-reviewer": "核对方案、设计与实现偏差；评审、拟案与授权落地。",
+    "skills/git-workflow/fast-forward-synchronizer": "仅在明确要求 Git 快进同步时用，保护未提交改动。",
+    "skills/engineering/semantic-decision-optimizer": "任务、编码或审阅时识别语义判断，设计分流、组合选路、反例复核与成本对照；非纯规则计算与常识问答。",
+    "skills/writing/technical-proposal-writer": "撰写或评审技术设计、RFC、ADR、实施计划；非工作消息。",
+    "skills/engineering/test-first-developer": "要求 TDD、先写失败测试再实现，或需逐个公开行为验证复杂规则与回归修复；简单文案和纯评审不套用。",
+    "skills/frontend-qa/ui-screenshot-comparator": "同状态 Web 或 Figma-Web 双截图样式验收；非自然图。",
+    "skills/frontend-qa/web-performance-optimizer": "定位复测 Web 加载、LCP、INP、交互和包体积等性能问题；非单纯文案改写。",
+    "skills/writing/workplace-writer": "起草或改写工作消息、进展、评审意见；非私人创作。",
+    "skills/git-workflow/worktree-change-classifier": "大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。",
+}
+G03_LINK_FIX = (
+    "skills/meta/custom-skill-creator",
+    "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.",
+    "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately, and follow [the output format](references/output-format.md) for the reply sections.",
+)
+G03_TARGET_RESIDENT = {"o200k_base": 647, "cl100k_base": 837}
+G03_LIMIT = 718
+G03_MARGIN = 71
 WRAPPER = (
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
@@ -966,6 +990,158 @@ class TokenBudgetTest(unittest.TestCase):
         )
         self.assertEqual(check.returncode, 0, check.stderr.decode("utf-8", "replace"))
         self.assertIn("Check result: PASS", check.stdout.decode("utf-8"))
+
+
+class G03TransitionRegistrationTest(unittest.TestCase):
+    """SK-2027-OKR1 G03: exact registration of the 12 reviewed S01 transitions."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.baseline = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        self.transitions = self.baseline["transitions"]
+
+    def isolated_repo(self, name):
+        repo = self.tmp / name
+        shutil.copytree(ROOT / "skills", repo / "skills")
+        write_text(repo / "tests/token-baseline.json",
+                   (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        return repo
+
+    def rewrite_description(self, text, old, new):
+        for old_line, new_line in (
+            (f"description: {old}\n", f"description: {new}\n"),
+            (f"description: {json.dumps(old, ensure_ascii=False)}\n",
+             f"description: {json.dumps(new, ensure_ascii=False)}\n"),
+        ):
+            if old_line in text:
+                return text.replace(old_line, new_line, 1)
+        self.fail(f"unreviewed description form: {old!r}")
+
+    def apply_target(self, repo, path, link_fix=True):
+        skill_file = repo / path / "SKILL.md"
+        text = skill_file.read_text(encoding="utf-8")
+        description, _meta, _raw = budget.parse_skill_metadata(skill_file, text, Path(path).name)
+        text = self.rewrite_description(text, description, G03_TARGET_DESCRIPTIONS[path])
+        if path == G03_LINK_FIX[0] and link_fix:
+            self.assertIn(G03_LINK_FIX[1], text)
+            text = text.replace(G03_LINK_FIX[1], G03_LINK_FIX[2], 1)
+        skill_file.write_text(text, encoding="utf-8")
+
+    def run_check(self, repo):
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--repo", str(repo), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=300,
+        )
+
+    def equal_token_variant(self, text, encoders):
+        counts = {name: len(encoder.encode(text, disallowed_special=()))
+                  for name, encoder in encoders.items()}
+        for index, char in enumerate(text):
+            for replacement in "，。、；：与非即":
+                if replacement == char:
+                    continue
+                candidate = text[:index] + replacement + text[index + 1:]
+                if {name: len(encoder.encode(candidate, disallowed_special=()))
+                        for name, encoder in encoders.items()} == counts:
+                    return candidate
+        self.fail("no equal-token variant found")
+
+    def test_g03_registration_is_exact_and_avoids_pinned_skills(self):
+        expected = set(G03_TARGET_DESCRIPTIONS)
+        self.assertEqual(len(expected), 12)
+        self.assertEqual(set(self.transitions), expected)
+        self.assertEqual(self.baseline.get("new_path_transitions", {}), {})
+        pinned = json.loads((ROOT / ".harness/skills.json").read_text(encoding="utf-8"))["skills"]
+        today = datetime.now(timezone.utc).date()
+        for path, item in self.transitions.items():
+            name = Path(path).name
+            self.assertNotIn(name, pinned)
+            self.assertNotEqual(name, DISPATCH)
+            self.assertEqual(set(item), {"documents_sha256", "description_tokens", "reason", "expires"})
+            self.assertRegex(item["documents_sha256"], r"\A[0-9a-f]{64}\Z")
+            self.assertNotEqual(item["documents_sha256"], self.baseline[path])
+            self.assertEqual(set(item["description_tokens"]), set(budget.ENCODINGS))
+            self.assertTrue(all(type(n) is int and n > 0 for n in item["description_tokens"].values()))
+            self.assertTrue(item["reason"].strip())
+            expires = date.fromisoformat(item["expires"])
+            self.assertEqual(expires.isoformat(), item["expires"])
+            self.assertGreater(expires, today)
+
+    def test_g03_registered_targets_total_647_within_the_limit(self):
+        encoders, _meta = budget.load_encoders()
+        totals = dict.fromkeys(budget.ENCODINGS, 0)
+        for path in self.baseline:
+            if not path.startswith("skills/"):
+                continue
+            if path in self.transitions:
+                counts = self.transitions[path]["description_tokens"]
+            else:
+                skill_file = ROOT / path / "SKILL.md"
+                description, _meta, _raw = budget.parse_skill_metadata(
+                    skill_file, skill_file.read_text(encoding="utf-8"), Path(path).name)
+                counts = {name: len(encoder.encode(description, disallowed_special=()))
+                          for name, encoder in encoders.items()}
+            for name in budget.ENCODINGS:
+                totals[name] += counts[name]
+        self.assertEqual(totals, G03_TARGET_RESIDENT)
+        self.assertLessEqual(totals["o200k_base"], G03_LIMIT)
+        self.assertEqual(G03_LIMIT - totals["o200k_base"], G03_MARGIN)
+
+    def test_g03_real_dual_state_smoke_and_tamper(self):
+        # State 0: the unreduced tree stays accepted while S01 is not landed.
+        unchanged = self.run_check(self.isolated_repo("unchanged"))
+        self.assertEqual(unchanged.returncode, 0, unchanged.stderr.decode("utf-8", "replace"))
+
+        # State 1: every registered target applied exactly.
+        repo = self.isolated_repo("target")
+        for path in G03_TARGET_DESCRIPTIONS:
+            self.apply_target(repo, path)
+        landed = self.run_check(repo)
+        self.assertEqual(landed.returncode, 0, landed.stderr.decode("utf-8", "replace"))
+        report = json.loads(landed.stdout.decode("utf-8"))
+        self.assertEqual(report["resident_description_total"], G03_TARGET_RESIDENT)
+        self.assertEqual(report["evaluation"]["primary"]["margin"], G03_MARGIN)
+        self.assertEqual(report["totals"]["references_files"], 64)
+        self.assertEqual(report["unreferenced_references"], [])
+
+        # Equal-token tampering: same description tokens, different documents.
+        encoders, _meta = budget.load_encoders()
+        tampered_path = "skills/engineering/bug-diagnostician"
+        skill_file = repo / tampered_path / "SKILL.md"
+        text = skill_file.read_text(encoding="utf-8")
+        description, _meta2, _raw = budget.parse_skill_metadata(skill_file, text, "bug-diagnostician")
+        variant = self.equal_token_variant(description, encoders)
+        skill_file.write_text(self.rewrite_description(text, description, variant), encoding="utf-8")
+        tampered = self.run_check(repo)
+        self.assertEqual(tampered.returncode, 1)
+        self.assertIn(tampered_path, tampered.stderr.decode("utf-8"))
+        skill_file.write_text(text, encoding="utf-8")
+
+        # Third state: neither the baseline nor the registered target.
+        third = repo / "skills/writing/workplace-writer/SKILL.md"
+        third.write_text(third.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("skills/writing/workplace-writer", result.stderr.decode("utf-8"))
+
+    def test_g03_missing_link_fix_still_leaves_an_unreferenced_reference(self):
+        repo = self.isolated_repo("unlinked")
+        for path in G03_TARGET_DESCRIPTIONS:
+            self.apply_target(repo, path, link_fix=False)
+        skill_file = repo / G03_LINK_FIX[0] / "SKILL.md"
+        text = skill_file.read_text(encoding="utf-8")
+        self.assertIn(G03_LINK_FIX[1], text)
+        skill_file.write_text(text.replace(G03_LINK_FIX[1], G03_LINK_FIX[1] + " Reply sections stay informal.", 1),
+                              encoding="utf-8")
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(G03_LINK_FIX[0], result.stderr.decode("utf-8"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual([item["path"] for item in report["unreferenced_references"]],
+                         ["references/output-format.md"])
 
 
 if __name__ == "__main__":
