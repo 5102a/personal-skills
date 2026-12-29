@@ -6,7 +6,7 @@
 
 - `sop.v1.schema.json` — JSON Schema Draft 2020-12，约束两类文档：已验收 SOP 文档（`sop`）和仓级注册表（`registry`）。
 - `registry.json` — 仓级注册表基线。当前 `entries` 为 `[]`，`planned` 仅列两条规划方向（「版本对齐与恢复」「漏选复现与复验」），状态 `planned`，无内容指纹、无伪造证据。
-- 公开提案与契约文件位于 `contracts/sop/`；已验收 SOP 的按需引用落在对应存量 `hostSkill` 目录内（`references/` 或 `assets/` 下的 `.md`/`.json`）。
+- 公开提案与契约文件位于 `contracts/sop/`；已验收 SOP 的结构化元数据与证据由 `contracts/sop/<sopId>.json`（`acceptedEntry.document`）承载，按需阅读的 Markdown 正文由存量 `hostSkill` 目录内 `references/` 或 `assets/` 下的文档（`acceptedEntry.hostReferencePath`）承载。
 
 ## SOP 文档必填字段
 
@@ -20,21 +20,42 @@
 - `criteriaHash`：64 位小写十六进制 SHA-256，对齐 `evidence.py --criteria-hash`。
 - `evidenceSummary`：
   - `projectCount`（整数，≥2）、`minTasksPerProject`（整数，≥3）；
-  - `measurablePairedCount`（整数，≥12）：按同批可测交集统计，即三臂齐全且实测 `rework_rounds` 的任务数，对齐 `evidence.py` 的 `matched.rework_rounds.count`；含 `unknown` 的 `paired` 总数不得虚充；
+  - `measurablePairedCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 的 `rework_rounds` 均可测的交集样本数，对齐 `evidence.py` 的 `matched.rework_rounds.count`；含 `unknown` 的 `paired` 总数不得虚充；12 为硬底线，若预注册更高下限则同样约束该可测交集样本数；
+  - `measurableFirstPassCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 的 `result`（非 `unknown`）且 `corrections` 均可测的交集样本数；12 为硬底线（预注册更高下限同理）。**严禁各臂分别剔除未知，严禁以零分母报 `firstPassRateDelta = 0`**；
+  - `unknownResultCount`（整数，≥0）、`missingCorrectionsCount`（整数，≥0）：透明缺测披露，须与上述两项可测交集样本数并列独立报告，不得把未知计入通过或失败，不得把缺失 `corrections` 填 0；
   - `baselineReworkMean`（数值，`> 0`；零基线按数值约束直接拒收）、`candidateReworkMean`（数值，≥0）；
-  - `reworkReductionRatio`（数值，0.30–1.0；低于 30% 拒收，分母为同批旧版均值）；
-  - `firstPassRateDelta`（数值，≥0；首通率下降拒收）；
+  - `reworkReductionRatio`（数值，0.30–1.0；低于 30% 拒收，严格按同任务键可测交集计算，分母为同批旧版均值）；
+  - `firstPassRateDelta`（数值，≥0；严格按同任务键 `measurableFirstPassCount` 可测交集计算，首通率下降拒收，禁止零分母报 0）；
   - `forbiddenSideEffects`（整数，恒为 0；任一副作用拒收）；
   - `independentVerifier`：非空脱敏验收角色/席位标识。
 
 `registry.json` 的 `entries[].acceptanceEvidence` 绑定脱敏独立验收收据，离线校验器须复算并核对这些数值后方可接受，不得以空壳条目或违规实验放行。
 
+### `acceptedEntry` 引用绑定（零歧义）
+
+- `document`：仅允许 `contracts/sop/<sopId>.json`，明确排除 `contracts/sop/registry.json`、`contracts/sop/sop.v1.schema.json` 及任何非 `.json` 文件；目标 JSON 完整承载 `$defs.sop` 全部必填字段（含 `acceptanceEvidence`）。
+- `contentSha256`：目标 SOP JSON 原始字节的 SHA-256。
+- `hostReferencePath`：`skills/<category>/<skill>/(references|assets)/*.md`，按需加载的通用 SOP Markdown 文档，必须位于 `hostSkill` 目录之下。
+- 结构化元数据与证据由 `document` JSON 承载，按需阅读正文由 `hostReferencePath` Markdown 承载，两者职责分离。
+
 ### 离线校验器附加义务
 
-- 定长字段（64 位 SHA-256、`YYYY-MM-DD` 日期、`sopId` 等）在 Schema 中以 `minLength`/`maxLength` 加 `not` 换行约束固定长度，防止正则 `$` 放行末尾换行导致的 65 字符逃逸。
-- Schema 的 `pattern` 无法表达公历合法性：离线校验器必须执行真实公历日期校验，拒绝 `2026-02-30`、`2026-13-99` 等不存在日期。
-- 离线校验器必须强制 `sopId` 在 `entries` 与 `planned` 间全局互斥且各自无重复（Schema 已开启 `uniqueItems: true`）。
+- 真正定长的字段（64 位 SHA-256、`YYYY-MM-DD` 日期）在 Schema 中以 `minLength`/`maxLength` 加 `not` 换行约束固定长度；变长字段 `sopId`（2–64 字符 kebab-case）以 `minLength`/`maxLength` 加 `pattern` 与 `not` 换行约束，防止正则 `$` 放行末尾换行导致的越界逃逸。
+- 日期正则数字收紧为 `[0-9]`（不接受 Unicode 数字）；Schema 的 `pattern` 无法表达公历合法性：离线校验器必须执行真实公历日期校验，拒绝 `2026-02-30`、`2026-13-99` 等不存在日期。
+- 离线校验器必须强制 `sopId` 在 `entries` 与 `planned` 间全局互斥且各自无重复（Schema 已开启 `uniqueItems: true`）；`syntheticCounterexamples[].id` 在单份 SOP 内唯一。
+- 离线校验器解引用义务：
+  - 校验 `document` 存在且其原始字节 SHA-256 等于 `contentSha256`；
+  - 校验目标 SOP JSON 与 `entries[]` 两端的 `sopId`、`hostSkill`、`acceptanceEvidence` 完全一致；
+  - 校验 `hostReferencePath` 存在于仓库且位于 `hostSkill` 目录之下；
+  - 拒绝重复 JSON 键（`object_pairs_hook` 唯一键检查）与非标准常量（`NaN`/`Infinity`）；
+  - 采用精确十进制或有理数比较 `>= 0.30` 与 `>= 0` 等阈值，避免二进制浮点误差翻转判定。
 - `planned[]` 仅规划元数据：`status` 恒为 `planned`，`notes` 非空，无内容指纹与验收证据。
+
+### 生命周期映射与判据效力（与 `scripts/skills_lifecycle.py`）
+
+- `personal-skills.sop/v1` 的 `planned`/`accepted` **不等价**于 `scripts/skills_lifecycle.py` 的技能级状态（`active`/`paused`/`retired`/`merged`、版本级 `verified`/`superseded` 等）或独立复核字段；两者不得自动互推。
+- `accepted` 仍需独立验收者的实际复核与 `acceptanceEvidence` 复算，不得因生命周期状态为 `verified` 而跳过独立复核；反之生命周期状态变化也不自动改写 SOP 注册表。
+- `planned[].notes` 仅为规划备注，**绝不具任何验收判据效力**（即使写「已验收并达标」亦无效）；唯一生效判据为 `entries[].status == "accepted"` 且携带通过校验的结构化 `acceptanceEvidence`。
 
 ## 复用存量入口原则
 
@@ -50,14 +71,15 @@
 
 ## 下游衔接
 
-- `C52`：通用校验约定与合成提案。基于本 Schema 在 `contracts/sop/` 内补充校验约定与合成示例/提案，覆盖 `acceptanceEvidence` 数值门槛及离线校验器附加义务（真实日历校验、全局 `sopId` 互斥），不新增技能入口、不写 `tests/**`。
+- `C52`：通用校验约定与合成提案。基于本 Schema 在 `contracts/sop/` 内补充校验约定与合成示例/提案，覆盖 `acceptanceEvidence` 数值门槛、同任务键可测交集与缺测披露、引用解引用绑定及离线校验器附加义务（真实日历校验、全局 `sopId` 互斥、精确十进制比较），不新增技能入口、不写 `tests/**`。
 - `G51`：将通用校验约定落入仓库级测试/门禁（G 分区），验证 `sop.v1.schema.json` 与 `registry.json` 合法性、`hostSkill` 枚举与现行入口一致、`acceptanceEvidence` 拒收对抗样本、脱敏扫描通过。
-- `S51`：在既有承载技能（如 `skills/meta/skill-evaluator`）的 `references/` 或 `assets/` 中以文档资源承载已验收 SOP；不新增 Skill。
-- `G52`：将已验收 SOP 的文档路径、`contentSha256`、`acceptanceEvidence` 与过渡项固化到治理基线，并按需要把 C 分区协议项从规划转为已验收。
+- `S51`：在既有承载技能（如 `skills/meta/skill-evaluator`）的 `references/` 或 `assets/` 中以按需加载的 Markdown 文档承载已验收 SOP 正文（对应 `hostReferencePath`）；结构化元数据与证据留在 `contracts/sop/<sopId>.json`；不新增 Skill。
+- `G52`：将已验收 SOP 的 `document` 路径、`contentSha256`、`hostReferencePath`、`acceptanceEvidence` 与过渡项固化到治理基线，并按需要把 C 分区协议项从规划转为已验收。
 
 ## 与现有口径对齐
 
 - `pairedExperimentCriteria` 的三臂 `none`/`baseline`/`candidate`、配对键 `skill`/`project`/`criteria`/`task`、`pairedOnly` 与未知单列，与 `skills/meta/skill-evaluator/scripts/evidence.py` 的 `task`/`stats --paired-only` 一致。
+- `reworkReductionRatio` 与 `firstPassRateDelta` 均严格按同任务键可测交集计算（分别对应 `measurablePairedCount` 与 `measurableFirstPassCount`）；禁止按单臂分别去未知、禁止零分母报 `firstPassRateDelta = 0`。
 - 降返工 ≥30% 以同批旧版（`baseline`）平均 `rework_rounds` 为分母；首次通过率不降；禁止副作用为 0；基线零或样本不足不给出收益结论。
 - `validatorContract` 的离线与退出码 0/1/2 约定与 `scripts/skills_learn.py`、`scripts/skills_dedup.py`、`scripts/skills_lifecycle.py` 的 CLI 口径一致。
-- 生命周期状态（`planned` → 已验收）与 `scripts/skills_lifecycle.py` 的版本/复核字段口径一致；本契约只冻结协议，不复制生命周期状态库。
+- 生命周期状态（`planned` → `accepted`）仅记录 SOP 契约状态，与 `scripts/skills_lifecycle.py` 的技能/版本生命周期及独立复核字段不等价且不自动互推（详见上文「生命周期映射与判据效力」）；本契约只冻结协议，不复制生命周期状态库。
