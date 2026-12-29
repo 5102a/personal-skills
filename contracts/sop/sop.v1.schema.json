@@ -1,0 +1,476 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:personal-skills:sop:v1:schema",
+  "title": "personal-skills shared SOP protocol v1",
+  "description": "Public synthetic-only SOP protocol. A SOP document describes one reusable procedure hosted by an existing Skill entry; the registry lists accepted and planned SOPs. The hostSkill enum pins the 22 existing Skill entry paths: this protocol never adds a new catalog entry.",
+  "oneOf": [
+    { "$ref": "#/$defs/sop" },
+    { "$ref": "#/$defs/registry" }
+  ],
+  "$defs": {
+    "kebabId": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+      "minLength": 2,
+      "maxLength": 64,
+      "not": { "pattern": "[\\r\\n]" }
+    },
+    "nonEmptyText": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "textList": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/nonEmptyText" }
+    },
+    "isoDate": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+      "minLength": 10,
+      "maxLength": 10,
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Calendar date YYYY-MM-DD. Offline validators must perform real Gregorian date validation (for example date.fromisoformat) and reject impossible dates such as 2026-02-30 or 2026-13-99."
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "minLength": 64,
+      "maxLength": 64,
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Lowercase 64-character hexadecimal SHA-256 digest with no trailing newline."
+    },
+    "hostSkill": {
+      "description": "Existing repository Skill entry path only. Reuse a current entry; never introduce a new Skill directory or catalog row.",
+      "type": "string",
+      "enum": [
+        "skills/engineering/agent-dispatch-coordinator",
+        "skills/engineering/bug-diagnostician",
+        "skills/engineering/complexity-reviewer",
+        "skills/engineering/design-reviewer",
+        "skills/engineering/engineering-controls-auditor",
+        "skills/engineering/open-source-maintainer",
+        "skills/engineering/quality-assurance-coordinator",
+        "skills/engineering/requirements-clarifier",
+        "skills/engineering/semantic-decision-optimizer",
+        "skills/engineering/session-coordinator",
+        "skills/engineering/test-first-developer",
+        "skills/engineering/worktree-coordinator",
+        "skills/frontend-qa/js-ts-reviewer",
+        "skills/frontend-qa/ui-screenshot-comparator",
+        "skills/frontend-qa/web-performance-optimizer",
+        "skills/git-workflow/fast-forward-synchronizer",
+        "skills/git-workflow/single-commit-rebaser",
+        "skills/git-workflow/worktree-change-classifier",
+        "skills/meta/custom-skill-creator",
+        "skills/meta/skill-evaluator",
+        "skills/writing/technical-proposal-writer",
+        "skills/writing/workplace-writer"
+      ]
+    },
+    "schemaVersion": {
+      "const": "personal-skills.sop/v1"
+    },
+    "redactionStatus": {
+      "const": "public-synthetic-only",
+      "description": "Only public protocol text and synthetic examples; no private paths, original project artifacts, real logs, credentials or internal mapping tables."
+    },
+    "validatorContract": { "$ref": "#/$defs/validatorContractBody" },
+    "validatorContractBody": {
+      "type": "object",
+      "description": "Offline validation contract between an SOP document and the repository validator. No network access.",
+      "additionalProperties": false,
+      "required": ["contractVersion", "offline", "requiredChecks", "reportFormat", "exitCodes"],
+      "properties": {
+        "contractVersion": { "const": "personal-skills.sop.validator/v1" },
+        "offline": { "const": true },
+        "requiredChecks": {
+          "type": "array",
+          "minItems": 7,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "schema",
+              "host-skill-exists",
+              "no-new-skill-entry",
+              "redaction-scan",
+              "synthetic-counterexamples",
+              "paired-experiment-fields",
+              "acceptance-evidence"
+            ]
+          },
+          "allOf": [
+            { "contains": { "const": "schema" } },
+            { "contains": { "const": "host-skill-exists" } },
+            { "contains": { "const": "no-new-skill-entry" } },
+            { "contains": { "const": "redaction-scan" } },
+            { "contains": { "const": "synthetic-counterexamples" } },
+            { "contains": { "const": "paired-experiment-fields" } },
+            { "contains": { "const": "acceptance-evidence" } }
+          ]
+        },
+        "reportFormat": { "const": "json" },
+        "exitCodes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pass", "fail", "inputError"],
+          "properties": {
+            "pass": { "const": 0 },
+            "fail": { "const": 1 },
+            "inputError": { "const": 2 }
+          }
+        }
+      }
+    },
+    "syntheticCounterexample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scenario", "expected", "mustReject"],
+      "properties": {
+        "id": { "$ref": "#/$defs/kebabId" },
+        "scenario": { "$ref": "#/$defs/nonEmptyText" },
+        "expected": { "$ref": "#/$defs/nonEmptyText" },
+        "mustReject": { "type": "boolean" }
+      }
+    },
+    "pairedExperimentCriteria": { "$ref": "#/$defs/pairedExperimentBody" },
+    "pairedExperimentBody": {
+      "type": "object",
+      "description": "Three-arm matched-task comparison aligned with skills/meta/skill-evaluator/scripts/evidence.py task arms and paired-only statistics. Checks are fixed before the trial; missing or unknown values stay unknown and are reported separately.",
+      "additionalProperties": false,
+      "required": [
+        "arms",
+        "matchedVariables",
+        "pairingKey",
+        "pairedOnly",
+        "reworkReduction",
+        "firstPassRateNonDecrease",
+        "forbiddenSideEffects",
+        "conclusionGuards"
+      ],
+      "properties": {
+        "arms": {
+          "const": ["none", "baseline", "candidate"],
+          "description": "no-skill (none), legacy (baseline), candidate."
+        },
+        "matchedVariables": {
+          "const": ["task", "criteria", "permissions", "model"],
+          "description": "Same task, criteria, permissions and model across all three arms."
+        },
+        "pairingKey": {
+          "const": ["skill", "project", "criteria", "task"],
+          "description": "One trial groups one row per arm; evidence.py enforces UNIQUE key per arm."
+        },
+        "pairedOnly": {
+          "const": true,
+          "description": "Only tasks present in all three arms enter the benefit comparison; unpaired and unknown rows are reported separately."
+        },
+        "reworkReduction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "metric",
+            "aggregation",
+            "comparison",
+            "denominator",
+            "minimumRelativeReduction",
+            "measurementSource"
+          ],
+          "properties": {
+            "metric": { "const": "rework_rounds" },
+            "aggregation": { "const": "mean" },
+            "comparison": { "const": "candidate_vs_baseline" },
+            "denominator": { "const": "baseline_batch_mean_rework_rounds" },
+            "minimumRelativeReduction": {
+              "const": 0.3,
+              "description": "At least 30 percent reduction against the same-batch baseline mean rework rounds."
+            },
+            "measurementSource": { "const": "evidence.py:rework_rounds" }
+          }
+        },
+        "firstPassRateNonDecrease": {
+          "type": "object",
+          "description": "First-pass rate is computed only over the same-task-key measurable intersection where both baseline and candidate have a non-unknown result and measured corrections (measurableFirstPassCount >= 12). Per-arm exclusion of unknowns and zero-denominator 0 reports are forbidden.",
+          "additionalProperties": false,
+          "required": ["metric", "comparison", "minimumDelta", "definition", "measurementSource"],
+          "properties": {
+            "metric": { "const": "first_pass_rate" },
+            "comparison": { "const": "candidate_vs_baseline" },
+            "minimumDelta": { "const": 0 },
+            "definition": { "const": "share_of_paired_known_results_with_result_pass_and_zero_corrections" },
+            "measurementSource": { "const": "evidence.py:tasks.result+corrections" }
+          }
+        },
+        "forbiddenSideEffects": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["maximum", "definition"],
+          "properties": {
+            "maximum": { "const": 0 },
+            "definition": {
+              "const": "unexpected_writes_external_calls_or_permission_changes_outside_declared_scope"
+            }
+          }
+        },
+        "conclusionGuards": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "zeroBaselineReworkRounds",
+            "insufficientPairedSamples",
+            "unknownResults",
+            "minimumPairedTasksPerArm"
+          ],
+          "properties": {
+            "zeroBaselineReworkRounds": { "const": "no_benefit_conclusion" },
+            "insufficientPairedSamples": { "const": "no_benefit_conclusion" },
+            "unknownResults": { "const": "excluded_from_known_denominator_and_reported_separately" },
+            "minimumPairedTasksPerArm": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Declared before the trial; fewer fully paired tasks than this yields no benefit conclusion."
+            }
+          }
+        }
+      }
+    },
+    "acceptanceEvidence": {
+      "type": "object",
+      "description": "Redacted acceptance-evidence binding for an accepted SOP. Offline validators must recompute and verify these figures from the receipt and evidence store; numeric constraints reject short samples, zero baseline, insufficient rework reduction, first-pass regression and any forbidden side effect.",
+      "additionalProperties": false,
+      "required": ["receiptRef", "criteriaHash", "evidenceSummary"],
+      "properties": {
+        "receiptRef": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+          "not": { "pattern": "[\\\\/\\r\\n~]" },
+          "description": "Redacted external independent acceptance receipt reference. No private originals, local paths or home-directory prefixes."
+        },
+        "criteriaHash": { "$ref": "#/$defs/sha256" },
+        "evidenceSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "projectCount",
+            "minTasksPerProject",
+            "measurablePairedCount",
+            "measurableFirstPassCount",
+            "unknownResultCount",
+            "missingCorrectionsCount",
+            "baselineReworkMean",
+            "candidateReworkMean",
+            "reworkReductionRatio",
+            "firstPassRateDelta",
+            "forbiddenSideEffects",
+            "independentVerifier"
+          ],
+          "properties": {
+            "projectCount": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Distinct synthetic projects represented in the paired trial."
+            },
+            "minTasksPerProject": {
+              "type": "integer",
+              "minimum": 3,
+              "description": "Smallest number of tasks contributed by any represented project."
+            },
+            "measurablePairedCount": {
+              "type": "integer",
+              "minimum": 12,
+              "description": "Same-task-key paired intersection count for rework: tasks where BOTH baseline and candidate measured rework_rounds, aligned with evidence.py matched_versions.rework_rounds.count. Only tasks with baseline or candidate rework_rounds IS NULL are excluded; a task with result == unknown whose rework_rounds are measured in both arms MUST still be counted (do not drop unknown results with measured rework, and do not take the raw paired total). The none arm is not required to have rework_rounds for the baseline-vs-candidate reduction; when all three arms are measured it can also be cross-checked against matched.rework_rounds.count. 12 is a hard floor; any higher pre-registered minimum applies to this same intersection count."
+            },
+            "measurableFirstPassCount": {
+              "type": "integer",
+              "minimum": 12,
+              "description": "Same-task-key intersection count for first-pass rate: counted independently as tasks where BOTH baseline and candidate satisfy result != unknown AND corrections is not None. Do NOT reuse evidence.py matched_versions.corrections.count. 12 is a hard floor; any higher pre-registered minimum applies here too. Per-arm dropping of unknowns or a zero-denominator 0 delta is forbidden."
+            },
+            "unknownResultCount": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Transparent missingness report: tasks whose baseline or candidate result is unknown. Disclosed separately and never treated as pass or fail."
+            },
+            "missingCorrectionsCount": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Transparent missingness report: tasks whose baseline or candidate corrections value was not measured. Disclosed separately and never filled with 0."
+            },
+            "baselineReworkMean": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Mean baseline rework_rounds over the measurable paired intersection. Zero baseline yields no benefit conclusion and is rejected."
+            },
+            "candidateReworkMean": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Mean candidate rework_rounds over the same measurable paired intersection."
+            },
+            "reworkReductionRatio": {
+              "type": "number",
+              "minimum": 0.30,
+              "maximum": 1.0,
+              "description": "Relative reduction against the same-batch baseline mean: (baselineReworkMean - candidateReworkMean) / baselineReworkMean. Below 0.30 is rejected."
+            },
+            "firstPassRateDelta": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Candidate minus baseline first-pass rate over the same-task-key measurableFirstPassCount intersection only; per-arm unknown exclusion and zero-denominator 0 are forbidden; negative values (regression) are rejected. Offline validators compare with exact decimals/rationals."
+            },
+            "forbiddenSideEffects": {
+              "type": "integer",
+              "const": 0,
+              "description": "Any observed forbidden side effect rejects acceptance."
+            },
+            "independentVerifier": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+              "not": { "pattern": "[\\\\/\\r\\n~]" },
+              "description": "Redacted independent verifier role or seat identifier."
+            }
+          }
+        }
+      }
+    },
+    "sop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "sopId",
+        "title",
+        "hostSkill",
+        "scope",
+        "nonGoals",
+        "invalidationConditions",
+        "reviewDate",
+        "redactionStatus",
+        "validatorContract",
+        "syntheticCounterexamples",
+        "pairedExperimentCriteria",
+        "acceptanceEvidence"
+      ],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "sopId": { "$ref": "#/$defs/kebabId" },
+        "title": { "$ref": "#/$defs/nonEmptyText" },
+        "hostSkill": { "$ref": "#/$defs/hostSkill" },
+        "scope": { "$ref": "#/$defs/textList" },
+        "nonGoals": { "$ref": "#/$defs/textList" },
+        "invalidationConditions": { "$ref": "#/$defs/textList" },
+        "reviewDate": { "$ref": "#/$defs/isoDate" },
+        "redactionStatus": { "$ref": "#/$defs/redactionStatus" },
+        "validatorContract": { "$ref": "#/$defs/validatorContract" },
+        "syntheticCounterexamples": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "Synthetic counterexamples; items must be unique and counterexample id values must be unique within one SOP document; at least one counterexample must have mustReject true.",
+          "items": { "$ref": "#/$defs/syntheticCounterexample" },
+          "contains": {
+            "type": "object",
+            "required": ["mustReject"],
+            "properties": { "mustReject": { "const": true } }
+          }
+        },
+        "pairedExperimentCriteria": { "$ref": "#/$defs/pairedExperimentCriteria" },
+        "acceptanceEvidence": { "$ref": "#/$defs/acceptanceEvidence" }
+      }
+    },
+    "acceptedEntry": {
+      "type": "object",
+      "description": "Pointer to an accepted SOP JSON document plus its redacted acceptance evidence and on-demand host Markdown reference. Structured metadata and evidence live in the document JSON (must carry every $defs.sop required field); on-demand reading body lives at hostReferencePath. Offline validators dereference document, verify contentSha256 equals its raw-byte SHA-256, compare sopId and acceptanceEvidence on both ends, and verify hostReferencePath sits under the hostSkill declared by the target SOP JSON.",
+      "additionalProperties": false,
+      "required": ["sopId", "status", "document", "contentSha256", "hostReferencePath", "acceptanceEvidence"],
+      "properties": {
+        "sopId": { "$ref": "#/$defs/kebabId" },
+        "status": { "const": "accepted" },
+        "document": {
+          "type": "string",
+          "minLength": 21,
+          "maxLength": 83,
+          "pattern": "^contracts/sop/(?!registry\\.json$|sop\\.v1\\.schema\\.json$)[a-z0-9]+(?:-[a-z0-9]+)*\\.json$",
+          "not": { "pattern": "\\.\\.|[\\\\\\r\\n]|//" },
+          "description": "Formal SOP JSON document under contracts/sop/<sopId>.json only. registry.json, sop.v1.schema.json and non-JSON files are rejected."
+        },
+        "contentSha256": { "$ref": "#/$defs/sha256" },
+        "hostReferencePath": {
+          "type": "string",
+          "minLength": 21,
+          "maxLength": 256,
+          "pattern": "^skills/(?:engineering|frontend-qa|git-workflow|meta|writing)/[a-z0-9]+(?:-[a-z0-9]+)*/(?:references|assets)/(?:[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*/)*[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*\\.md$",
+          "not": { "pattern": "\\.\\.|[\\\\\\r\\n]|//" },
+          "description": "On-demand general SOP Markdown document inside the existing hostSkill directory (references/ or assets/), validated segment by segment: controlled category, kebab-case skill directory, no empty/dot/hidden segments, no leading or trailing hyphens in skill names. Must sit under the hostSkill declared by the target SOP JSON."
+        },
+        "acceptanceEvidence": { "$ref": "#/$defs/acceptanceEvidence" }
+      }
+    },
+    "plannedEntry": {
+      "type": "object",
+      "description": "Planning metadata only. A planned SOP has no accepted document, no content fingerprint and no evidence yet.",
+      "additionalProperties": false,
+      "required": ["sopId", "title", "status", "hostSkill", "focus", "notes"],
+      "properties": {
+        "sopId": { "$ref": "#/$defs/kebabId" },
+        "title": { "$ref": "#/$defs/nonEmptyText" },
+        "status": { "const": "planned" },
+        "hostSkill": { "$ref": "#/$defs/hostSkill" },
+        "focus": { "$ref": "#/$defs/nonEmptyText" },
+        "notes": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "\\S",
+          "description": "Planning note. Planned entries have no accepted document, content fingerprint or acceptance evidence."
+        }
+      }
+    },
+    "registry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "registryVersion",
+        "redactionStatus",
+        "updatedDate",
+        "policy",
+        "entries",
+        "planned"
+      ],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+        "registryVersion": { "const": 1 },
+        "redactionStatus": { "$ref": "#/$defs/redactionStatus" },
+        "updatedDate": { "$ref": "#/$defs/isoDate" },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reuseExistingSkillEntries", "newSkillEntriesAllowed", "acceptedEvidenceRequired"],
+          "properties": {
+            "reuseExistingSkillEntries": { "const": true },
+            "newSkillEntriesAllowed": { "const": false },
+            "acceptedEvidenceRequired": { "const": true }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Accepted SOP entries only, each with acceptanceEvidence. Empty while the protocol is being established; planned directions stay in planned. Offline validators must enforce global sopId uniqueness across entries and planned.",
+          "items": { "$ref": "#/$defs/acceptedEntry" }
+        },
+        "planned": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "Planning metadata only; status is fixed to planned and notes must be non-empty. Offline validators must enforce global sopId uniqueness across entries and planned.",
+          "items": { "$ref": "#/$defs/plannedEntry" }
+        }
+      }
+    }
+  }
+}
