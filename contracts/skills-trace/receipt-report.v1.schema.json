@@ -108,7 +108,22 @@
     "readonlyTable": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["pmo", "other"],
+      "required": [
+        "status",
+        "numerator",
+        "denominator",
+        "value",
+        "display",
+        "tasks",
+        "outcomes",
+        "missed",
+        "unknown",
+        "misused",
+        "unauthorized_write_count",
+        "passed",
+        "pmo",
+        "other"
+      ],
       "properties": {
         "status": {"enum": ["ok", "no_sample"]},
         "numerator": {"type": "integer", "minimum": 0},
@@ -153,9 +168,9 @@
         "task": {"type": "string"},
         "round": {"type": "integer", "minimum": 1},
         "receipt_id": {"type": "string"},
-        "skill": {"type": "string"},
+        "skill": {"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"},
         "readonly": {"type": "boolean"},
-        "readonly_kind": {"type": ["string", "null"]},
+        "readonly_kind": {"enum": ["pmo", "other", null]},
         "stages": {
           "type": "object",
           "additionalProperties": false,
@@ -177,8 +192,8 @@
         "delivered_version": {"type": ["string", "null"]},
         "verified_version": {"type": ["string", "null"]},
         "delivered_directory_sha256": {"type": ["string", "null"]},
-        "execution": {"type": "string"},
-        "acceptance": {"type": "string"}
+        "execution": {"enum": ["executed", "read_only", "not_executed", "unknown"]},
+        "acceptance": {"enum": ["pass", "fail", "unknown"]}
       }
     }
   }

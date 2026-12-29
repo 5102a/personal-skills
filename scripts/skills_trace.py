@@ -168,10 +168,13 @@ SENSITIVE_PATTERNS = (
             r"|(?i:(?<![A-Za-z0-9])sk-(?:proj-)?[a-z0-9_-]{16,})"
             r"|(?i:(?<![A-Za-z0-9])github[_-]?pat[_-][a-z0-9_]{16,})"
             r"|(?i:(?<![A-Za-z0-9])(?:gh[pousr]|glo)_[a-z0-9]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])glpat-[a-z0-9_-]{8,})"
             r"|(?i:(?<![A-Za-z0-9])xox[abprs]-[a-z0-9-]{10,})"
-            r"|(?i:(?<![A-Za-z0-9])(?:akia[0-9a-z]{16}|aiza[0-9a-z_-]{16,})(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:akia|asia)[0-9a-z]{16}(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])aiza[0-9a-z_-]{16,}(?![A-Za-z0-9]))"
             r"|(?i:(?<![A-Za-z0-9])bearer(?![A-Za-z0-9]))"
-            r"|(?i:(?<![A-Za-z0-9])(?:[a-z0-9]+[_-]?)*?(?:api[_-]?key|secret|password|passwd|credential|authorization|access[_-]?token|auth[_-]?token))"
+            r"|(?i:(?<![A-Za-z0-9])(?:api[_-]?key|secret|password|passwd|credential|authorization"
+            r"|access[_-]?token|auth[_-]?token)(?![A-Za-z0-9]))"
         ),
     ),
     (
@@ -179,11 +182,16 @@ SENSITIVE_PATTERNS = (
         re.compile(
             r"(?i:/users/|/home/|/root/|/private/|/var/folders/|/etc/hosts|/tmp/"
             r"|\$home/|~/|~[a-z0-9._-]+/)"
-            r"|(?<![A-Za-z0-9_:])[A-Za-z]:[\\/]|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9$._-]+\\"
+            r"|(?i:\$\{home\}[\\/]|%userprofile%[\\/])"
+            r"|(?<![A-Za-z0-9_])(?:[A-Za-z]:\\|[A-Z]:/|(?<!:)[a-z]:/)"
+            r"|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9.$_-]+"
         ),
     ),
 )
-CONTROL_OR_ANSI_RE = re.compile(r"[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]")
+CONTROL_OR_ANSI_RE = re.compile(
+    r"[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f"
+    r"\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]"
+)
 RECEIPT_TIME_RE = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
 )
@@ -484,7 +492,7 @@ def validate_improvement(raw):
 
 
 def normalized_scan_text(value):
-    """Decode percent-escapes (bounded) and NFKC-fold for matching only."""
+    """Decode percent-escapes (bounded), NFKC-fold and strip Cf for matching only."""
     text = value
     for _ in range(2):
         decoded = unquote(text)
@@ -492,6 +500,7 @@ def normalized_scan_text(value):
             break
         text = decoded
     text = unicodedata.normalize("NFKC", text)
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
     return text.translate(str.maketrans({"\uff0f": "/", "\uff3c": "\\"}))
 
 
@@ -522,14 +531,15 @@ def unique_object_pairs(pairs):
 
 
 def reject_non_finite(value):
-    if isinstance(value, float) and not math.isfinite(value):
-        raise TraceError("non-finite number is not allowed")
-    if isinstance(value, list):
-        for item in value:
-            reject_non_finite(item)
-    elif isinstance(value, dict):
-        for item in value.values():
-            reject_non_finite(item)
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            raise TraceError("non-finite number is not allowed")
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
     return value
 
 
@@ -540,11 +550,14 @@ def parse_json_strict(text, label):
             object_pairs_hook=unique_object_pairs,
             parse_constant=reject_json_constant,
         )
+        reject_non_finite(data)
     except json.JSONDecodeError:
         return None
+    except RecursionError as exc:
+        raise TraceError(f"{label}: JSON nesting too deep") from exc
     except TraceError as exc:
         raise TraceError(f"{label}: {exc}") from exc
-    return reject_non_finite(data)
+    return data
 
 
 def validate_receipt(raw):

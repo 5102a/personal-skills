@@ -52,7 +52,8 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "description": "Desensitized reference. Rejected at validation when it matches a personal path, credential or raw-reference red line."
+      "pattern": "\\S",
+      "description": "Desensitized reference. Rejected at validation when blank, or when it matches a personal path, credential or raw-reference red line."
     },
     "opaqueRecord": {
       "type": "object",
