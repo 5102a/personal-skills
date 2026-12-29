@@ -18,6 +18,17 @@ bash scripts/install.sh --dry-run --target agents --all --legacy-global
 bash scripts/install.sh --dry-run --targets agents,codex --category writing --legacy-global
 ```
 
+## PMO 专属技能的分发边界
+
+`project-portfolio-coordinator` 以及 `skills/pmo/` 分组下的技能只供 PMO 角色使用，由 PMO 负责人通过单独授权的分发渠道管理。`install.sh` 和 `scripts/skills_cli.py` 都不是该渠道，没有任何参数能让它们写入或移除这些技能；需要时请按[行为评测](skill-evals.md)另行验收 PMO 渠道的客户端读取。
+
+- **批量选择自动排除。** `--all`、`--category` 和默认预演只处理非 PMO 技能，并在 stderr 用 `[pmo] Excluded from bulk selection` 列出被排除的条目；`--category` 整组排除 `pmo` 分组。`--list` 仍会列出它们，只用于核对目录。批量卸载同样排除，已有 PMO 条目保持原样。
+- **点名即整单拒绝。** 把 PMO 技能名或 `engineering/project-portfolio-coordinator` 这类分类路径作为技能名传入，或与非 PMO 技能混选时，整次请求以退出码 `1` 失败，其他技能也不会写入。`--dry-run` 和 `--strict` 下同样拒绝，便于事先核对。
+- **角色不是授权。** `skills_cli.py connect` 的 `--role` 只接受 `scripts/skill_profiles.py` 列出的角色，`--role pmo` 返回 `invalid_role`（退出码 `2`）。`--global`、`--project-skill` 或 `--replacement` 指向 PMO 技能时返回 `pmo_restricted`（退出码 `2`），不创建任何条目。
+- **旧状态同样拒绝。** 设备的 `.skills-cli/state.json` 若在分配或安装记录里含有 PMO 技能，`connect`、`sync` 和 `run`（含预演与 `--resume`）在写入前以 `pmo_restricted`（退出码 `1`）整单失败，同一状态下的非 PMO 更新也不会应用，需先由 PMO 渠道移除该记录。`load` 把设备上出现的 PMO 条目标为 `restricted`：点名加载返回退出码 `3`，`--open-session` 的会话快照不记录它们。
+
+Orca 拒写规则优先于以上各项：检测到 `ORCA_*` 环境变量时，含 PMO 技能在内的安装和卸载一律拒绝。
+
 ## 固定一个提交
 
 在 Bash 中准备一个全新目录。需要 Git、Python 3.12 和 PyYAML 6.0.3（建议在虚拟环境运行 `python -m pip install PyYAML==6.0.3`）。仅在确认仓库和提交可信后运行其中的脚本。

@@ -2,6 +2,9 @@
 set -euo pipefail
 
 # Legacy global installer. Orca sessions and Orca/Bot destinations are read-only.
+# PMO-only skills (skills/pmo/* and project-portfolio-coordinator) are never
+# installed or uninstalled by this script: bulk selectors skip them and naming
+# one explicitly fails before any write.
 #   ./scripts/install.sh --list
 #   ./scripts/install.sh --dry-run [--uninstall] [skills...]
 #   ./scripts/install.sh --target agents requirements-clarifier
@@ -53,6 +56,12 @@ LEGACY_GLOBAL=0
 CATEGORIES=""
 MODE="auto"
 MARKER_NAME=".personal-skills-install-source"
+# Reserved for the PMO distribution channel; this installer has no override.
+PMO_GROUPS=" pmo "
+PMO_SKILL_NAMES=" project-portfolio-coordinator "
+is_pmo_skill() {
+  [[ "$PMO_SKILL_NAMES" == *" ${1#*/} "* || "$PMO_GROUPS" == *" ${1%%/*} "* ]]
+}
 LIST_ONLY=0
 DRY_RUN=0
 UNINSTALL=0
@@ -88,8 +97,12 @@ while [[ $# -gt 0 ]]; do
       LEGACY_GLOBAL=1
       shift
       ;;
-    --category)
-      [[ $# -ge 2 && -z "$CATEGORIES" ]] || die "Supply --category once with a comma-separated list."
+  --category)
+    [[ $# -ge 2 && -z "$CATEGORIES" ]] || die "Supply --category once with a comma-separated list."
+    if [[ ",$2," == *",pmo,"* ]]; then
+      echo "[pmo] The pmo group is PMO-only; this installer refuses to install it; see docs/install.md." >&2
+      exit 1
+    fi
       [[ "$2" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "Invalid --category list."
       CATEGORIES="$2"
       shift 2
@@ -119,11 +132,12 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '4,15p' "$0"
+      sed -n '4,18p' "$0"
       exit 0
       ;;
     -*) die "Unknown option: $1 (see --help)" ;;
     [Oo][Rr][Cc][Aa]) die "Orca is not a legacy target." ;;
+    pmo) die "Unknown option: pmo (the pmo group is not a legacy target.)" ;;
     *)
       SELECTED+=("$1")
       shift
@@ -262,6 +276,37 @@ elif [[ -n "$CATEGORIES" ]]; then
 else
   MATCHED=("${ALL_PATHS[@]}")
 fi
+
+# Fail closed on PMO-only skills before any destination is touched. A named
+# PMO skill aborts the whole request (also in --strict and dry-run); bulk
+# selectors only report and drop it.
+PMO_EXCLUDED=()
+FILTERED=()
+if [[ ${#MATCHED[@]} -gt 0 ]]; then
+  for item in "${MATCHED[@]}"; do
+    if is_pmo_skill "$item"; then
+      PMO_EXCLUDED+=("$item")
+    else
+      FILTERED+=("$item")
+    fi
+  done
+fi
+if [[ ${#PMO_EXCLUDED[@]} -gt 0 ]]; then
+  if [[ ${#SELECTED[@]} -gt 0 ]]; then
+    for item in "${PMO_EXCLUDED[@]}"; do
+      echo "[pmo] $item is a PMO-only skill: this installer refuses to install or remove it; see docs/install.md." >&2
+    done
+    exit 1
+  fi
+  for item in "${PMO_EXCLUDED[@]}"; do
+    echo "[pmo] Excluded from bulk selection: $item" >&2
+  done
+fi
+MATCHED=()
+if [[ ${#FILTERED[@]} -gt 0 ]]; then
+  MATCHED=("${FILTERED[@]}")
+fi
+unset FILTERED
 
 # A space-separated client list can look like positional skill names. Never
 # partially apply a mixed request. Preserve the legacy unknown-only no-op.

@@ -39,6 +39,10 @@ MARKER_NAME = ".personal-skills-install-source"
 STATE_SCHEMA = 1
 CLIENTS = ("agents", "claude", "codex", "trae")
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# PMO-only skills travel through their own distribution channel. This CLI and
+# the legacy installer never write them, whatever role, flag or saved state asks.
+PMO_GROUPS = ("pmo",)
+PMO_SKILL_NAMES = ("project-portfolio-coordinator",)
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)^---[ \t]*(?:\r?\n|\Z)", re.M | re.S)
 
 _EVIDENCE = runpy.run_path(str(REPO_ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))
@@ -95,6 +99,50 @@ def norm_path(value):
 
 def valid_slug(value):
     return isinstance(value, str) and bool(NAME_RE.fullmatch(value))
+
+
+def is_pmo_skill(name):
+    return isinstance(name, str) and name in PMO_SKILL_NAMES
+
+
+def is_pmo_source(name, source):
+    parts = str(source).split("/")
+    group = parts[1] if parts[:1] == ["skills"] else parts[0]
+    return is_pmo_skill(name) or group in PMO_GROUPS
+
+
+def pmo_violations(targets, state, catalog=None):
+    """PMO skills requested by assignments or recorded in a saved state."""
+    catalog = catalog or {}
+
+    def restricted(skill):
+        return is_pmo_skill(skill) or bool(catalog.get(skill, {}).get("pmo"))
+
+    found = set()
+    for key, info in (targets or {}).items():
+        for skill in (info or {}).get("skills", []):
+            if restricted(skill):
+                found.add(f"{key}/{skill}")
+    for rel in (state or {}).get("installed", {}):
+        if restricted(rel.rsplit("/", 1)[-1]):
+            found.add(rel)
+    return sorted(found)
+
+
+def ensure_no_pmo(targets, state, catalog=None):
+    found = pmo_violations(targets, state, catalog)
+    if found:
+        raise CliError(
+            "PMO-only skills are not distributed by this CLI: " + ", ".join(found),
+            code=1,
+            reason="pmo_restricted",
+            details={"targets": found},
+        )
+
+
+def same_path(left, right):
+    """Compare physical paths; macOS /var is a symlink to /private/var."""
+    return norm_path(Path(left).resolve()) == norm_path(Path(right).resolve())
 
 
 def dedupe(values):
@@ -367,6 +415,7 @@ def load_source_catalog(source_root):
             "version": version,
             "explicit_only": meta["explicit_only"],
             "description": meta["description"],
+            "pmo": is_pmo_source(name, skill_dir.relative_to(source_root).as_posix()),
         }
     return entries, problems
 
@@ -411,7 +460,7 @@ def entry_status(device, target_abs, target_rel_path, skill_name, source_entry, 
         version = try_skill_version(target)
         info["installed_version"] = version
         info["link_target"] = str(resolved)
-        if norm_path(resolved) != norm_path(expected):
+        if not same_path(resolved, expected):
             return "foreign_source", info
         if version == source_entry["version"]:
             return "symlink_current", info
@@ -430,7 +479,7 @@ def entry_status(device, target_abs, target_rel_path, skill_name, source_entry, 
     if marker_source is not None:
         info["mode"] = "copy"
         info["managed"] = True
-        if not marker_source or norm_path(marker_source) != norm_path(expected):
+        if not marker_source or not same_path(marker_source, expected):
             info["marker_source"] = marker_source
             return "managed_foreign_source", info
         if version is None:
@@ -586,6 +635,11 @@ def swap_entry(new_path, target_path):
 def install_entry(device, mode, source_entry, target_abs, fault=None):
     source_dir = Path(source_entry["abs"])
     target = Path(target_abs)
+    if is_pmo_skill(target.name) or source_entry.get("pmo"):
+        raise InstallFailure(
+            "pmo_restricted",
+            f"PMO-only skill is not distributed by this CLI: {target}",
+        )
     if mode == "symlink":
         if fault == "interrupted":
             raise InstallFailure("interrupted", "simulated transfer interruption before link install")
@@ -885,6 +939,16 @@ def validate_connect_args(args):
         raise CliError("--project-skill requires --project", code=2, reason="invalid_input")
     retire_skill = getattr(args, "retire_skill", None)
     replacement = getattr(args, "replacement", None)
+    pmo_requests = [skill for skill in global_skills + project_skills if is_pmo_skill(skill)]
+    if retire_skill and is_pmo_skill(replacement):
+        pmo_requests.append(replacement)
+    if pmo_requests:
+        raise CliError(
+            "PMO-only skills are not distributed by this CLI: " + ", ".join(pmo_requests),
+            code=2,
+            reason="pmo_restricted",
+            details={"skills": pmo_requests},
+        )
     if bool(retire_skill) != bool(replacement):
         raise CliError(
             "--retire-skill and --replacement must be provided together",
@@ -926,6 +990,17 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
     replacement = selection["replacement"]
 
     catalog, problems = load_source_catalog(source)
+    pmo_requests = [
+        skill for skill in global_skills + project_skills + [replacement]
+        if catalog.get(skill, {}).get("pmo")
+    ]
+    if pmo_requests:
+        raise CliError(
+            "PMO-only skills are not distributed by this CLI: " + ", ".join(pmo_requests),
+            code=2,
+            reason="pmo_restricted",
+            details={"skills": pmo_requests},
+        )
     for skill in global_skills + project_skills:
         if skill not in catalog:
             detail = f" (source issues: {'; '.join(problems)})" if problems else ""
@@ -936,6 +1011,13 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             )
     for role in roles:
         for skill in skill_profiles.PROFILES[role]:
+            if is_pmo_skill(skill):
+                raise CliError(
+                    f"role '{role}' requests PMO-only skill {skill}; this CLI does not distribute it",
+                    code=2,
+                    reason="pmo_restricted",
+                    details={"role": role, "skill": skill},
+                )
             if skill not in catalog:
                 detail = f" (source issues: {'; '.join(problems)})" if problems else ""
                 raise CliError(
@@ -1018,6 +1100,9 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
     effective_retired = dict(state.get("retired", {}))
     if retire_skill:
         effective_retired[retire_skill] = replacement
+    # Old assignments or installed records naming a PMO skill fail the whole
+    # request (preview and apply) before any action is assembled or written.
+    ensure_no_pmo(targets, state, catalog)
 
     primary_actions = []
     cleanup_actions = []
@@ -1553,6 +1638,7 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
 
     before_text = state_text(state)
     targets = state.get("assignments", {}).get("targets", {})
+    ensure_no_pmo(targets, state, catalog)
     retired_map = state.get("retired", {})
     primary_actions = []
     cleanup_actions = []
@@ -2324,6 +2410,17 @@ def resolve_visible(device, client=None, role=None, project=None, catalog=None, 
                 "locations": [loc for item in items for loc in item["locations"]],
             }
             continue
+        if is_pmo_skill(name) or catalog.get(name, {}).get("pmo"):
+            resolved[name] = {
+                "name": name,
+                "status": "restricted",
+                "reason": "pmo_restricted",
+                "version": None,
+                "source": None,
+                "explicit_only": False,
+                "locations": [loc for item in valid for loc in item["locations"]],
+            }
+            continue
         versions = {item["version"] for item in valid}
         sources = {norm_path(item["source"]) for item in valid}
         locations = [loc for item in valid for loc in item["locations"]]
@@ -2781,6 +2878,31 @@ def execute_status(device_arg, source_arg, args):
     return payload, 0 if overall == "ok" else 1
 
 
+def pmo_blocked_payload(device, source, context, requested, catalog, visible_list, session_id, session_opened):
+    return {
+        "schema": SCHEMA,
+        "command": "load",
+        "ok": False,
+        "device": device.name,
+        "device_path": str(device),
+        "source": str(source),
+        "context": context,
+        "skill": requested,
+        "state": "blocked",
+        "source_version": catalog.get(requested, {}).get("version"),
+        "distributed_version": None,
+        "loaded_version": None,
+        "reload_required": False,
+        "explicit_only": bool(catalog.get(requested, {}).get("explicit_only", False)),
+        "verified": False,
+        "reason": "pmo_restricted",
+        "visible": visible_list,
+        "session": session_id,
+        "session_opened": session_opened,
+        "next": ["PMO-only skills use their own distribution channel; see docs/install.md"],
+    }, 3
+
+
 def execute_load(device_arg, source_arg, args):
     device = Path(device_arg).resolve()
     source = Path(source_arg).resolve()
@@ -2864,6 +2986,10 @@ def execute_load(device_arg, source_arg, args):
     next_steps = []
     if requested is None:
         conflicts = [entry for entry in resolved.values() if entry.get("status") != "effective"]
+        next_steps.extend(
+            f"remove {entry['name']} through the PMO distribution channel"
+            for entry in resolved.values() if entry.get("status") == "restricted"
+        )
         payload = {
             "schema": SCHEMA,
             "command": "load",
@@ -2891,6 +3017,10 @@ def execute_load(device_arg, source_arg, args):
     entry = resolved.get(requested)
     if entry is None:
         in_catalog = requested in catalog
+        if is_pmo_skill(requested) or catalog.get(requested, {}).get("pmo"):
+            return pmo_blocked_payload(
+                device, source, context, requested, catalog, visible_list, session_id, session_opened
+            )
         authorized_elsewhere = in_catalog or skill_exists_on_device(device, requested)
         reason = "not_authorized" if authorized_elsewhere else "unknown_skill"
         payload = {
@@ -2917,6 +3047,10 @@ def execute_load(device_arg, source_arg, args):
         }
         return payload, 3
 
+    if entry.get("status") == "restricted":
+        return pmo_blocked_payload(
+            device, source, context, requested, catalog, visible_list, session_id, session_opened
+        )
     if entry.get("status") in ("conflict", "invalid"):
         payload = {
             "schema": SCHEMA,
