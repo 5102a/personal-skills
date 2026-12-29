@@ -27,6 +27,7 @@ from pathlib import Path
 GOVERNANCE_EXACT_PATHS = {
     "scripts/gate.py",
     "scripts/meta_gate.py",
+    "scripts/skills_cli.py",
     "scripts/skills_token_budget.py",
     "tests/token-baseline.json",
     "scripts/install.sh",
@@ -62,13 +63,16 @@ CONTRACT_OR_EVAL_EXACT_PATHS = {
     "scripts/skill_eval.py",
     "scripts/skill_profiles.py",
     "scripts/skill_contracts.py",
+    "scripts/skills_routing.py",
+    "scripts/skills_trace.py",
     "scripts/benchmark.py",
     "scripts/skill-names.tsv",
     "docs/skill-evals.md",
     "docs/pr-review.md",
     ".harness/skills.json",
 }
-CONTRACT_OR_EVAL_PREFIXES = (".github/scripts/",)
+# `contracts/**` holds the shared registry/schema/proposal contract surface.
+CONTRACT_OR_EVAL_PREFIXES = (".github/scripts/", "contracts/")
 
 PROTECTED_EXACT_PATHS = GOVERNANCE_EXACT_PATHS | CONTRACT_OR_EVAL_EXACT_PATHS
 PROTECTED_PREFIXES = GOVERNANCE_PREFIXES + CONTRACT_OR_EVAL_PREFIXES
