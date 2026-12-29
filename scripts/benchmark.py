@@ -236,6 +236,7 @@ CI_EVENT = "pull_request"
 CI_GATE_JOB = "gate"
 CI_COMPLETE_JOB = "CI Complete"
 CI_DEPENDENCY_STEP = "Install locked gate and screenshot dependencies"
+CI_STEP_CONTROL_CHARS = "\x1c\x1d\x1e\x1f"
 CI_RUN_KEYS = frozenset({"databaseId", "headSha", "attempt", "createdAt", "startedAt", "updatedAt",
                          "conclusion", "status", "event", "workflowName", "jobs"})
 CI_FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure", "action_required"})
@@ -300,6 +301,13 @@ def ci_field(obj, *names):
 
 def ci_nonempty(value):
     return isinstance(value, str) and bool(value) and value.strip() == value and value.isprintable()
+
+
+def ci_normalize_step_name(name, label="step"):
+    """Normalize whitespace, rejecting Cc separators that str.split() would fold into spaces."""
+    if any(char in CI_STEP_CONTROL_CHARS for char in name):
+        raise ValueError(f"{label}: step name contains unsupported control characters")
+    return " ".join(name.split())
 
 
 def ci_timestamp_field(container, label, key, alt=None):
@@ -390,7 +398,7 @@ def ci_step_matches(step):
     name = ci_field(step, "name")
     if not isinstance(name, str):
         return False
-    return " ".join(name.split()).casefold() == CI_DEPENDENCY_STEP.casefold()
+    return ci_normalize_step_name(name).casefold() == CI_DEPENDENCY_STEP.casefold()
 
 
 def ci_step_duration(step, label):
@@ -427,7 +435,8 @@ def ci_validate_step(step, label):
     name = step.get("name")
     if not isinstance(name, str):
         raise ValueError(f"{label}: step name must be a string")
-    if not " ".join(name.split()).isprintable() or not name.split():
+    normalized = ci_normalize_step_name(name, label)
+    if not normalized or not normalized.isprintable():
         raise ValueError(f"{label}: step name must contain printable text")
     ci_optional_text(step, label, "status")
     ci_optional_text(step, label, "conclusion")
