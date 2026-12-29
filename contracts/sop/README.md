@@ -20,8 +20,8 @@
 - `criteriaHash`：64 位小写十六进制 SHA-256，对齐 `evidence.py --criteria-hash`。
 - `evidenceSummary`：
   - `projectCount`（整数，≥2）、`minTasksPerProject`（整数，≥3）；
-  - `measurablePairedCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 的 `rework_rounds` 均可测的交集样本数，对齐 `evidence.py` 的 `matched.rework_rounds.count`；含 `unknown` 的 `paired` 总数不得虚充；12 为硬底线，若预注册更高下限则同样约束该可测交集样本数；
-  - `measurableFirstPassCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 的 `result`（非 `unknown`）且 `corrections` 均可测的交集样本数；12 为硬底线（预注册更高下限同理）。**严禁各臂分别剔除未知，严禁以零分母报 `firstPassRateDelta = 0`**；
+  - `measurablePairedCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 两臂 `rework_rounds` 均已测的配对交集样本数，对齐 `evidence.py` 的 `matched_versions.rework_rounds.count`；旧版 vs 候选降幅不要求 `none` 臂有返工即可计入（三臂均已测时可同时核对 `matched.rework_rounds.count`）；含 `unknown` 的 `paired` 总数不得虚充；12 为硬底线，若预注册更高下限则同样约束该可测交集样本数；
+- `measurableFirstPassCount`（整数，≥12）：同任务键下 `baseline` 与 `candidate` 两臂同时满足 `result != "unknown"` 且 `corrections is not None` 的样本数，须独立统计，**不可直接照搬 `evidence.py` 的 `matched_versions.corrections.count`**；12 为硬底线（预注册更高下限同理）。**严禁各臂分别剔除未知，严禁以零分母报 `firstPassRateDelta = 0`**；
   - `unknownResultCount`（整数，≥0）、`missingCorrectionsCount`（整数，≥0）：透明缺测披露，须与上述两项可测交集样本数并列独立报告，不得把未知计入通过或失败，不得把缺失 `corrections` 填 0；
   - `baselineReworkMean`（数值，`> 0`；零基线按数值约束直接拒收）、`candidateReworkMean`（数值，≥0）；
   - `reworkReductionRatio`（数值，0.30–1.0；低于 30% 拒收，严格按同任务键可测交集计算，分母为同批旧版均值）；
@@ -35,7 +35,7 @@
 
 - `document`：仅允许 `contracts/sop/<sopId>.json`，明确排除 `contracts/sop/registry.json`、`contracts/sop/sop.v1.schema.json` 及任何非 `.json` 文件；目标 JSON 完整承载 `$defs.sop` 全部必填字段（含 `acceptanceEvidence`）。
 - `contentSha256`：目标 SOP JSON 原始字节的 SHA-256。
-- `hostReferencePath`：`skills/<category>/<skill>/(references|assets)/*.md`，按需加载的通用 SOP Markdown 文档，必须位于 `hostSkill` 目录之下。
+- `hostReferencePath`：`skills/<category>/<skill>/(references|assets)/<path>.md`，按 `skills/(engineering|frontend-qa|git-workflow|meta|writing)/<kebab-case-skill>/(references|assets)/` 逐段校验：拒绝空文件名、`.`/`..` 目录段、隐藏文件（`.hidden.md`）、技能名首尾连字符与换行；按需加载的通用 SOP Markdown 文档，须位于目标 SOP JSON 声明的 `hostSkill` 目录之下。
 - 结构化元数据与证据由 `document` JSON 承载，按需阅读正文由 `hostReferencePath` Markdown 承载，两者职责分离。
 
 ### 离线校验器附加义务
@@ -45,8 +45,8 @@
 - 离线校验器必须强制 `sopId` 在 `entries` 与 `planned` 间全局互斥且各自无重复（Schema 已开启 `uniqueItems: true`）；`syntheticCounterexamples[].id` 在单份 SOP 内唯一。
 - 离线校验器解引用义务：
   - 校验 `document` 存在且其原始字节 SHA-256 等于 `contentSha256`；
-  - 校验目标 SOP JSON 与 `entries[]` 两端的 `sopId`、`hostSkill`、`acceptanceEvidence` 完全一致；
-  - 校验 `hostReferencePath` 存在于仓库且位于 `hostSkill` 目录之下；
+  - 校验目标 SOP JSON 与 `entries[]` 两端的 `sopId` 与 `acceptanceEvidence` 完全一致（`acceptedEntry` 不重复携带 `hostSkill` 属性）；
+  - 校验 `acceptedEntry.hostReferencePath` 存在于仓库且位于目标 SOP JSON 所声明的 `hostSkill` 目录之下；
   - 拒绝重复 JSON 键（`object_pairs_hook` 唯一键检查）与非标准常量（`NaN`/`Infinity`）；
   - 采用精确十进制或有理数比较 `>= 0.30` 与 `>= 0` 等阈值，避免二进制浮点误差翻转判定。
 - `planned[]` 仅规划元数据：`status` 恒为 `planned`，`notes` 非空，无内容指纹与验收证据。

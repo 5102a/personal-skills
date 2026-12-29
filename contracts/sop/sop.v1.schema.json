@@ -283,12 +283,12 @@
             "measurablePairedCount": {
               "type": "integer",
               "minimum": 12,
-              "description": "Same-task-key measurable intersection count for rework: tasks present in all three arms where BOTH baseline and candidate measured rework_rounds (aligned with evidence.py matched.rework_rounds.count). 12 is a hard floor; any higher pre-registered minimum applies to this same intersection count. Unknowns are excluded and must not be counted from the raw paired total."
+              "description": "Same-task-key paired intersection count for rework: tasks where BOTH baseline and candidate measured rework_rounds (aligned with evidence.py matched_versions.rework_rounds.count; the none arm is not required to have rework_rounds for the baseline-vs-candidate reduction, and when all three arms are measured it can also be cross-checked against matched.rework_rounds.count). 12 is a hard floor; any higher pre-registered minimum applies to this same intersection count. Unknowns are excluded and must not be counted from the raw paired total."
             },
             "measurableFirstPassCount": {
               "type": "integer",
               "minimum": 12,
-              "description": "Same-task-key measurable intersection count for first-pass rate: tasks where BOTH baseline and candidate have a non-unknown result and measured corrections (aligned with evidence.py matched_versions counts). 12 is a hard floor; any higher pre-registered minimum applies here too. Per-arm dropping of unknowns or a zero-denominator 0 delta is forbidden."
+              "description": "Same-task-key intersection count for first-pass rate: counted independently as tasks where BOTH baseline and candidate satisfy result != unknown AND corrections is not None. Do NOT reuse evidence.py matched_versions.corrections.count. 12 is a hard floor; any higher pre-registered minimum applies here too. Per-arm dropping of unknowns or a zero-denominator 0 delta is forbidden."
             },
             "unknownResultCount": {
               "type": "integer",
@@ -371,14 +371,13 @@
           "type": "array",
           "minItems": 1,
           "uniqueItems": true,
-          "description": "Synthetic counterexamples; items must be unique and counterexample id values must be unique within one SOP document.",
+          "description": "Synthetic counterexamples; items must be unique and counterexample id values must be unique within one SOP document; at least one counterexample must have mustReject true.",
           "items": { "$ref": "#/$defs/syntheticCounterexample" },
           "contains": {
             "type": "object",
             "required": ["mustReject"],
             "properties": { "mustReject": { "const": true } }
-          },
-          "description": "At least one counterexample must have mustReject true."
+          }
         },
         "pairedExperimentCriteria": { "$ref": "#/$defs/pairedExperimentCriteria" },
         "acceptanceEvidence": { "$ref": "#/$defs/acceptanceEvidence" }
@@ -386,7 +385,7 @@
     },
     "acceptedEntry": {
       "type": "object",
-      "description": "Pointer to an accepted SOP JSON document plus its redacted acceptance evidence and on-demand host Markdown reference. Structured metadata and evidence live in the document JSON (must carry every $defs.sop required field); on-demand reading body lives at hostReferencePath under the existing hostSkill. Offline validators dereference document, verify contentSha256 equals its raw-byte SHA-256, and compare sopId/hostSkill/acceptanceEvidence on both ends.",
+      "description": "Pointer to an accepted SOP JSON document plus its redacted acceptance evidence and on-demand host Markdown reference. Structured metadata and evidence live in the document JSON (must carry every $defs.sop required field); on-demand reading body lives at hostReferencePath. Offline validators dereference document, verify contentSha256 equals its raw-byte SHA-256, compare sopId and acceptanceEvidence on both ends, and verify hostReferencePath sits under the hostSkill declared by the target SOP JSON.",
       "additionalProperties": false,
       "required": ["sopId", "status", "document", "contentSha256", "hostReferencePath", "acceptanceEvidence"],
       "properties": {
@@ -394,7 +393,7 @@
         "status": { "const": "accepted" },
         "document": {
           "type": "string",
-          "minLength": 22,
+          "minLength": 21,
           "maxLength": 256,
           "pattern": "^contracts/sop/(?!registry\\.json$|sop\\.v1\\.schema\\.json$)[a-z0-9]+(?:-[a-z0-9]+)*\\.json$",
           "not": { "pattern": "\\.\\.|[\\\\\\r\\n]|//" },
@@ -403,11 +402,11 @@
         "contentSha256": { "$ref": "#/$defs/sha256" },
         "hostReferencePath": {
           "type": "string",
-          "minLength": 30,
+          "minLength": 21,
           "maxLength": 256,
-          "pattern": "^skills/[a-z0-9-]+/[a-z0-9-]+/(?:references|assets)/[A-Za-z0-9._/-]+\\.md$",
+          "pattern": "^skills/(?:engineering|frontend-qa|git-workflow|meta|writing)/[a-z0-9]+(?:-[a-z0-9]+)*/(?:references|assets)/(?:[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*/)*[A-Za-z0-9][A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+)*\\.md$",
           "not": { "pattern": "\\.\\.|[\\\\\\r\\n]|//" },
-          "description": "On-demand general SOP Markdown document inside the existing hostSkill directory (references/ or assets/). Must sit under the hostSkill declared by the entry and the target SOP JSON."
+          "description": "On-demand general SOP Markdown document inside the existing hostSkill directory (references/ or assets/), validated segment by segment: controlled category, kebab-case skill directory, no empty/dot/hidden segments, no leading or trailing hyphens in skill names. Must sit under the hostSkill declared by the target SOP JSON."
         },
         "acceptanceEvidence": { "$ref": "#/$defs/acceptanceEvidence" }
       }
