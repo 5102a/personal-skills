@@ -39,6 +39,16 @@ PRIMARY_ENCODING = "o200k_base"
 ANNOTATION_ENCODING = "cl100k_base"
 ENCODINGS = (PRIMARY_ENCODING, ANNOTATION_ENCODING)
 RESIDENT_DESCRIPTION_LIMIT = 718
+NEW_PATH_FIELDS = frozenset({
+    "documents_sha256",
+    "directory_sha256",
+    "description_tokens",
+    "resident_description_total",
+    "resident_description_margin",
+    "reference_count",
+    "reason",
+    "expires",
+})
 PINNED_TIKTOKEN_VERSION = "0.14.0"
 PINNED_CACHE = {
     PRIMARY_ENCODING: {
@@ -51,6 +61,10 @@ PINNED_CACHE = {
     },
 }
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*$", re.M | re.S)
+# Mirrors scripts/gate.py ALLOWED_CATEGORIES and validate_skill.validate_name.
+ALLOWED_CATEGORIES = ("engineering", "frontend-qa", "git-workflow", "writing", "meta")
+SKILL_NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_SKILL_NAME_LENGTH = 48
 VALIDATE_SKILL = ROOT / "skills/meta/custom-skill-creator/scripts/validate_skill.py"
 
 
@@ -229,15 +243,26 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
     files: dict[str, str] = {}
     file_tokens: dict[str, dict[str, int]] = {}
     docs: dict[str, str] = {"SKILL.md": text}
-    for path in sorted(skill_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(skill_dir).as_posix()
-        body = text if rel == "SKILL.md" else read_utf8(path, f"{rel_dir}/{rel}")
-        files[rel] = body
-        file_tokens[rel] = {enc_name: token_count(encoder, body) for enc_name, encoder in encoders.items()}
-        if is_reference(rel):
-            docs[rel] = body
+    # Walk without following symlinks: a symlinked entry is never a legitimate
+    # regular file of the measured tree and must not be silently skipped.
+    walk_errors: list[str] = []
+
+    def onerror(exc: OSError) -> None:
+        walk_errors.append(f"{getattr(exc, 'filename', '')}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False, onerror=onerror):
+        dirnames.sort()
+        base = Path(dirpath)
+        for filename in sorted(filenames):
+            path = base / filename
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(skill_dir).as_posix()
+            body = text if rel == "SKILL.md" else read_utf8(path, f"{rel_dir}/{rel}")
+            files[rel] = body
+            file_tokens[rel] = {enc_name: token_count(encoder, body) for enc_name, encoder in encoders.items()}
+            if is_reference(rel):
+                docs[rel] = body
 
     reachable = reachable_files(skill_dir, resource_links, docs)
     all_refs = sorted(rel for rel in files if is_reference(rel))
@@ -269,6 +294,9 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
         "documents_sha256": hashlib.sha256(
             json.dumps(docs, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest(),
+        "directory_sha256": hashlib.sha256(
+            json.dumps(files, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
         "description_chars": len(description),
         "description_utf8_bytes": len(description.encode("utf-8")),
         "description_tokens": {
@@ -288,6 +316,7 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
         "unreferenced_references": unreferenced_refs,
         "on_demand_total": on_demand_total,
         "directory_tokens": directory_tokens,
+        "walk_errors": walk_errors,
     }
 
 
@@ -347,10 +376,34 @@ def build_report(
             raise BudgetError(f"missing encoder for {encoding}")
     repo = repo.resolve()
     skills_root = repo / "skills"
-    if not skills_root.is_dir():
+    # Symlinked entries are never measured and never followed; baseline_changes
+    # reports them as drift. An empty measurable list caused by symlinks stays
+    # empty instead of failing with exit code 2.
+    symlinked_root = skills_root.is_symlink()
+    if not symlinked_root and not skills_root.is_dir():
         raise BudgetError(f"skills directory not found: {skills_root}")
-    skill_files = sorted(skills_root.glob("*/*/SKILL.md"))
-    if not skill_files:
+    skill_files: list[Path] = []
+    symlink_skipped = symlinked_root
+    if not symlinked_root:
+        for category in sorted(skills_root.iterdir()):
+            if category.is_symlink():
+                symlink_skipped = True
+                continue
+            if not category.is_dir():
+                continue
+            for skill_dir in sorted(category.iterdir()):
+                if skill_dir.is_symlink():
+                    symlink_skipped = True
+                    continue
+                if not skill_dir.is_dir():
+                    continue
+                entry = skill_dir / "SKILL.md"
+                if entry.is_symlink():
+                    symlink_skipped = True
+                    continue
+                if entry.is_file():
+                    skill_files.append(entry)
+    if not skill_files and not symlink_skipped:
         raise BudgetError(f"no skills found under {skills_root} (expected skills/*/*/SKILL.md)")
 
     resource_links = load_link_validator().resource_links
@@ -389,8 +442,11 @@ def build_report(
 
     max_static: dict[str, dict[str, object]] = {}
     for encoding in ENCODINGS:
-        best = max(skills, key=lambda skill: (skill["on_demand_total"][encoding], skill["name"]))
-        max_static[encoding] = {"skill": best["name"], "tokens": best["on_demand_total"][encoding]}
+        if skills:
+            best = max(skills, key=lambda skill: (skill["on_demand_total"][encoding], skill["name"]))
+            max_static[encoding] = {"skill": best["name"], "tokens": best["on_demand_total"][encoding]}
+        else:
+            max_static[encoding] = {"skill": None, "tokens": 0}
 
     limit = RESIDENT_DESCRIPTION_LIMIT if max_resident is None else max_resident
     limit_source = "default" if max_resident is None else "override:--max-resident"
@@ -489,6 +545,129 @@ def validate_transitions(expected: dict, transitions: object) -> None:
             raise BudgetError(f"invalid or expired transition: {path}")
 
 
+def validate_new_path_transitions(expected: dict, new_paths: object) -> None:
+    """Structurally validate the absent -> target registrations. Exit code 2."""
+    if not isinstance(new_paths, dict):
+        raise BudgetError("token baseline new_path_transitions must be a mapping")
+    today = datetime.now(timezone.utc).date()
+    for path, item in new_paths.items():
+        parts = path.split("/") if isinstance(path, str) else []
+        if (len(parts) != 3 or parts[0] != "skills" or parts[1] not in ALLOWED_CATEGORIES
+                or len(parts[2]) > MAX_SKILL_NAME_LENGTH or not SKILL_NAME_RE.fullmatch(parts[2])):
+            raise BudgetError(f"invalid new path transition path: {path}")
+        if path in expected:
+            raise BudgetError(f"new path transition already pinned by the baseline: {path}")
+        if not isinstance(item, dict) or set(item) != NEW_PATH_FIELDS:
+            raise BudgetError(f"invalid new path transition fields: {path}")
+        for field in ("documents_sha256", "directory_sha256"):
+            value = item[field]
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise BudgetError(f"invalid new path transition digest: {path}")
+        for field, minimum in (("description_tokens", 1), ("resident_description_total", 0)):
+            counts = item[field]
+            if (not isinstance(counts, dict) or set(counts) != set(ENCODINGS)
+                    or any(type(n) is not int or n < minimum for n in counts.values())):
+                raise BudgetError(f"invalid new path transition {field}: {path}")
+        if type(item["reference_count"]) is not int or item["reference_count"] < 0:
+            raise BudgetError(f"invalid new path transition reference count: {path}")
+        if not isinstance(item["reason"], str) or not item["reason"].strip():
+            raise BudgetError(f"missing new path transition reason: {path}")
+        try:
+            expires = date.fromisoformat(item["expires"])
+        except (TypeError, ValueError) as exc:
+            raise BudgetError(f"invalid new path transition expiry: {path}") from exc
+        if expires.isoformat() != item["expires"] or expires < today:
+            raise BudgetError(f"invalid or expired new path transition: {path}")
+        margin = item["resident_description_margin"]
+        if type(margin) is not int:
+            raise BudgetError(f"invalid new path transition margin: {path}")
+        declared = item["resident_description_total"][PRIMARY_ENCODING]
+        if margin != RESIDENT_DESCRIPTION_LIMIT - declared:
+            raise BudgetError(f"inconsistent new path transition margin: {path}")
+
+
+def has_symlinked_component(repo: Path, path: str) -> bool:
+    """True when any component of the registered path is a symlink."""
+    current = repo
+    for part in path.split("/"):
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def audit_skill_tree(skill_dir: Path) -> tuple[list[str], list[str]]:
+    """Symlinked entries and traversal errors under the skill directory, root included.
+
+    Traversal errors (unreadable subdirectories) make the tree unverifiable, so
+    they are recorded instead of being silently skipped by ``os.walk``.
+    """
+    symlinks = ["."] if skill_dir.is_symlink() else []
+    errors: list[str] = []
+
+    def onerror(exc: OSError) -> None:
+        errors.append(f"{getattr(exc, 'filename', '')}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False, onerror=onerror):
+        base = Path(dirpath)
+        for name in sorted(dirnames) + sorted(filenames):
+            candidate = base / name
+            if candidate.is_symlink():
+                symlinks.append(candidate.relative_to(skill_dir).as_posix())
+    return symlinks, errors
+
+
+def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
+                      report: dict[str, object], validator) -> bool:
+    """True when the registered path is in a state other than absent or exact target."""
+    if item["resident_description_margin"] < 0:
+        return True
+    skill_dir = repo / path
+    if has_symlinked_component(repo, path):
+        return True
+    if actual is None:
+        # Absent must be proven: no directory entry of any kind, dangling symlinks included.
+        return os.path.lexists(skill_dir)
+    symlinks, traversal_errors = audit_skill_tree(skill_dir)
+    if symlinks or traversal_errors or actual.get("walk_errors"):
+        return True
+    if actual["documents_sha256"] != item["documents_sha256"]:
+        return True
+    if actual["directory_sha256"] != item["directory_sha256"]:
+        return True
+    if actual["description_tokens"] != item["description_tokens"]:
+        return True
+    if report["resident_description_total"] != item["resident_description_total"]:
+        return True
+    if len(actual["references"]) != item["reference_count"]:
+        return True
+    if actual["unreferenced_references"]:
+        return True
+    return bool(validator.invalid_resource_links(
+        skill_dir, read_utf8(skill_dir / "SKILL.md", path)
+    ))
+
+
+def symlinked_skill_entries(repo: Path) -> list[str]:
+    """Paths of every symlinked entry at or under skills/, without following any of them."""
+    skills_root = repo / "skills"
+    if skills_root.is_symlink():
+        return ["skills"]
+    if not skills_root.is_dir():
+        return []
+    found: list[str] = []
+    for category in sorted(skills_root.iterdir()):
+        if category.is_symlink():
+            found.append(category.relative_to(repo).as_posix())
+            continue
+        if not category.is_dir():
+            continue
+        for candidate in sorted(category.iterdir()):
+            if candidate.is_symlink() or (candidate / "SKILL.md").is_symlink():
+                found.append(candidate.relative_to(repo).as_posix())
+    return found
+
+
 def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
     baseline = repo / "tests/token-baseline.json"
     # Keep standalone --repo probes usable without a repository contract.
@@ -511,8 +690,11 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
         raise BudgetError(f"token baseline must be a path-to-digest mapping: {baseline}")
     transitions = expected.pop("transitions", {})
     validate_transitions(expected, transitions)
+    new_paths = expected.pop("new_path_transitions", {})
+    validate_new_path_transitions(expected, new_paths)
     actual = {item["path"]: item for item in report["skills"]}
-    changed = expected.keys() ^ actual.keys()
+    registered = set(new_paths)
+    changed = {path for path in expected.keys() ^ actual.keys() if path not in registered}
     for path in expected.keys() & actual.keys():
         item = actual[path]
         if item["documents_sha256"] == expected[path]:
@@ -525,6 +707,12 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
                     repo / path, read_utf8(repo / path / "SKILL.md", path)
                 )):
             changed.add(path)
+    if new_paths:
+        validator = load_link_validator()
+        for path, item in new_paths.items():
+            if new_path_mismatch(repo, path, item, actual.get(path), report, validator):
+                changed.add(path)
+    changed.update(symlinked_skill_entries(repo))
     return sorted(changed)
 
 
