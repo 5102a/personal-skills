@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "personal-skills.sop/v1",
+  "registryVersion": 1,
+  "redactionStatus": "public-synthetic-only",
+  "updatedDate": "2026-12-30",
+  "policy": {
+    "reuseExistingSkillEntries": true,
+    "newSkillEntriesAllowed": false,
+    "acceptedEvidenceRequired": true
+  },
+  "entries": [],
+  "planned": [
+    {
+      "sopId": "version-alignment-and-recovery",
+      "title": "版本对齐与恢复",
+      "status": "planned",
+      "hostSkill": "skills/meta/skill-evaluator",
+      "focus": "核对基线版本、实际加载版本与恢复入口，版本漂移时停止签收并回到已校验版本。",
+      "notes": "仅规划元数据：尚无已验收文档、无内容指纹、无配对实验证据。"
+    },
+    {
+      "sopId": "missed-selection-reproduction-and-recheck",
+      "title": "漏选复现与复验",
+      "status": "planned",
+      "hostSkill": "skills/meta/skill-evaluator",
+      "focus": "以合成场景区分未安装、不可见、漏选与误选，冻结验收后回放旧版失败并核对候选与近邻反例。",
+      "notes": "仅规划元数据：尚无已验收文档、无内容指纹、无配对实验证据。"
+    }
+  ]
+}
