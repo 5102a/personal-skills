@@ -424,8 +424,11 @@ def ci_validate_step(step, label):
     """Validate one step object's name, status, timestamps and cache fields."""
     if not isinstance(step, dict):
         raise ValueError(f"{label}: step must be an object")
-    if not ci_nonempty(step.get("name")):
-        raise ValueError(f"{label}: step name must be a nonempty string")
+    name = step.get("name")
+    if not isinstance(name, str):
+        raise ValueError(f"{label}: step name must be a string")
+    if not " ".join(name.split()).isprintable() or not name.split():
+        raise ValueError(f"{label}: step name must contain printable text")
     ci_optional_text(step, label, "status")
     ci_optional_text(step, label, "conclusion")
     ci_step_duration(step, label)
