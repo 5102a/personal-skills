@@ -714,6 +714,31 @@ run_pmo_isolation_suite() (
   [[ "$rc" -eq 1 && -z "$(ls -A "$fixture/outside-skills")" ]] || fail "client directory escaping HOME was written"
   pmo_install --target codex workplace-writer --mode copy
   [[ "$rc" -eq 0 && -f "$HOME/inside-skills/workplace-writer/$marker" ]] || fail "client directory inside HOME refused"
+
+  # The nearest existing ancestor is checked when the target directory is absent:
+  # ~/.trae symlinks outside HOME and ~/.trae/skills does not exist yet.
+  mkdir -p "$fixture/outside-parent"
+  ln -s "$fixture/outside-parent" "$HOME/.trae"
+  pmo_install --target trae workplace-writer --mode copy
+  [[ "$rc" -eq 1 && -z "$(ls -A "$fixture/outside-parent")" ]] || fail "ancestor symlink escaping HOME was written"
+  [[ ! -e "$fixture/outside-parent/skills" && ! -L "$fixture/outside-parent/skills" ]] || fail "ancestor symlink escaped HOME created skills"
+
+  # A symlinked skills/ root is refused before any listing or write.
+  local symlinked_repo="$test_home/pmo-skills-symlink"
+  mkdir -p "$symlinked_repo/scripts"
+  cp -- "$repo/scripts/install.sh" "$symlinked_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$symlinked_repo/scripts/skill-names.tsv"
+  ln -s "$repo_copy/skills" "$symlinked_repo/skills"
+  rc=0
+  out="$(HOME="$fixture/symlink-home" bash "$symlinked_repo/scripts/install.sh" --list 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$out" == "" && "$err" == *"symlinked skills directory"* ]] \
+    || fail "symlinked skills root listed skills: rc=$rc out=$out err=$err"
+  rc=0
+  out="$(HOME="$fixture/symlink-home" bash "$symlinked_repo/scripts/install.sh" --target agents workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && ! -e "$fixture/symlink-home" ]] \
+    || fail "symlinked skills root installed: rc=$rc err=$err"
 )
 
 # Leftover staging directories of any transaction state.

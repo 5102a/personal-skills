@@ -227,8 +227,15 @@ ALL_PATHS=()
 # symlinked category or skill directory could alias the PMO group or a skill
 # outside the checkout, so it is never listed, installed or uninstalled.
 SKILLS_PHYS=""
+REPO_PHYS="$(cd -P -- "$REPO_ROOT" 2>/dev/null && pwd -P)" || REPO_PHYS=""
+if [[ -L "$SKILLS_DIR" ]]; then
+  die "[source] Refusing a symlinked skills directory: $SKILLS_DIR"
+fi
 if [[ -d "$SKILLS_DIR" ]]; then
   SKILLS_PHYS="$(cd -P -- "$SKILLS_DIR" && pwd -P)"
+  if [[ -n "$REPO_PHYS" && "$SKILLS_PHYS" != "$REPO_PHYS/skills" ]]; then
+    die "[source] Refusing a skills directory outside the checkout: $SKILLS_PHYS"
+  fi
 fi
 for cat_dir in "$SKILLS_DIR"/*/; do
   [[ -d "$cat_dir" ]] || continue
@@ -395,12 +402,22 @@ check_write_paths() (
   for root in "${DESTINATIONS[@]}"; do
     check_directory "${root%/*}"
     check_directory "$root"
-    # A client directory may be a link, but only to a place inside HOME.
+    # A client directory may be a link, but only to a place inside HOME. When
+    # the target does not exist yet, its nearest existing ancestor is checked:
+    # a symlinked parent such as ~/.claude must not lead outside HOME.
+    physical=""
     if [[ -e "$root" || -L "$root" ]]; then
       physical="$(cd -P -- "$root" && pwd -P)" || die "Cannot resolve directory: $root"
-      [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
-        || die "Refusing a client directory outside HOME: $root -> $physical"
+    else
+      local probe="$root"
+      while [[ "$probe" != "/" && ! -e "$probe" && ! -L "$probe" ]]; do
+        probe="${probe%/*}"
+        [[ -n "$probe" ]] || probe="/"
+      done
+      physical="$(cd -P -- "$probe" && pwd -P)" || die "Cannot resolve directory: $probe"
     fi
+    [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
+      || die "Refusing a client directory outside HOME: $root -> $physical"
     [[ ${#MATCHED[@]} -gt 0 ]] || continue
     for item in "${MATCHED[@]}"; do
       dest="$root/${item#*/}"

@@ -1431,9 +1431,12 @@ class SkillsCliTest(unittest.TestCase):
         self.add_skills("requirements-clarifier")
         dev = self.device("dev-pmo-retire", clients=("agents",))
         (dev / "roles/personal/skills").mkdir(parents=True)
+        base = ["connect", "--device", dev, "--source", self.source]
+        self.cli_json(
+            *(base + ["--client", "agents", "--role", "personal", "--global", "workplace-writer",
+                      "--mode", "copy", "--apply"]), expect=0)
         self.pmo_entries(dev)
         before = snapshot(dev)
-        base = ["connect", "--device", dev, "--source", self.source]
         for extra, code in (
             (["--revoke-role", "personal", "--apply"], 1),
             (["--revoke-role", "personal"], 1),
@@ -1444,9 +1447,6 @@ class SkillsCliTest(unittest.TestCase):
             with self.subTest(extra=extra):
                 self.assert_refused_without_writes(
                     before, dev, *(base + extra), code=code, reason="pmo_restricted")
-        self.cli_json(
-            *(base + ["--client", "agents", "--role", "personal", "--global", "workplace-writer",
-                      "--mode", "copy", "--apply"]), expect=0)
         state_file = dev / ".skills-cli/state.json"
         state = json.loads(state_file.read_text(encoding="utf-8"))
         state["retired"] = {"project-portfolio-coordinator": "workplace-writer"}
@@ -1620,6 +1620,138 @@ class SkillsCliTest(unittest.TestCase):
             "connect", "--device", dev, "--source", self.source, "--client", "claude",
             "--global", "workplace-writer", "--mode", "copy", "--apply", expect=0)
         self.assertTrue((inside / "workplace-writer/SKILL.md").is_file())
+
+    def test_ancestor_symlink_escaping_the_device_is_refused_without_leaf(self):
+        self.add_skills("workplace-writer")
+        outside = self.tmp / "outside-ancestor/agents/skills"
+        outside.mkdir(parents=True)
+        # clients/agents symlinks outside; the leaf skills/ does not exist yet.
+        dev = self.device("dev-ancestor", clients=())
+        (dev / "clients").mkdir(parents=True)
+        os.symlink(str(outside.parent), str(dev / "clients/agents"))
+        before = snapshot(dev)
+        for extra in ([], ["--apply"]):
+            with self.subTest(extra=extra):
+                payload = self.cli_json(
+                    "connect", "--device", dev, "--source", self.source, "--client", "agents",
+                    "--global", "workplace-writer", "--mode", "copy", *extra, expect=1)
+                self.assertEqual(payload["reason"], "target_outside_device")
+        self.assertEqual([p.name for p in outside.parent.iterdir()], ["skills"])
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual(snapshot(dev), before)
+        # clients itself symlinks outside, leaf directory absent.
+        outside2 = self.tmp / "outside-clients/agents/skills"
+        outside2.mkdir(parents=True)
+        dev2 = self.device("dev-ancestor2", clients=())
+        dev2.mkdir(parents=True)
+        os.symlink(str(outside2.parent.parent), str(dev2 / "clients"))
+        before2 = snapshot(dev2)
+        payload = self.cli_json(
+            "connect", "--device", dev2, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=1)
+        self.assertEqual(payload["reason"], "target_outside_device")
+        self.assertEqual(list(outside2.iterdir()), [])
+        self.assertEqual(snapshot(dev2), before2)
+
+    def test_retire_skill_group_pmo_skill_refused_even_when_absent(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-retire-group", clients=("agents",))
+        before = snapshot(dev)
+        base = ["connect", "--device", dev, "--source", self.source,
+                "--retire-skill", "pmo-risk-register", "--replacement", "workplace-writer"]
+        for extra in ([], ["--client", "agents", "--apply"]):
+            with self.subTest(extra=extra):
+                self.assert_refused_without_writes(
+                    before, dev, *(base + extra), code=2, reason="pmo_restricted")
+
+    def test_marker_with_trailing_slash_keeps_pmo_copy_restricted(self):
+        self.add_pmo_source()
+        ppc = self.source / "skills/engineering/project-portfolio-coordinator"
+        self.assertTrue(skills_cli.is_pmo_source_path(str(ppc) + "/"))
+        self.assertTrue(skills_cli.is_pmo_source_path(str(self.source / "skills/pmo/pmo-risk-register") + "/"))
+        dev = self.device("dev-pmo-slash", clients=("agents",))
+        entry = self.managed_copy(ppc, dev / "clients/agents/skills/renamed-coordinator")
+        (entry / MARKER).write_text(str(ppc) + "/\n", encoding="utf-8")
+        self.assertTrue(skills_cli.entry_is_pmo(entry))
+        load = ["load", "--device", dev, "--source", self.source, "--client", "agents"]
+        blocked = self.cli_json(*load, "--skill", "renamed-coordinator", "--explicit", expect=3)
+        self.assertEqual(blocked["reason"], "pmo_restricted")
+        before = snapshot(dev)
+        revoked = self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--revoke-role", "personal", "--apply", expect=1)
+        self.assertEqual(revoked["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+        self.assertTrue(entry.is_dir())
+
+    def test_sync_offline_and_unregistered_device_pmo_entries_refuse_without_state_change(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-offline", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=0)
+        state_file = dev / ".skills-cli/state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        state["assignments"]["targets"]["clients/agents/skills"]["skills"] = [
+            "workplace-writer", "pmo-risk-register"]
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        state_bytes = state_file.read_bytes()
+        self.append(self.source / "skills/writing/workplace-writer/SKILL.md", "\npending update\n")
+        for command in (
+            ["sync", "--device", dev, "--source", self.source, "--offline"],
+            ["sync", "--device", dev, "--source", self.source, "--offline", "--apply"],
+        ):
+            with self.subTest(command=command):
+                payload = self.cli_json(*command, expect=1)
+                self.assertEqual(payload["reason"], "pmo_restricted")
+        self.assertEqual(state_file.read_bytes(), state_bytes)
+        # Non-PMO assignments only; unregistered PMO entry on the device blocks all writes.
+        state["assignments"]["targets"]["clients/agents/skills"]["skills"] = ["workplace-writer"]
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        dev_entry = dev / "clients/agents/skills/pmo-risk-register"
+        os.symlink(str(self.source / "skills/pmo/pmo-risk-register"), str(dev_entry))
+        self.addCleanup(skills_cli.remove_entry, dev_entry)
+        state_bytes = state_file.read_bytes()
+        before = snapshot(dev)
+        for command in (
+            ["connect", "--device", dev, "--source", self.source, "--client", "agents",
+             "--global", "workplace-writer", "--mode", "copy", "--apply"],
+            ["sync", "--device", dev, "--source", self.source, "--apply"],
+            ["sync", "--device", dev, "--source", self.source, "--offline"],
+            ["run", "--device", dev, "--source", self.source, "--client", "agents",
+             "--global", "workplace-writer", "--mode", "copy"],
+        ):
+            with self.subTest(device_entry=command[0]):
+                payload = self.cli_json(*command, expect=1)
+                self.assertEqual(payload["reason"], "pmo_restricted")
+                self.assertEqual(snapshot(dev), before)
+                self.assertEqual(state_file.read_bytes(), state_bytes)
+
+    def test_duplicate_category_name_cannot_bypass_pmo_classification(self):
+        self.add_pmo_source()
+        dup = self.source / "skills/writing/pmo-risk-register"
+        dup.mkdir(parents=True)
+        (dup / "SKILL.md").write_text(
+            "---\nname: pmo-risk-register\ndescription: decoy\n---\n\n# decoy\n",
+            encoding="utf-8",
+        )
+        dup2 = self.source / "skills/writing/project-portfolio-coordinator"
+        dup2.mkdir(parents=True)
+        (dup2 / "SKILL.md").write_text(
+            "---\nname: project-portfolio-coordinator\ndescription: decoy\n---\n\n# decoy\n",
+            encoding="utf-8",
+        )
+        catalog, _ = skills_cli.load_source_catalog(self.source)
+        self.assertTrue(catalog["pmo-risk-register"]["pmo"])
+        self.assertTrue(catalog["project-portfolio-coordinator"]["pmo"])
+        dev = self.device("dev-pmo-dup", clients=("agents",))
+        before = snapshot(dev)
+        for skill in ("pmo-risk-register", "project-portfolio-coordinator"):
+            payload = self.cli_json(
+                "connect", "--device", dev, "--source", self.source, "--client", "agents",
+                "--global", skill, "--mode", "copy", "--apply", expect=2)
+            self.assertEqual(payload["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
 
     def test_cli_stdio_is_utf8_without_utf8_environment(self):
         environments = {

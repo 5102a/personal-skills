@@ -107,7 +107,7 @@ def is_pmo_skill(name):
 
 def is_pmo_source_path(path):
     """A source location (catalog entry, marker or link target) in the PMO group or a reserved name."""
-    parts = str(path).replace("\\", "/").lower().split("/")
+    parts = [p for p in str(path).replace("\\", "/").lower().split("/") if p]
     if parts and parts[-1] in PMO_SKILL_NAMES:
         return True
     if "skills" in parts:
@@ -163,6 +163,21 @@ def pmo_violations(targets, state, catalog=None, device=None):
             or (device is not None and entry_is_pmo(Path(device) / rel))
         ):
             found.add(rel)
+    if device is not None:
+        # Unregistered entries under any target scope directory still count:
+        # a PMO skill on the device refuses the whole request, even when
+        # state.json has never recorded it.
+        root = Path(device)
+        for scope in ("clients", "roles", "projects"):
+            scope_root = root / scope
+            if not scope_root.is_dir():
+                continue
+            for skills_dir in sorted(scope_root.glob("*/skills")):
+                if not skills_dir.is_dir():
+                    continue
+                for entry in iter_entries(skills_dir):
+                    if entry_is_pmo(entry):
+                        found.add(f"{scope}/{skills_dir.parent.name}/skills/{entry.name}")
     return sorted(found)
 
 
@@ -192,19 +207,38 @@ def guard_pmo_actions(actions, device):
 
 
 def ensure_targets_inside_device(device, targets):
-    """Scope directories may not lead outside the device root through a link."""
-    root = physical_path(device)
+    """Scope directories and their existing ancestors may not leave the device root through a link."""
+    device_path = Path(device)
+    root = physical_path(device_path)
     for key in targets:
-        path = Path(device) / key
-        if is_link(path) or path.exists():
-            physical = physical_path(path)
-            if physical != root and not physical.startswith(root + os.sep):
-                raise CliError(
-                    f"target directory leads outside the device root: {path} -> {physical}",
-                    code=1,
-                    reason="target_outside_device",
-                    details={"target": key, "physical": physical},
-                )
+        path = device_path / key
+        # realpath resolves every existing ancestor link, so an escape is caught
+        # even when the leaf directory does not exist yet.
+        physical = physical_path(path)
+        if physical != root and not physical.startswith(root + os.sep):
+            raise CliError(
+                f"target directory leads outside the device root: {path} -> {physical}",
+                code=1,
+                reason="target_outside_device",
+                details={"target": key, "physical": physical},
+            )
+        ancestor = path.parent
+        while True:
+            if is_link(ancestor) or ancestor.exists():
+                ancestor_physical = physical_path(ancestor)
+                if ancestor_physical != root and not ancestor_physical.startswith(root + os.sep):
+                    raise CliError(
+                        f"target directory leads outside the device root: {ancestor} -> {ancestor_physical}",
+                        code=1,
+                        reason="target_outside_device",
+                        details={"target": key, "physical": ancestor_physical},
+                    )
+            if norm_path(ancestor) == norm_path(device_path):
+                break
+            parent = ancestor.parent
+            if parent == ancestor:
+                break
+            ancestor = parent
 
 
 def same_path(left, right):
@@ -487,6 +521,11 @@ def load_source_catalog(source_root):
         except (OSError, UnicodeError, ValueError) as exc:
             problems.append(f"{name}: {exc}")
             continue
+        entry_pmo = is_pmo_source(name, skill_dir.relative_to(source_root).as_posix())
+        if name in entries and (entries[name].get("pmo") or entry_pmo):
+            # A same-named directory in another category must never strip the
+            # PMO restriction from a reserved name or a skills/pmo/ entry.
+            entry_pmo = True
         entries[name] = {
             "name": name,
             "source": skill_dir.relative_to(source_root).as_posix(),
@@ -494,7 +533,7 @@ def load_source_catalog(source_root):
             "version": version,
             "explicit_only": meta["explicit_only"],
             "description": meta["description"],
-            "pmo": is_pmo_source(name, skill_dir.relative_to(source_root).as_posix()),
+            "pmo": entry_pmo,
         }
     return entries, problems
 
@@ -1088,8 +1127,8 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
                 details={"role": role},
             )
     pmo_requests = [
-        skill for skill in global_skills + project_skills + [replacement]
-        if catalog.get(skill, {}).get("pmo")
+        skill for skill in global_skills + project_skills + [retire_skill, replacement]
+        if skill and catalog.get(skill, {}).get("pmo")
     ]
     if pmo_requests:
         raise CliError(
@@ -1653,7 +1692,13 @@ def execute_sync(device_arg, source_arg, args, apply, correlation_id=None):
     resume = bool(getattr(args, "resume", False))
 
     state = load_state(device, required=True)
-    ensure_no_pmo(state.get("assignments", {}).get("targets", {}), state, None, device)
+    catalog = None
+    if offline:
+        try:
+            catalog, _problems = load_source_catalog(source)
+        except CliError:
+            catalog = None
+    ensure_no_pmo(state.get("assignments", {}).get("targets", {}), state, catalog, device)
     if offline:
         conflicts = []
         skills_map = {}
