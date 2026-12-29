@@ -25,7 +25,7 @@ description: 创建、审查或改造可跨项目复用的 Agent Skill。执行�
 3. Read [the design rules](references/design-rules.md) for the decisions at hand. When reviewing instructions, use the [instruction audit](references/design-rules.md#instruction-audit) to test what each proposed cut changes. Start with a single skill and add references, scripts, or templates when the workflow needs them.
 4. For a new directory, run `python -B scripts/scaffold_skill.py --help` for the command syntax. The scaffold creates a draft `SKILL.md`. The scripts require Python 3.10+ and PyYAML. Install the [pinned dependency](requirements.txt) in the Python environment used to run them.
 5. Complete the draft, remove its marker, and run `python -B scripts/validate_skill.py <skill-dir>`. Then run the relevant acceptance examples, using an isolated environment for mutating actions.
-6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.
+6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately, and follow [the output format](references/output-format.md) for the reply sections.
 
 ## Design Contract
 

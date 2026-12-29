@@ -1,6 +1,6 @@
 ---
 name: worktree-change-classifier
-description: 大型脏工作区只读分桶，核对提交范围、他人改动、排除和待审路径。
+description: 大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。
 ---
 
 # 工作树改动分类

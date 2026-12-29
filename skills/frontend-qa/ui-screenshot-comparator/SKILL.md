@@ -1,6 +1,6 @@
 ---
 name: ui-screenshot-comparator
-description: 同状态 Web 或 Figma-Web 双截图样式验收，单图缺证则停。排除自然图。
+description: 同状态 Web 或 Figma-Web 双截图样式验收；非自然图。
 ---
 
 # 界面截图比对

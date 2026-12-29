@@ -1,6 +1,6 @@
 ---
 name: web-performance-optimizer
-description: 定位和复测 Web 加载、LCP、INP、交互和包体积等性能问题。排除单纯文案改写。
+description: 定位复测 Web 加载、LCP、INP、交互和包体积等性能问题；非单纯文案改写。
 ---
 
 # 网页性能优化
