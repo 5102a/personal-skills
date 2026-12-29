@@ -1203,6 +1203,178 @@ class SkillsCliTest(unittest.TestCase):
         self.assertFalse(entry.exists() or os.path.lexists(str(entry)))
         self.assertTrue(source_dir.is_dir())
 
+    def add_pmo_source(self):
+        """Synthetic source: two PMO-only skills (by name and by group) next to one shared skill."""
+        self.add_skills("workplace-writer")
+        for group, name in (
+            ("engineering", "project-portfolio-coordinator"),
+            ("pmo", "pmo-risk-register"),
+        ):
+            skill_dir = self.source / "skills" / group / name
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            (skill_dir / "SKILL.md").write_text(
+                f"---\nname: {name}\ndescription: Synthetic PMO skill {name}\n---\n\n# {name}\n",
+                encoding="utf-8",
+            )
+        return self.source
+
+    def assert_refused_without_writes(self, before, dev, *args, code, reason):
+        payload = self.cli_json(*args, expect=code)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["reason"], reason, payload)
+        self.assertEqual(snapshot(dev), before)
+
+    def test_pmo_role_and_pmo_skills_are_refused_before_any_write(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo", clients=("agents",), projects=("alpha",))
+        before = snapshot(dev)
+        base = ["connect", "--device", dev, "--source", self.source, "--client", "agents"]
+        self.assert_refused_without_writes(
+            before, dev, *base, "--role", "pmo", code=2, reason="invalid_role")
+        for extra in (
+            ["--global", "project-portfolio-coordinator"],
+            ["--global", "workplace-writer", "--global", "project-portfolio-coordinator"],
+            ["--global", "pmo-risk-register"],
+            ["--project", "alpha", "--project-skill", "pmo-risk-register"],
+            ["--global", "requirements-clarifier", "--retire-skill", "workplace-writer",
+             "--replacement", "project-portfolio-coordinator"],
+        ):
+            with self.subTest(extra=extra):
+                self.assert_refused_without_writes(
+                    before, dev, *(base + extra + ["--mode", "copy", "--apply"]),
+                    code=2, reason="pmo_restricted")
+        self.assert_refused_without_writes(
+            before, dev, *(base + ["--global", "project-portfolio-coordinator"]),
+            code=2, reason="pmo_restricted")
+        run = self.cli_json(
+            "run", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "project-portfolio-coordinator", "--mode", "copy", expect=2)
+        self.assertEqual(run["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+
+        # Shared skills keep working; PMO entries never appear as actions.
+        applied = self.cli_json(
+            *(base + ["--global", "workplace-writer", "--mode", "copy", "--apply"]), expect=0)
+        self.assertEqual(
+            [a["skill"] for a in applied["actions"] if a["action"] == "install"],
+            ["workplace-writer"])
+        self.assertTrue((dev / "clients/agents/skills/workplace-writer/SKILL.md").is_file())
+        for scope in ("clients", "roles", "projects"):
+            self.assertFalse(list((dev / scope).rglob("project-portfolio-coordinator")))
+            self.assertFalse(list((dev / scope).rglob("pmo-risk-register")))
+
+    def test_old_state_naming_pmo_skill_fails_closed_for_sync_run_and_load(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-old", clients=("agents",), projects=("alpha",))
+        connect = [
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply",
+        ]
+        self.cli_json(*connect, expect=0)
+        state_file = dev / ".skills-cli/state.json"
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        pmo_rel = "roles/pmo/skills/project-portfolio-coordinator"
+        state["assignments"]["targets"]["roles/pmo/skills"] = {
+            "scope": "role", "name": "pmo",
+            "skills": ["project-portfolio-coordinator", "pmo-risk-register"],
+        }
+        state["installed"][pmo_rel] = {
+            "skill": "project-portfolio-coordinator", "mode": "symlink",
+            "source": str(self.source / "skills/engineering/project-portfolio-coordinator"),
+            "version": "0" * 64,
+        }
+        state_file.write_text(json.dumps(state), encoding="utf-8")
+        pmo_entry = dev / pmo_rel
+        pmo_entry.parent.mkdir(parents=True)
+        os.symlink(
+            str(self.source / "skills/engineering/project-portfolio-coordinator"),
+            str(pmo_entry), target_is_directory=True)
+        self.addCleanup(skills_cli.remove_entry, pmo_entry)
+        # A pending update for the shared skill must not be applied either.
+        self.append(
+            self.source / "skills/writing/workplace-writer/SKILL.md", "\nupdated body\n")
+        before = snapshot(dev)
+        for command in (
+            ["sync", "--device", dev, "--source", self.source, "--apply"],
+            ["sync", "--device", dev, "--source", self.source],
+            ["sync", "--device", dev, "--source", self.source, "--apply", "--resume"],
+            ["run", "--device", dev, "--source", self.source, "--client", "agents",
+             "--global", "workplace-writer", "--mode", "copy"],
+            ["connect", "--device", dev, "--source", self.source, "--client", "agents",
+             "--global", "workplace-writer", "--mode", "copy"],
+        ):
+            with self.subTest(command=command[0], flags=command[3:]):
+                self.assert_refused_without_writes(
+                    before, dev, *command, code=1, reason="pmo_restricted")
+        self.assertEqual(
+            json.loads(state_file.read_text(encoding="utf-8")), state)
+        self.assertFalse(list(dev.rglob(".skills-cli-backup-*")))
+        self.assertFalse((dev / ".skills-cli/staging").exists())
+
+        load = ["load", "--device", dev, "--source", self.source, "--client", "agents"]
+        blocked = self.cli_json(*load, "--skill", "project-portfolio-coordinator", expect=3)
+        self.assertEqual(blocked["reason"], "pmo_restricted")
+        self.assertEqual(blocked["state"], "blocked")
+        listing = self.cli_json(*load, "--role", "pmo", expect=1)
+        self.assertEqual(listing["state"], "conflict")
+        self.assertEqual(
+            [(row["name"], row["state"]) for row in listing["visible"]],
+            [("project-portfolio-coordinator", "restricted"), ("workplace-writer", "effective")])
+        self.assertEqual(snapshot(dev), before)
+
+    def test_pmo_entry_on_device_is_blocked_for_load_and_session_snapshot(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-load", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=0)
+        entry = dev / "clients/agents/skills/pmo-risk-register"
+        os.symlink(str(self.source / "skills/pmo/pmo-risk-register"), str(entry))
+        self.addCleanup(skills_cli.remove_entry, entry)
+        before = snapshot(dev)
+        load = ["load", "--device", dev, "--source", self.source, "--client", "agents"]
+        blocked = self.cli_json(*load, "--skill", "pmo-risk-register", "--explicit", expect=3)
+        self.assertEqual(blocked["reason"], "pmo_restricted")
+        opened = self.cli_json(*load, "--open-session", "s1", expect=1)
+        self.assertEqual(opened["session_opened"], True)
+        self.assertEqual(
+            sorted(row["state"] for row in opened["visible"]), ["effective", "restricted"])
+        session = json.loads(
+            (dev / ".skills-cli/state.json").read_text(encoding="utf-8"))["sessions"]["s1"]
+        self.assertEqual(list(session["skills"]), ["workplace-writer"])
+        self.assertEqual(
+            [(row["name"], row["state"]) for row in opened["visible"] if row["state"] != "effective"],
+            [("pmo-risk-register", "restricted")])
+        after_without_state = {k: v for k, v in snapshot(dev).items() if ".skills-cli" not in k}
+        self.assertEqual(
+            {k: v for k, v in before.items() if ".skills-cli" not in k}, after_without_state)
+        self.assertTrue(entry.is_symlink())
+
+    def test_symlink_status_uses_physical_source_path_on_alias_prefix(self):
+        # /var -> /private/var on macOS: an unresolved prefix must not look foreign.
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-alias", clients=("agents",))
+        source_dir = self.source / CATALOG["workplace-writer"]["source"]
+        real_tmp = self.tmp.resolve()
+        aliased = Path(os.path.abspath(str(self.tmp)))  # spelling given by tempfile
+        entry = dev / "clients/agents/skills/workplace-writer"
+        os.symlink(str(source_dir), str(entry), target_is_directory=True)
+        self.addCleanup(skills_cli.remove_entry, entry)
+        foreign = self.tmp / "foreign"
+        shutil.copytree(source_dir, foreign)
+        version = SKILL_VERSION(source_dir)[1]
+        for label, abs_path in (("resolved", str(real_tmp / source_dir.relative_to(self.tmp))),
+                                ("unresolved", str(aliased / source_dir.relative_to(self.tmp)))):
+            with self.subTest(label=label):
+                status_name, info = skills_cli.entry_status(
+                    dev, entry, "clients/agents/skills/workplace-writer", "workplace-writer",
+                    {"abs": abs_path, "version": version}, None)
+                self.assertEqual(status_name, "symlink_current", info)
+        status_name, info = skills_cli.entry_status(
+            dev, entry, "clients/agents/skills/workplace-writer", "workplace-writer",
+            {"abs": str(foreign), "version": version}, None)
+        self.assertEqual(status_name, "foreign_source", info)
+
     def test_cli_stdio_is_utf8_without_utf8_environment(self):
         environments = {
             "cleared": child_env(),

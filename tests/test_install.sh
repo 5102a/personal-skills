@@ -552,6 +552,111 @@ exec \"$real_rm\" \"\$@\""
   [[ -L "$h2/home/.codex/skills/$clarifier" ]] || fail "fake rm failure removed codex link"
 }
 
+# PMO-only skills (skills/pmo/* and project-portfolio-coordinator) never reach a
+# client: bulk selectors skip them, naming one fails before any write, and the
+# Orca refusal stays in force. Uses a synthetic checkout so the real tree is untouched.
+run_pmo_isolation_suite() (
+  local fixture="$test_home/pmo" repo_copy="$test_home/pmo-repo"
+  local pmo_name=project-portfolio-coordinator pmo_group_skill=pmo-risk-register
+  local out err rc args
+  export HOME="$fixture/home" TMPDIR="$fixture/tmp"
+  unset BASH_ENV
+  for key in "${!ORCA_@}"; do unset "$key"; done
+  mkdir -p "$HOME" "$TMPDIR" "$repo_copy/scripts" \
+    "$repo_copy/skills/engineering/$pmo_name" "$repo_copy/skills/pmo/$pmo_group_skill"
+  cp -- "$repo/scripts/install.sh" "$repo_copy/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$repo_copy/scripts/skill-names.tsv"
+  cp -R -- "$repo/skills/writing" "$repo_copy/skills/writing"
+  cp -R -- "$repo/skills/engineering/engineering-controls-auditor" "$repo_copy/skills/engineering/engineering-controls-auditor"
+  printf -- '---\nname: %s\ndescription: Synthetic PMO skill\n---\n# %s\n' \
+    "$pmo_name" "$pmo_name" > "$repo_copy/skills/engineering/$pmo_name/SKILL.md"
+  printf -- '---\nname: %s\ndescription: Synthetic PMO group skill\n---\n# %s\n' \
+    "$pmo_group_skill" "$pmo_group_skill" > "$repo_copy/skills/pmo/$pmo_group_skill/SKILL.md"
+  local install="$repo_copy/scripts/install.sh"
+  local agents="$HOME/.agents/skills" codex="$HOME/.codex/skills"
+  pmo_install() {
+    rc=0
+    out="$(bash "$install" "$@" 2>"$fixture/err.txt")" || rc=$?
+    err="$(<"$fixture/err.txt")"
+  }
+  pmo_absent() {
+    local root
+    for root in "$agents" "$codex"; do
+      [[ ! -e "$root/$pmo_name" && ! -L "$root/$pmo_name"
+         && ! -e "$root/$pmo_group_skill" && ! -L "$root/$pmo_group_skill" ]] \
+        || fail "PMO skill reached $root"
+    done
+    [[ -z "$(find "$HOME" \( -name '.skill-copy.*' -o -name '.skill-backup.*' \) -print)" ]] \
+      || fail "PMO refusal left staging"
+  }
+
+  pmo_install --list
+  [[ "$rc" -eq 0 && "$out" == *"engineering/$pmo_name"$'\n'* && "$out" == *"pmo/$pmo_group_skill"* ]] \
+    || fail "--list no longer reports PMO skills"
+  [[ ! -e "$HOME/.agents" ]] || fail "--list created a client"
+
+  # Bulk previews and installs skip PMO skills in every mode.
+  # <preview args>|<shared skill that must still be planned>
+  for args in \
+    "--dry-run --target agents --all --legacy-global|workplace-writer" \
+    "--dry-run|workplace-writer" \
+    "--dry-run --targets agents,codex --category engineering --legacy-global|engineering-controls-auditor"; do
+    pmo_install ${args%%|*}
+    [[ "$rc" -eq 0 ]] || fail "bulk preview failed: [$args] $err"
+    [[ "$out" == *"${args##*|}"* ]] || fail "bulk preview dropped shared skills: [$args]"
+    [[ "$out" != *"$pmo_name"* && "$out" != *"$pmo_group_skill"* ]] || fail "bulk preview planned a PMO skill: [$args]"
+    [[ "$err" == *"[pmo] Excluded from bulk selection: engineering/$pmo_name"* ]] || fail "bulk preview missing [pmo] exclusion: [$args]"
+    [[ ! -e "$HOME/.agents" && ! -e "$HOME/.codex" ]] || fail "bulk preview wrote a client: [$args]"
+  done
+  for args in \
+    "--target agents --all --legacy-global --mode copy" \
+    "--target codex --category engineering --legacy-global --mode copy"; do
+    pmo_install ${args}
+    [[ "$rc" -eq 0 ]] || fail "bulk install failed: [$args] $err"
+    [[ "$err" == *"[pmo] Excluded"* ]] || fail "bulk install missing [pmo] exclusion: [$args]"
+    pmo_absent
+  done
+  [[ -f "$agents/workplace-writer/$marker" && -f "$agents/engineering-controls-auditor/$marker" ]] \
+    || fail "--all did not install non-PMO skills"
+  [[ ! -e "$codex/workplace-writer" && -f "$codex/engineering-controls-auditor/$marker" ]] \
+    || fail "--category engineering scope changed"
+  pmo_install --dry-run --uninstall --target agents --all --legacy-global
+  [[ "$rc" -eq 0 && "$out" == *"Would remove managed copy"*workplace-writer* ]] \
+    || fail "uninstall preview dropped shared skills: $out"
+  [[ "$out" != *"$pmo_name"* && "$err" == *"[pmo] Excluded"* ]] || fail "uninstall preview planned a PMO skill"
+  [[ -f "$agents/workplace-writer/$marker" ]] || fail "uninstall preview wrote"
+
+  # Explicit names, aliases and mixed selections fail before the first write.
+  for args in \
+    "--target agents $pmo_name" \
+    "--target agents engineering/$pmo_name" \
+    "--target agents $pmo_group_skill" \
+    "--strict --target agents $pmo_name" \
+    "--dry-run --target agents $pmo_name" \
+    "--target agents --uninstall $pmo_name" \
+    "--targets codex workplace-writer $pmo_name" \
+    "--mode copy --targets codex workplace-writer engineering/$pmo_name"; do
+    pmo_install ${args}
+    [[ "$rc" -eq 1 ]] || fail "PMO request accepted: [$args] rc=$rc"
+    [[ "$err" == *"[pmo]"* ]] || fail "PMO refusal missing [pmo] diagnostic: [$args]"
+    [[ ! -e "$codex/workplace-writer" ]] || fail "mixed selection wrote a shared skill: [$args]"
+    pmo_absent
+  done
+  pmo_install --target agents --category pmo --legacy-global
+  [[ "$rc" -eq 1 && "$err" == *"[pmo] The pmo group is PMO-only"* ]] || fail "pmo group accepted"
+  pmo_absent
+  [[ -f "$agents/workplace-writer/$marker" ]] || fail "refusals changed installed shared skills"
+
+  # Bulk uninstall keeps the same exclusion; the Orca refusal still applies.
+  pmo_install --target agents --uninstall --all --legacy-global
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded"* ]] || fail "bulk uninstall did not exclude PMO skills"
+  [[ ! -e "$agents/workplace-writer" ]] || fail "bulk uninstall kept a managed skill"
+  pmo_absent
+  ORCA_SESSION_ID=fixture pmo_install --target agents --all --legacy-global
+  [[ "$rc" -eq 1 && "$err" == *"Orca context detected"* ]] || fail "Orca refusal weakened"
+  [[ -z "$(ls -A "$agents")" ]] || fail "refused Orca request wrote a skill"
+)
+
 # Leftover staging directories of any transaction state.
 staging_leftovers() {
   find "$1" \( -name '.skill-copy.*' -o -name '.skill-backup.*' \) -print 2>/dev/null || true
@@ -666,6 +771,7 @@ exec \"$real_mktemp\" \"\$@\""
 }
 
 run_isolation_suite
+run_pmo_isolation_suite
 if probe_native_symlinks; then
   run_redirect_suite
   run_symlink_suite
