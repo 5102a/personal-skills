@@ -245,7 +245,12 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
     docs: dict[str, str] = {"SKILL.md": text}
     # Walk without following symlinks: a symlinked entry is never a legitimate
     # regular file of the measured tree and must not be silently skipped.
-    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+    walk_errors: list[str] = []
+
+    def onerror(exc: OSError) -> None:
+        walk_errors.append(f"{getattr(exc, 'filename', '')}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False, onerror=onerror):
         dirnames.sort()
         base = Path(dirpath)
         for filename in sorted(filenames):
@@ -311,6 +316,7 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
         "unreferenced_references": unreferenced_refs,
         "on_demand_total": on_demand_total,
         "directory_tokens": directory_tokens,
+        "walk_errors": walk_errors,
     }
 
 
@@ -370,14 +376,34 @@ def build_report(
             raise BudgetError(f"missing encoder for {encoding}")
     repo = repo.resolve()
     skills_root = repo / "skills"
-    if not skills_root.is_dir():
+    # Symlinked entries are never measured and never followed; baseline_changes
+    # reports them as drift. An empty measurable list caused by symlinks stays
+    # empty instead of failing with exit code 2.
+    symlinked_root = skills_root.is_symlink()
+    if not symlinked_root and not skills_root.is_dir():
         raise BudgetError(f"skills directory not found: {skills_root}")
-    # Symlinked skill entries are never measured; baseline_changes reports them as drift.
-    skill_files = sorted(
-        path for path in skills_root.glob("*/*/SKILL.md")
-        if not (path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink())
-    )
-    if not skill_files:
+    skill_files: list[Path] = []
+    symlink_skipped = symlinked_root
+    if not symlinked_root:
+        for category in sorted(skills_root.iterdir()):
+            if category.is_symlink():
+                symlink_skipped = True
+                continue
+            if not category.is_dir():
+                continue
+            for skill_dir in sorted(category.iterdir()):
+                if skill_dir.is_symlink():
+                    symlink_skipped = True
+                    continue
+                if not skill_dir.is_dir():
+                    continue
+                entry = skill_dir / "SKILL.md"
+                if entry.is_symlink():
+                    symlink_skipped = True
+                    continue
+                if entry.is_file():
+                    skill_files.append(entry)
+    if not skill_files and not symlink_skipped:
         raise BudgetError(f"no skills found under {skills_root} (expected skills/*/*/SKILL.md)")
 
     resource_links = load_link_validator().resource_links
@@ -416,8 +442,11 @@ def build_report(
 
     max_static: dict[str, dict[str, object]] = {}
     for encoding in ENCODINGS:
-        best = max(skills, key=lambda skill: (skill["on_demand_total"][encoding], skill["name"]))
-        max_static[encoding] = {"skill": best["name"], "tokens": best["on_demand_total"][encoding]}
+        if skills:
+            best = max(skills, key=lambda skill: (skill["on_demand_total"][encoding], skill["name"]))
+            max_static[encoding] = {"skill": best["name"], "tokens": best["on_demand_total"][encoding]}
+        else:
+            max_static[encoding] = {"skill": None, "tokens": 0}
 
     limit = RESIDENT_DESCRIPTION_LIMIT if max_resident is None else max_resident
     limit_source = "default" if max_resident is None else "override:--max-resident"
@@ -567,16 +596,25 @@ def has_symlinked_component(repo: Path, path: str) -> bool:
     return False
 
 
-def symlinked_entries(skill_dir: Path) -> list[str]:
-    """Relative names of every symlinked entry under the skill directory, root included."""
-    found = ["."] if skill_dir.is_symlink() else []
-    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+def audit_skill_tree(skill_dir: Path) -> tuple[list[str], list[str]]:
+    """Symlinked entries and traversal errors under the skill directory, root included.
+
+    Traversal errors (unreadable subdirectories) make the tree unverifiable, so
+    they are recorded instead of being silently skipped by ``os.walk``.
+    """
+    symlinks = ["."] if skill_dir.is_symlink() else []
+    errors: list[str] = []
+
+    def onerror(exc: OSError) -> None:
+        errors.append(f"{getattr(exc, 'filename', '')}: {exc}")
+
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False, onerror=onerror):
         base = Path(dirpath)
         for name in sorted(dirnames) + sorted(filenames):
             candidate = base / name
             if candidate.is_symlink():
-                found.append(candidate.relative_to(skill_dir).as_posix())
-    return found
+                symlinks.append(candidate.relative_to(skill_dir).as_posix())
+    return symlinks, errors
 
 
 def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
@@ -590,7 +628,8 @@ def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
     if actual is None:
         # Absent must be proven: no directory entry of any kind, dangling symlinks included.
         return os.path.lexists(skill_dir)
-    if symlinked_entries(skill_dir):
+    symlinks, traversal_errors = audit_skill_tree(skill_dir)
+    if symlinks or traversal_errors or actual.get("walk_errors"):
         return True
     if actual["documents_sha256"] != item["documents_sha256"]:
         return True
@@ -610,15 +649,22 @@ def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
 
 
 def symlinked_skill_entries(repo: Path) -> list[str]:
-    """Registered-style paths of every symlinked entry directly under skills/<category>/."""
+    """Paths of every symlinked entry at or under skills/, without following any of them."""
     skills_root = repo / "skills"
+    if skills_root.is_symlink():
+        return ["skills"]
     if not skills_root.is_dir():
         return []
     found: list[str] = []
-    for candidate in sorted(skills_root.glob("*/*")):
-        if (candidate.is_symlink() or candidate.parent.is_symlink()
-                or (candidate / "SKILL.md").is_symlink()):
-            found.append(candidate.relative_to(repo).as_posix())
+    for category in sorted(skills_root.iterdir()):
+        if category.is_symlink():
+            found.append(category.relative_to(repo).as_posix())
+            continue
+        if not category.is_dir():
+            continue
+        for candidate in sorted(category.iterdir()):
+            if candidate.is_symlink() or (candidate / "SKILL.md").is_symlink():
+                found.append(candidate.relative_to(repo).as_posix())
     return found
 
 

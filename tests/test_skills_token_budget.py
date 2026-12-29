@@ -542,6 +542,67 @@ class TokenBudgetTest(unittest.TestCase):
             with self.subTest(key=key):
                 self.check_new_path(repo, {**baseline, "new_path_transitions": {key: item}}, 2)
 
+    def run_new_path_check(self, repo, baseline):
+        write_text(repo / "tests/token-baseline.json", json.dumps(baseline))
+        code, out, err = self.run_main(["--repo", repo, "--json", "--check"])
+        return code, (json.loads(out) if out else None), err
+
+    def test_new_path_transition_rejects_unlistable_subdirectories(self):
+        repo, files, _item, baseline = self.new_path_case(root="unlistable")
+        self.write_new_path(repo, files)
+        hidden = repo / NEW_PATH_KEY / "hidden"
+        hidden.mkdir()
+        os.symlink("missing.md", hidden / "dangling.md")
+        self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+        try:
+            hidden.chmod(0o100)
+            self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+            hidden.chmod(0o700)
+            self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+        finally:
+            hidden.chmod(0o700)
+        shutil.rmtree(hidden)
+        self.assertEqual(self.run_new_path_check(repo, baseline)[0], 0)
+
+    def test_new_path_transition_rejects_symlinked_categories(self):
+        for state in ("absent", "target"):
+            for count in (1, 2):
+                with self.subTest(state=state, count=count):
+                    repo, files, _item, baseline = self.new_path_case(
+                        root=f"category_{state}_{count}")
+                    if state == "target":
+                        self.write_new_path(repo, files)
+                    if count == 2:
+                        write_text(repo / "skills/engineering/extra/SKILL.md",
+                                   skill_text("extra", "Extra description text"))
+                    moved = []
+                    for category in sorted((repo / "skills").iterdir()):
+                        real = repo / f"{category.name}-real"
+                        category.rename(real)
+                        os.symlink(f"../{real.name}", category)
+                        moved.append((category, real))
+                    code, report, err = self.run_new_path_check(repo, baseline)
+                    self.assertEqual(code, 1, err)
+                    self.assertEqual(report["skills"], [])
+                    self.assertFalse(report["evaluation"]["check_passed"])
+                    for link, real in moved:
+                        link.unlink()
+                        real.rename(link)
+
+    def test_new_path_transition_rejects_symlinked_skills_root(self):
+        repo, _files, _item, baseline = self.new_path_case(root="skills_root_symlink")
+        real = repo / "skills-real"
+        (repo / "skills").rename(real)
+        os.symlink("skills-real", repo / "skills")
+        try:
+            code, report, err = self.run_new_path_check(repo, baseline)
+            self.assertEqual(code, 1, err)
+            self.assertEqual(report["skills"], [])
+            self.assertFalse(report["evaluation"]["check_passed"])
+        finally:
+            (repo / "skills").unlink()
+            real.rename(repo / "skills")
+
     def test_new_path_transition_is_optional_and_keeps_transitions_strict(self):
         repo, _files, _item, baseline = self.new_path_case()
         self.check_new_path(repo, {k: v for k, v in baseline.items() if k != "new_path_transitions"}, 0)

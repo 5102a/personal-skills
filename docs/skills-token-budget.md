@@ -98,7 +98,8 @@ python -I -B scripts/skills_token_budget.py --check
 
 - 缺席态必须**确证**该路径名下没有任何目录项（用 `os.path.lexists` 判定，悬空软链同样算存在）；登记路径本身是悬空软链、指向目录的软链或指向文件的软链，一律不是合法 absent，也不是合法 target，退出 `1`。
 - 目标态扫描技能目录时用不跟随软链的遍历（`os.walk(..., followlinks=False)`）；技能根目录本身是软链、目录内存在悬空软链、目录软链，或用指向同文本的软链替换任意文件/资产，均判定为不合规第三态，退出 `1`。
-- `skills/<category>/<skill>` 或其 `SKILL.md` 为软链时，该条目不参与计量，并在 `--check` 下作为基线差异报出，退出 `1`。
+- 两处遍历都带显式 `onerror` 回调：遇到不可列举的子目录（例如 `chmod 0100`）时记录遍历错误而不是静默跳过，该技能树视为**不可核验第三态**，退出 `1`；`skills[]` 的 `walk_errors` 字段如实列出这些错误。
+- `skills` 顶层目录、`skills/<category>`、`skills/<category>/<skill>` 或其 `SKILL.md` 为软链时，枚举阶段即跳过且**不跟随**，该条目不进入 JSON `skills` 清单；因软链导致可计量清单为空时不再抛 `BudgetError`，而是保留空清单进入基线对比，在 `--check` 下稳定输出 JSON 并退出 `1`（真实空树、无软链时仍退出 `2`）。
 - 真缺席仍退出 `0`；全部为常规文件且精确匹配 target 仍退出 `0`；常规文件内容差异仍退出 `1`。
 
 **两态语义**：
@@ -120,7 +121,7 @@ python -I -B scripts/skills_token_budget.py --check
 
 - `methodology`：口径说明、计数规则、编码角色、离线缓存 pin 与诚实边界。
 - `encoder`：`library`、`version` 与每个编码的缓存文件 SHA-256/字节数。
-- `skills[]`：每项包含 `name`、`category`、`path`、`documents_sha256`（`SKILL.md` 与全部 references 的联合指纹）、`directory_sha256`（该技能目录全部文件的联合指纹）、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`。
+- `skills[]`：每项包含 `name`、`category`、`path`、`documents_sha256`（`SKILL.md` 与全部 references 的联合指纹）、`directory_sha256`（该技能目录全部文件的联合指纹）、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`、`walk_errors`（遍历该技能目录时记录的权限或 OS 错误，正常为空列表）。
 - `totals`：`skill_count`、`description_tokens`、`skill_md_tokens`、`references_files`、`references_tokens`、`on_demand_total`、`skill_md_plus_all_references`、`directory_tokens`、`unreferenced_reference_count` 等汇总。
 - `resident_description_total`：常驻 description 总量（按编码分键）。
 - `max_single_skill_static`：各编码下单 Skill 静态按需（`on_demand_total`）最大值及其 Skill 名。
