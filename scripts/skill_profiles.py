@@ -3,10 +3,13 @@
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import sys
 
 import yaml
 
@@ -33,8 +36,9 @@ if (ROOT / "skills/engineering/agent-dispatch-coordinator/SKILL.md").is_file():
     PROFILES["coordination"] += ("agent-dispatch-coordinator",)
 
 
-def catalog(root):
-    counts = Counter(name for group in PROFILES.values() for name in group)
+def catalog(root, profiles=None):
+    profiles = PROFILES if profiles is None else profiles
+    counts = Counter(name for group in profiles.values() for name in group)
     duplicates = sorted(name for name, count in counts.items() if count > 1)
     if duplicates:
         raise ValueError(f"duplicate profile assignments: {duplicates}")
@@ -51,7 +55,7 @@ def catalog(root):
         if not isinstance(description, str) or not description.strip():
             raise ValueError(f"invalid description in {file}")
         explicit = meta.get("disable-model-invocation", False)
-        if explicit is not (name in PROFILES["manual-git"]):
+        if explicit is not (name in profiles["manual-git"]):
             raise ValueError(f"{name}: disable-model-invocation must match manual-git membership")
         entries[name] = dict(source=file.parent.relative_to(root).as_posix(),
                              description_chars=len(description), explicit_only=explicit)
@@ -131,6 +135,245 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
                 installed=str(installed) if installed is not None else None, exact=exact)
 
 
+ROLE_PACK_SCHEMA_VERSION = "personal-skills.role-pack/v1"
+ROLE_PACK_SCHEMA = "contracts/role-packs/role-pack.v1.schema.json"
+ROLE_PACK_MAX_BYTES = 1024 * 1024
+HEX64 = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# Minimal role packs reference existing profiles only; a skill is never registered twice.
+ROLE_PACKS: dict[str, tuple[str, ...]] = {
+    "orca-coordinator": ("coordination",),
+    "pmo": ("governance",),
+    "executor": ("engineering", "manual-git"),
+}
+# Admitted only once its directory exists, and only by the PMO pack. While it is
+# absent the PMO manifest reports it as absent instead of listing a phantom entry.
+PMO_OPTIONAL_SKILL = ("project-portfolio-coordinator", "skills/engineering/project-portfolio-coordinator")
+ROLE_PACK_RESTRICTIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    "orca-coordinator": (
+        ("no-pmo-skills", "Must not include PMO skills: the governance profile or project-portfolio-coordinator."),
+        ("no-executor-skills", "Must not include executor skills: the engineering or manual-git profiles."),
+    ),
+    "pmo": (
+        ("read-only", "PMO uses the pack read-only: no install, sync, dispatch or worktree write is granted."),
+        ("no-executor-skills", "Must not include executor skills: the engineering or manual-git profiles."),
+    ),
+    "executor": (
+        ("no-pmo-skills", "Must not include PMO skills: the governance profile or project-portfolio-coordinator."),
+        ("no-coordination-skills", "Must not include coordination skills: the coordination profile."),
+    ),
+}
+ROLE_PACK_KEYS = frozenset({"schemaVersion", "role", "sourceCommit", "profiles", "skills",
+                            "optionalSkills", "manualRestrictions", "manifestSha256"})
+SKILL_KEYS = frozenset({"name", "path", "profile", "explicitOnly", "sha256", "entrySha256"})
+SKILL_FIELDS = ("path", "profile", "explicitOnly", "sha256", "entrySha256")
+OPTIONAL_KEYS = frozenset({"name", "path", "status"})
+RESTRICTION_KEYS = frozenset({"id", "text"})
+DIFF_CLASSES = ("added", "removed", "drifted", "duplicate_name", "unauthorized_resource", "missing_restriction")
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def catalog_for(root):
+    # Existing profiles stay untouched. The optional PMO skill joins governance
+    # only while no profile has registered it, so a later registration wins.
+    profiles = dict(PROFILES)
+    assigned = {name for group in profiles.values() for name in group}
+    if (root / PMO_OPTIONAL_SKILL[1] / "SKILL.md").is_file() and PMO_OPTIONAL_SKILL[0] not in assigned:
+        profiles["governance"] += (PMO_OPTIONAL_SKILL[0],)
+    return profiles
+
+
+def role_pack_names(role):
+    names = {name for group in ROLE_PACKS[role] for name in PROFILES[group]}
+    if role == "pmo":
+        names.add(PMO_OPTIONAL_SKILL[0])
+    return names
+
+
+def head_commit(root):
+    try:
+        return subprocess.check_output(["git", "--no-optional-locks", "rev-parse", "HEAD"], cwd=root,
+                                       stderr=subprocess.DEVNULL, timeout=15, text=True).strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def canonical_json(data):
+    return json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+
+
+def seal_role_pack(manifest):
+    body = {key: value for key, value in manifest.items() if key != "manifestSha256"}
+    return dict(body, manifestSha256=hashlib.sha256(canonical_json(body)).hexdigest())
+
+
+def compile_role_pack(repo, role, *, source_commit=None):
+    """Build the deterministic offline manifest for one role from a skill catalog."""
+    require(role in ROLE_PACKS, f"unknown role pack: {role}")
+    require(source_commit is None or (isinstance(source_commit, str) and COMMIT.fullmatch(source_commit)),
+            "source commit must be a 40 digit hex sha")
+    repo = Path(repo)
+    profiles = catalog_for(repo)
+    entries = catalog(repo, profiles)
+    # Only load the trusted implementation next to this script, never a client copy.
+    version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
+    skills = []
+    for group in ROLE_PACKS[role]:
+        for name in profiles[group]:
+            source = repo / entries[name]["source"]
+            with (source / "SKILL.md").open("rb") as stream:
+                entry_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
+            skills.append(dict(name=name, path=entries[name]["source"], profile=group,
+                               explicitOnly=entries[name]["explicit_only"],
+                               sha256=version(source)[1], entrySha256=entry_sha256))
+    commit = head_commit(repo) if source_commit is None else source_commit
+    return seal_role_pack(dict(
+        schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=list(ROLE_PACKS[role]),
+        skills=skills,
+        optionalSkills=[dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1],
+                             status="present" if PMO_OPTIONAL_SKILL[0] in entries else "absent")]
+        if role == "pmo" else [],
+        manualRestrictions=[dict(id=key, text=text) for key, text in ROLE_PACK_RESTRICTIONS[role]]))
+
+
+def role_pack_bytes(manifest):
+    return canonical_json(manifest) + b"\n"
+
+
+def validate_role_pack(data):
+    """Reject anything the v1 contract does not describe exactly; returns the validated manifest."""
+    require(isinstance(data, dict), "role pack must be a JSON object")
+    missing = sorted(ROLE_PACK_KEYS - data.keys())
+    unknown = sorted(data.keys() - ROLE_PACK_KEYS)
+    require(not missing and not unknown, f"invalid role pack: missing fields {missing}, unknown fields {unknown}")
+    require(data["schemaVersion"] == ROLE_PACK_SCHEMA_VERSION, "unsupported role pack schemaVersion")
+    role = data["role"]
+    require(role in ROLE_PACKS, f"unknown role pack: {role!r}")
+    commit = data["sourceCommit"]
+    require(commit is None or (isinstance(commit, str) and COMMIT.fullmatch(commit)),
+            "sourceCommit must be null or a 40 digit hex sha")
+    profiles = data["profiles"]
+    require(isinstance(profiles, list) and profiles and all(isinstance(p, str) and KEBAB.fullmatch(p) for p in profiles)
+            and len(set(profiles)) == len(profiles), "profiles must be unique profile names")
+    skills = data["skills"]
+    require(isinstance(skills, list), "skills must be a list")
+    for item in skills:
+        require(isinstance(item, dict) and item.keys() == SKILL_KEYS, f"invalid skill entry: {item!r}")
+        name, path = item["name"], item["path"]
+        require(isinstance(name, str) and len(name) <= 48 and KEBAB.fullmatch(name), f"invalid skill name: {name!r}")
+        require(isinstance(path, str) and re.fullmatch(r"skills/[a-z0-9]+(?:-[a-z0-9]+)*" + re.escape(f"/{name}"), path),
+                f"{name}: path must be skills/<category>/{name}")
+        require(isinstance(item["profile"], str) and KEBAB.fullmatch(item["profile"]), f"{name}: invalid profile")
+        require(type(item["explicitOnly"]) is bool, f"{name}: explicitOnly must be a boolean")
+        require(all(isinstance(item[key], str) and HEX64.fullmatch(item[key]) for key in ("sha256", "entrySha256")),
+                f"{name}: sha256 and entrySha256 must be 64 digit hex")
+    optional = data["optionalSkills"]
+    require(isinstance(optional, list), "optionalSkills must be a list")
+    for item in optional:
+        require(isinstance(item, dict) and item.keys() == OPTIONAL_KEYS, f"invalid optional skill entry: {item!r}")
+        require(item == dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1], status=item.get("status"))
+                and item["status"] in ("present", "absent"), "invalid optionalSkills entry")
+    require(len(optional) == (1 if role == "pmo" else 0), f"{role}: optionalSkills must list only the PMO optional skill")
+    restrictions = data["manualRestrictions"]
+    require(isinstance(restrictions, list), "manualRestrictions must be a list")
+    for item in restrictions:
+        require(isinstance(item, dict) and item.keys() == RESTRICTION_KEYS, f"invalid manual restriction: {item!r}")
+        require(isinstance(item["id"], str) and len(item["id"]) <= 48 and KEBAB.fullmatch(item["id"]),
+                f"invalid manual restriction id: {item.get('id')!r}")
+        require(isinstance(item["text"], str) and 1 <= len(item["text"]) <= 240, f"{item.get('id')!r}: invalid restriction text")
+    require(isinstance(data["manifestSha256"], str) and HEX64.fullmatch(data["manifestSha256"]),
+            "manifestSha256 must be 64 digit hex")
+    require(data == seal_role_pack(data), "manifestSha256 does not match the manifest content")
+    return data
+
+
+def unique_keys(pairs):
+    data = dict(pairs)
+    require(len(data) == len(pairs), "duplicate JSON keys in role pack")
+    return data
+
+
+def load_role_pack(file):
+    file = Path(file)
+    require(file.is_file() and file.stat().st_size <= ROLE_PACK_MAX_BYTES, f"role pack is missing or too large: {file}")
+    data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    return validate_role_pack(data)
+
+
+def role_pack_allowed(role, name):
+    if role == "pmo":
+        return name in role_pack_names(role)
+    # A non-PMO pack never carries PMO skills, whatever path or profile they claim.
+    return name in role_pack_names(role) and name not in role_pack_names("pmo")
+
+
+def diff_role_pack(expected, actual):
+    """Compare an authorized baseline manifest with a manifest or a skill catalog directory."""
+    expected = load_role_pack(expected) if isinstance(expected, (str, Path)) else validate_role_pack(expected)
+    role = expected["role"]
+    if isinstance(actual, (str, Path)) and Path(actual).is_dir():
+        actual = compile_role_pack(Path(actual), role)
+    elif isinstance(actual, (str, Path)):
+        actual = load_role_pack(actual)
+    else:
+        actual = validate_role_pack(actual)
+    require(actual["role"] == role, f"role mismatch: expected {role}, actual {actual['role']}")
+
+    def index(skills):
+        rows = {}
+        for item in skills:
+            rows.setdefault(item["name"], []).append(item)
+        return rows
+
+    differences = {kind: [] for kind in DIFF_CLASSES}
+    for side, manifest in (("expected", expected), ("actual", actual)):
+        for name, rows in sorted(index(manifest["skills"]).items()):
+            if len(rows) > 1:
+                differences["duplicate_name"].append(dict(side=side, name=name, count=len(rows)))
+    wanted, found = index(expected["skills"]), index(actual["skills"])
+    reported = set()
+    for name, rows in sorted(found.items()):
+        if not role_pack_allowed(role, name):
+            differences["unauthorized_resource"].append(dict(name=name, path=rows[0]["path"], role=role))
+            reported.add(name)
+        elif name not in wanted:
+            differences["added"].append(dict(name=name, path=rows[0]["path"]))
+            reported.add(name)
+    for name in sorted(set(wanted) - set(found)):
+        if role_pack_allowed(role, name):
+            differences["removed"].append(dict(name=name, path=wanted[name][0]["path"]))
+    for name in sorted(set(wanted) & set(found)):
+        for field in SKILL_FIELDS:
+            if wanted[name][0][field] != found[name][0][field]:
+                differences["drifted"].append(dict(name=name, field=field,
+                                                   expected=wanted[name][0][field], actual=found[name][0][field]))
+    if role == "pmo":
+        before, after = expected["optionalSkills"][0], actual["optionalSkills"][0]
+        if before["status"] != after["status"] and PMO_OPTIONAL_SKILL[0] not in reported:
+            kind = "added" if after["status"] == "present" else "removed"
+            differences[kind].append(dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1]))
+    required = {key: text for key, text in ROLE_PACK_RESTRICTIONS[role]}
+    required.update({item["id"]: item["text"] for item in expected["manualRestrictions"]})
+    for side, restrictions in (("expected", expected["manualRestrictions"]), ("actual", actual["manualRestrictions"])):
+        present = {}
+        for item in restrictions:
+            present.setdefault(item["id"], []).append(item["text"])
+        for key, text in sorted(required.items()):
+            if key not in present:
+                differences["missing_restriction"].append(dict(side=side, id=key, reason="absent"))
+            elif present[key] != [text]:
+                differences["missing_restriction"].append(dict(side=side, id=key, reason="changed"))
+    return dict(schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role,
+                status="aligned" if not any(differences.values()) else "drifted", differences=differences,
+                expectedManifestSha256=expected["manifestSha256"], actualManifestSha256=actual["manifestSha256"],
+                sourceCommitChanged=expected["sourceCommit"] != actual["sourceCommit"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
@@ -138,8 +381,31 @@ def main():
     selection.add_argument("--profile", action="append", choices=PROFILES, help="repeat for a union, default all")
     parser.add_argument("--installed", type=Path, help="compare selected versions with this flat directory")
     parser.add_argument("--exact", action="store_true", help="also reject unselected entries from this catalog")
+    role_pack = parser.add_mutually_exclusive_group()
+    role_pack.add_argument("--compile-role-pack", choices=ROLE_PACKS, metavar="ROLE",
+                           help="print the deterministic role pack manifest for " + ", ".join(ROLE_PACKS))
+    role_pack.add_argument("--diff-role-pack", type=Path, metavar="MANIFEST",
+                           help="compare an authorized role pack manifest; exit 1 on any difference")
+    parser.add_argument("--role-pack-actual", type=Path, metavar="PATH",
+                        help="actual manifest or catalog directory for --diff-role-pack, default this repository")
+    parser.add_argument("--source-commit", help="record this commit as sourceCommit instead of the local HEAD")
     args = parser.parse_args()
     try:
+        if args.compile_role_pack or args.diff_role_pack:
+            if args.skill or args.profile or args.installed or args.exact:
+                parser.error("role pack options cannot be combined with --skill, --profile, --installed or --exact")
+            if args.diff_role_pack:
+                result = diff_role_pack(args.diff_role_pack, args.role_pack_actual or ROOT)
+                print(json.dumps(result, sort_keys=True))
+                return 1 if result["status"] != "aligned" else 0
+            if args.role_pack_actual:
+                parser.error("--role-pack-actual requires --diff-role-pack")
+            manifest = compile_role_pack(ROOT, args.compile_role_pack, source_commit=args.source_commit)
+            sys.stdout.buffer.write(role_pack_bytes(manifest))
+            sys.stdout.buffer.flush()
+            return 0
+        if args.role_pack_actual or args.source_commit:
+            parser.error("--role-pack-actual and --source-commit require a role pack option")
         result = report(ROOT, args.profile, args.installed, args.exact, skill_names=args.skill)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         parser.error(str(exc))
@@ -147,4 +413,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
