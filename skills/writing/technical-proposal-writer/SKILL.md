@@ -1,6 +1,6 @@
 ---
 name: technical-proposal-writer
-description: 撰写或评审技术设计、RFC、ADR、实施计划。排除工作消息。
+description: 撰写或评审技术设计、RFC、ADR、实施计划；非工作消息。
 ---
 
 # 技术方案写作
