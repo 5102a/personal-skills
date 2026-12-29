@@ -3,8 +3,9 @@ set -euo pipefail
 
 # Legacy global installer. Orca sessions and Orca/Bot destinations are read-only.
 # PMO-only skills (skills/pmo/* and project-portfolio-coordinator) are never
-# installed or uninstalled by this script: bulk selectors skip them and naming
-# one explicitly fails before any write.
+# installed or uninstalled by this script: a reserved selector fails in the
+# argument stage, bulk selectors skip them, and symlinked or external skill
+# directories are never sources.
 #   ./scripts/install.sh --list
 #   ./scripts/install.sh --dry-run [--uninstall] [skills...]
 #   ./scripts/install.sh --target agents requirements-clarifier
@@ -59,6 +60,7 @@ MARKER_NAME=".personal-skills-install-source"
 # Reserved for the PMO distribution channel; this installer has no override.
 PMO_GROUPS=" pmo "
 PMO_SKILL_NAMES=" project-portfolio-coordinator "
+PMO_SKILL_NAME="project-portfolio-coordinator"
 is_pmo_skill() {
   [[ "$PMO_SKILL_NAMES" == *" ${1#*/} "* || "$PMO_GROUPS" == *" ${1%%/*} "* ]]
 }
@@ -79,6 +81,26 @@ STAGE_DIR=""
 
 die() { echo "$*" >&2; exit 1; }
 
+# A reserved PMO selector fails in the argument stage, whatever its spelling
+# (case, separators, "." or "..") and whatever the checkout contains.
+refuse_pmo_selector() {
+  local lowered="$1" segment reason=""
+  lowered="$(printf '%s\n' "${lowered//\\//}" | tr '[:upper:]' '[:lower:]')"
+  _normalize_posix_path "/$lowered"
+  lowered="${NORMALIZED_PATH#/}"
+  while [[ -n "$lowered" ]]; do
+    segment="${lowered%%/*}"
+    if [[ "$segment" == "$lowered" ]]; then lowered=""; else lowered="${lowered#*/}"; fi
+    [[ "$segment" == "skills" ]] && continue
+    if [[ "$segment" == "pmo" ]]; then reason="pmo group"; break; fi
+    if [[ "$segment" == "$PMO_SKILL_NAME" ]]; then reason="reserved name"; break; fi
+  done
+  if [[ -n "$reason" ]]; then
+    echo "[pmo] Refused selector '$1' ($reason); this installer does not install or remove PMO skills, see docs/install.md." >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --target|--targets)
@@ -97,12 +119,11 @@ while [[ $# -gt 0 ]]; do
       LEGACY_GLOBAL=1
       shift
       ;;
-  --category)
-    [[ $# -ge 2 && -z "$CATEGORIES" ]] || die "Supply --category once with a comma-separated list."
-    if [[ ",$2," == *",pmo,"* ]]; then
-      echo "[pmo] The pmo group is PMO-only; this installer refuses to install it; see docs/install.md." >&2
-      exit 1
-    fi
+    --category)
+      [[ $# -ge 2 && -z "$CATEGORIES" ]] || die "Supply --category once with a comma-separated list."
+      for selector in ${2//,/ }; do
+        refuse_pmo_selector "$selector"
+      done
       [[ "$2" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "Invalid --category list."
       CATEGORIES="$2"
       shift 2
@@ -132,17 +153,20 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     -h|--help)
-      sed -n '4,18p' "$0"
+      sed -n '4,19p' "$0"
       exit 0
       ;;
     -*) die "Unknown option: $1 (see --help)" ;;
     [Oo][Rr][Cc][Aa]) die "Orca is not a legacy target." ;;
-    pmo) die "Unknown option: pmo (the pmo group is not a legacy target.)" ;;
     *)
       SELECTED+=("$1")
       shift
       ;;
   esac
+done
+
+for selector in ${SELECTED[@]+"${SELECTED[@]}"}; do
+  refuse_pmo_selector "$selector"
 done
 
 if [[ "$LIST_ONLY" -eq 0 && -z "${HOME-}" ]]; then
@@ -199,14 +223,27 @@ fi
 
 # Discover all skills under skills/<category>/<skill-name>/SKILL.md
 ALL_PATHS=()
+# Only real directories inside this checkout's skills tree are sources. A
+# symlinked category or skill directory could alias the PMO group or a skill
+# outside the checkout, so it is never listed, installed or uninstalled.
+SKILLS_PHYS=""
+if [[ -d "$SKILLS_DIR" ]]; then
+  SKILLS_PHYS="$(cd -P -- "$SKILLS_DIR" && pwd -P)"
+fi
 for cat_dir in "$SKILLS_DIR"/*/; do
   [[ -d "$cat_dir" ]] || continue
   cat_name="${cat_dir%/}"
   cat_name="${cat_name##*/}"
+  cat_physical="$(cd -P -- "$cat_dir" 2>/dev/null && pwd -P)" || continue
   for skill_dir in "$cat_dir"*/; do
     [[ -f "${skill_dir}SKILL.md" ]] || continue
     skill_name="${skill_dir%/}"
     skill_name="${skill_name##*/}"
+    skill_physical="$(cd -P -- "$skill_dir" 2>/dev/null && pwd -P)" || continue
+    if [[ -L "${cat_dir%/}" || -L "${skill_dir%/}" || "$cat_physical" != "$SKILLS_PHYS"/* || "$skill_physical" != "$SKILLS_PHYS"/* ]]; then
+      echo "[source] Excluded symlinked or external skill directory: $cat_name/$skill_name" >&2
+      continue
+    fi
     ALL_PATHS+=("${cat_name}/${skill_name}")
   done
 done
@@ -353,10 +390,17 @@ check_write_paths() (
   unset CDPATH
   [[ ( "$HOME" == /* || "$HOME" == [a-z]:/* ) && -d "$HOME" ]] || die "HOME must be an existing absolute directory."
   check_directory "$HOME"
-  local root item dest link
+  local home_physical root item dest link physical
+  home_physical="$(cd -P -- "$HOME" && pwd -P)"
   for root in "${DESTINATIONS[@]}"; do
     check_directory "${root%/*}"
     check_directory "$root"
+    # A client directory may be a link, but only to a place inside HOME.
+    if [[ -e "$root" || -L "$root" ]]; then
+      physical="$(cd -P -- "$root" && pwd -P)" || die "Cannot resolve directory: $root"
+      [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
+        || die "Refusing a client directory outside HOME: $root -> $physical"
+    fi
     [[ ${#MATCHED[@]} -gt 0 ]] || continue
     for item in "${MATCHED[@]}"; do
       dest="$root/${item#*/}"

@@ -643,7 +643,7 @@ run_pmo_isolation_suite() (
     pmo_absent
   done
   pmo_install --target agents --category pmo --legacy-global
-  [[ "$rc" -eq 1 && "$err" == *"[pmo] The pmo group is PMO-only"* ]] || fail "pmo group accepted"
+  [[ "$rc" -eq 1 && "$err" == *"[pmo] Refused selector 'pmo' (pmo group)"* ]] || fail "pmo group accepted"
   pmo_absent
   [[ -f "$agents/workplace-writer/$marker" ]] || fail "refusals changed installed shared skills"
 
@@ -655,6 +655,65 @@ run_pmo_isolation_suite() (
   ORCA_SESSION_ID=fixture pmo_install --target agents --all --legacy-global
   [[ "$rc" -eq 1 && "$err" == *"Orca context detected"* ]] || fail "Orca refusal weakened"
   [[ -z "$(ls -A "$agents")" ]] || fail "refused Orca request wrote a skill"
+
+  # Reserved names and pmo path variants fail in the argument stage, whatever
+  # the spelling, the checkout contents or the client flags.
+  local variant_repo="$test_home/pmo-variants" variant_install
+  mkdir -p "$variant_repo/scripts" "$variant_repo/skills/writing/workplace-writer"
+  cp -- "$repo/scripts/install.sh" "$variant_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$variant_repo/scripts/skill-names.tsv"
+  cp -- "$repo/skills/writing/workplace-writer/SKILL.md" "$variant_repo/skills/writing/workplace-writer/SKILL.md"
+  variant_install="$variant_repo/scripts/install.sh"
+  for variant in \
+    project-portfolio-coordinator Project-Portfolio-Coordinator PROJECT-PORTFOLIO-COORDINATOR \
+    engineering/project-portfolio-coordinator Engineering/Project-Portfolio-Coordinator \
+    pmo PMO pmo/whatever skills/pmo skills/pmo/whatever ./pmo writing/../pmo/x writing/./../engineering/project-portfolio-coordinator \
+    'writing\..\pmo\x' pmo\\x; do
+    for flags in "--target agents" "--targets agents,codex" "--dry-run --target agents" "--strict --targets agents"; do
+      rc=0
+      out="$(HOME="$fixture/variant-home" bash "$variant_install" $flags "$variant" workplace-writer 2>"$fixture/verr.txt")" || rc=$?
+      err="$(<"$fixture/verr.txt")"
+      [[ "$rc" -eq 1 && "$err" == *"[pmo]"* ]] || fail "reserved variant accepted: [$variant] [$flags] rc=$rc err=$err"
+    done
+  done
+  for variant in pmo PMO writing,pmo writing,PMO engineering,pmo/x; do
+    rc=0
+    out="$(bash "$variant_install" --target agents --category "$variant" --legacy-global 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 1 && "$err" == *"[pmo]"* ]] || fail "pmo category accepted: [$variant] rc=$rc err=$err"
+  done
+  [[ ! -e "$fixture/variant-home" ]] || fail "reserved variant created a client directory"
+  bash "$variant_install" --target agents workplace-writer --mode copy >/dev/null 2>&1
+  [[ -f "$HOME/.agents/skills/workplace-writer/$marker" ]] || fail "variant checkout lost the shared skill"
+
+  # Symlinked skill or category directories never become installable sources.
+  mkdir -p "$fixture/outside-skill"
+  cp -- "$repo/skills/writing/workplace-writer/SKILL.md" "$fixture/outside-skill/SKILL.md"
+  ln -s ../pmo/pmo-risk-register "$repo_copy/skills/writing/zz-pmo-alias"
+  ln -s "$fixture/outside-skill" "$repo_copy/skills/writing/out-alias"
+  ln -s pmo "$repo_copy/skills/qq"
+  pmo_install --list
+  [[ "$rc" -eq 0 && "$out" != *"zz-pmo-alias"* && "$out" != *"out-alias"* && "$out" != *"qq/"* ]] \
+    || fail "--list offered a symlinked source alias"
+  rm -rf -- "$agents" "$codex"
+  pmo_install --target agents --all --legacy-global --mode copy
+  [[ "$rc" -eq 0 ]] || fail "bulk install with aliased source failed: $err"
+  [[ "$err" == *"[source] Excluded"* ]] || fail "aliased source not reported"
+  [[ -f "$agents/workplace-writer/$marker" && ! -e "$agents/zz-pmo-alias" && ! -e "$agents/out-alias" ]] \
+    || fail "bulk installed an aliased source"
+  pmo_install --target agents zz-pmo-alias
+  [[ "$rc" -eq 1 && ! -e "$agents/zz-pmo-alias" ]] || fail "aliased PMO source installed"
+  pmo_install --target agents out-alias
+  [[ "$rc" -eq 1 && ! -e "$agents/out-alias" ]] || fail "source outside the checkout installed"
+
+  # A client directory that leads outside HOME is refused; one inside HOME works.
+  mkdir -p "$fixture/outside-skills" "$HOME/inside-skills" "$HOME/.claude" "$HOME/.codex"
+  ln -s "$fixture/outside-skills" "$HOME/.claude/skills"
+  ln -s "$HOME/inside-skills" "$HOME/.codex/skills"
+  pmo_install --target claude workplace-writer --mode copy
+  [[ "$rc" -eq 1 && -z "$(ls -A "$fixture/outside-skills")" ]] || fail "client directory escaping HOME was written"
+  pmo_install --target codex workplace-writer --mode copy
+  [[ "$rc" -eq 0 && -f "$HOME/inside-skills/workplace-writer/$marker" ]] || fail "client directory inside HOME refused"
 )
 
 # Leftover staging directories of any transaction state.

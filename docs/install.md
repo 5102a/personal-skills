@@ -20,14 +20,36 @@ bash scripts/install.sh --dry-run --targets agents,codex --category writing --le
 
 ## PMO 专属技能的分发边界
 
-`project-portfolio-coordinator` 以及 `skills/pmo/` 分组下的技能只供 PMO 角色使用，由 PMO 负责人通过单独授权的分发渠道管理。`install.sh` 和 `scripts/skills_cli.py` 都不是该渠道，没有任何参数能让它们写入或移除这些技能；需要时请按[行为评测](skill-evals.md)另行验收 PMO 渠道的客户端读取。
+`project-portfolio-coordinator` 以及 `skills/pmo/` 分组下的技能只供 PMO 角色使用，由 PMO 负责人通过单独授权的分发渠道管理。`install.sh` 和 `scripts/skills_cli.py` 都不是该渠道，没有任何参数能让它们写入或移除这些技能；需要时请按[行为评测](skill-evals.md)另行验收 PMO 渠道的客户端读取。两处判定都不依赖源仓当前是否完整：设备上的条目只要名称命中保留名、软链目标或受管副本的来源标记位于 `skills/pmo/`，即按 PMO 处理。
 
-- **批量选择自动排除。** `--all`、`--category` 和默认预演只处理非 PMO 技能，并在 stderr 用 `[pmo] Excluded from bulk selection` 列出被排除的条目；`--category` 整组排除 `pmo` 分组。`--list` 仍会列出它们，只用于核对目录。批量卸载同样排除，已有 PMO 条目保持原样。
-- **点名即整单拒绝。** 把 PMO 技能名或 `engineering/project-portfolio-coordinator` 这类分类路径作为技能名传入，或与非 PMO 技能混选时，整次请求以退出码 `1` 失败，其他技能也不会写入。`--dry-run` 和 `--strict` 下同样拒绝，便于事先核对。
-- **角色不是授权。** `skills_cli.py connect` 的 `--role` 只接受 `scripts/skill_profiles.py` 列出的角色，`--role pmo` 返回 `invalid_role`（退出码 `2`）。`--global`、`--project-skill` 或 `--replacement` 指向 PMO 技能时返回 `pmo_restricted`（退出码 `2`），不创建任何条目。
-- **旧状态同样拒绝。** 设备的 `.skills-cli/state.json` 若在分配或安装记录里含有 PMO 技能，`connect`、`sync` 和 `run`（含预演与 `--resume`）在写入前以 `pmo_restricted`（退出码 `1`）整单失败，同一状态下的非 PMO 更新也不会应用，需先由 PMO 渠道移除该记录。`load` 把设备上出现的 PMO 条目标为 `restricted`：点名加载返回退出码 `3`，`--open-session` 的会话快照不记录它们。
+### `install.sh`
 
-Orca 拒写规则优先于以上各项：检测到 `ORCA_*` 环境变量时，含 PMO 技能在内的安装和卸载一律拒绝。
+- **保留选择子在参数阶段拒绝。** 技能名或 `--category` 的任一项，经大小写折叠、反斜杠转斜杠、`.` 与 `..` 规范化后，若含 `pmo` 段或以 `project-portfolio-coordinator` 结尾（例如 `PMO`、`skills/pmo/x`、`writing/../pmo/x`、`Engineering/Project-Portfolio-Coordinator`、`--category writing,pmo`），整次请求立即以退出码 `1` 失败并输出 `[pmo] Refused selector`，不依赖检出内容，`--dry-run`、`--strict`、`--targets` 与否都一样。混入的其他技能不会写入。
+- **批量选择自动排除。** `--all`、`--category` 和默认预演只处理非 PMO 的真实目录技能，并在 stderr 用 `[pmo] Excluded from bulk selection` 列出被排除的条目。`--list` 会列出真实的 PMO 目录，只用于核对；批量卸载同样排除，已有的 PMO 条目保持原样。
+- **软链目录不是来源。** 分类目录或技能目录本身是软链，或其物理路径不在本检出的 `skills/` 下时，该条目不会进入 `--list`、批量选择或点名安装，stderr 输出 `[source] Excluded symlinked or external skill directory`；点名这类别名按未知技能处理（`--target` 下退出码 `1`）。
+- **客户端目录不得逃出 HOME。** 目标目录是软链时，其物理路径必须位于 HOME 的物理路径之内，否则整次请求以退出码 `1` 失败（`Refusing a client directory outside HOME`），不创建任何文件。
+
+### `scripts/skills_cli.py`
+
+| 请求 | 结果 |
+| --- | --- |
+| `connect --role pmo` | `invalid_role`，退出码 `2` |
+| `connect` 的 `--global`、`--project-skill`、`--retire-skill`、`--replacement` 指向 PMO 技能 | `pmo_restricted`，退出码 `2`，不创建条目 |
+| `connect` 的 `--revoke-role` 对应目录内有 PMO 条目 | `pmo_restricted`，退出码 `1`，不删除任何条目 |
+| 已保存状态（`assignments`、`installed`、`retired`）或设备条目含 PMO 技能时的 `connect`、`sync`（含 `--apply`、`--resume`、`--offline`）、`run` | 在任何计划或写入之前以 `pmo_restricted` 退出码 `1` 整单失败；`state.json` 字节不变，同一状态下的非 PMO 更新也不应用，需先由 PMO 渠道移除相关记录 |
+| `connect`/`sync` 的源仓里软链分类或技能目录、物理路径在源仓 `skills/` 之外的目录 | 不进入来源目录；点名时返回 `missing_source_skill`（退出码 `2`） |
+| `connect`/`sync` 的目标范围目录（如 `clients/agents/skills`）经软链指向设备根之外 | `target_outside_device`，退出码 `1`，零写入 |
+| `load --skill <PMO 技能>`（含 `--explicit`、`--open-session`） | `pmo_restricted`，退出码 `3`，`state: blocked`，不写入会话 |
+| `load` 的可见列表中出现 PMO 条目 | 该条目 `state: restricted`，列表请求退出码 `1`；`--open-session` 只在点名技能未被拒绝时才记录会话，且会话快照不含受限条目 |
+
+### 来源比对与拒绝时的写入
+
+- 软链目标按操作系统语义解析（先经过软链再处理 `..`），再与期望来源的物理路径比较；例如 `hop/../skills/x` 在 `hop` 是软链时不会被词法折叠成仓内路径。macOS 上 `/var` 与 `/private/var` 视为同一路径，合法受管软链仍为 `symlink_current`。
+- 指向其他来源的软链或受管副本记为 `foreign_source`，悬空软链记为 `broken_link`：`connect` 与 `sync` 以冲突（退出码 `1`）保留原条目，不覆盖；`load` 将悬空软链视为无效条目（退出码 `1`）。除操作记录外不写入其他内容。
+
+### Orca 环境变量
+
+`install.sh` 检测到任何 `ORCA_*` 环境变量时拒绝安装和卸载（退出码 `1`）。`scripts/skills_cli.py` 不读取 `ORCA_*` 变量，它的写入边界是显式的 `--device` 目录与上表中的目标目录校验。
 
 ## 固定一个提交
 
