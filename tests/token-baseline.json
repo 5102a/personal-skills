@@ -1,5 +1,78 @@
 {
-  "transitions": {},
+  "transitions": {
+    "skills/engineering/bug-diagnostician": {
+      "documents_sha256": "62db767d77c0379941f7919ae7bb9a224635ccd1f027ae7469548339aeec3a93",
+      "description_tokens": {"o200k_base": 32, "cl100k_base": 44},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/engineering/complexity-reviewer": {
+      "documents_sha256": "90b5bea240d3d7840d646427ad0009de707338efa858cb29c9fc58355d6e87a4",
+      "description_tokens": {"o200k_base": 38, "cl100k_base": 52},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/meta/custom-skill-creator": {
+      "documents_sha256": "e4c47f5cf367571b30bacd2f57ac9bfe5ac1073e40b204056badba6334b5e0d2",
+      "description_tokens": {"o200k_base": 22, "cl100k_base": 25},
+      "reason": "SK-2027-OKR1 S01 补链 references/output-format.md（描述不变），S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/engineering/design-reviewer": {
+      "documents_sha256": "e2d0395a49bd070112f90b355690bef513a562be4adacfa222b18e358c5e1aae",
+      "description_tokens": {"o200k_base": 20, "cl100k_base": 27},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/git-workflow/fast-forward-synchronizer": {
+      "documents_sha256": "d13028c11a9b7b78f0ae171b7e53aab914089de620b4fcc7a158003fd8ae928d",
+      "description_tokens": {"o200k_base": 17, "cl100k_base": 24},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/engineering/semantic-decision-optimizer": {
+      "documents_sha256": "2a351e938a48e6b31004ccd67289736be0de579cd1e69752d354c804735ebd34",
+      "description_tokens": {"o200k_base": 40, "cl100k_base": 52},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/writing/technical-proposal-writer": {
+      "documents_sha256": "774485fec32b98885e231ed05b86a043658844f5315e1d15328f95f6697a297b",
+      "description_tokens": {"o200k_base": 20, "cl100k_base": 27},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/engineering/test-first-developer": {
+      "documents_sha256": "e001d6351a9daeab6845eb257be16b9631756e461ad846900c86b5dffbf769f6",
+      "description_tokens": {"o200k_base": 37, "cl100k_base": 49},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/frontend-qa/ui-screenshot-comparator": {
+      "documents_sha256": "6ffed50cffa301cbae5ee280069fc5dae7a0255d191af77ae528a3d78df54462",
+      "description_tokens": {"o200k_base": 18, "cl100k_base": 23},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/frontend-qa/web-performance-optimizer": {
+      "documents_sha256": "684253c72c22716629c06e6bb6fbe57e66c21c43e59779d3d30a0838da327443",
+      "description_tokens": {"o200k_base": 31, "cl100k_base": 37},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/writing/workplace-writer": {
+      "documents_sha256": "9d2d83d5d5f0df8fa1e5722d6f954972ef33bf6a4da9544240ee2dc540b0cbd6",
+      "description_tokens": {"o200k_base": 20, "cl100k_base": 25},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    },
+    "skills/git-workflow/worktree-change-classifier": {
+      "documents_sha256": "5f05a1ea93f1d09e5879b9921b85f77dba0ff9152067dcf2ad0eb089aa464c2a",
+      "description_tokens": {"o200k_base": 25, "cl100k_base": 32},
+      "reason": "SK-2027-OKR1 S01 预算精简（A+B）目标指纹，S 分区落地后替换单态基线",
+      "expires": "2027-01-15"
+    }
+  },
   "skills/engineering/agent-dispatch-coordinator": "37d7795970a399d93b752eec47327cd28b7e6efbac9b673ff8199d1ae7b43664",
   "skills/engineering/bug-diagnostician": "90fcf368797d75ff6794bef81d62b4e3ea3bda02b99dc320f7413deed3f94b10",
   "skills/engineering/complexity-reviewer": "db4a8e6959e474b1209bff3d225611227256f8e22805d6623aff2ca71c9b82b9",
