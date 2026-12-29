@@ -11,7 +11,9 @@
 - `scripts/skills_token_budget.py`、`tests/token-baseline.json`、[`docs/skills-token-budget.md`](skills-token-budget.md) 均属治理分区 G，分别负责双编码计量、逐技能文档指纹、预算与复验规则。工作流固定依赖并校验缓存。预算硬顶为 718，646 为运营警戒线。按三步分开审查。G 先注册精确目标指纹、双编码计数、理由和期限，S 再落地已审内容，G 最后将目标固化为新单态并删除过渡项。
 - `scripts/rollback_drill.py`、[`docs/install.md`](install.md) — G 分区保护回滚演练脚本及安装恢复说明。
 - `scripts/install.sh` — 宿主机软链安装与卸载脚本（触及 `~/.*/skills` 状态）
-- `scripts/skill_eval.py`、`scripts/skill_profiles.py`、`scripts/skill_contracts.py`、`scripts/benchmark.py`、`scripts/skill-names.tsv` — 评测、合同与基准契约
+- `scripts/skills_cli.py` — G 分区治理控制入口：Skill CLI 的调度与控制面，与业务 Skill 改动分开提交
+- `scripts/skill_eval.py`、`scripts/skill_profiles.py`、`scripts/skill_contracts.py`、`scripts/skills_routing.py`、`scripts/skills_trace.py`、`scripts/benchmark.py`、`scripts/skill-names.tsv` — C 分区评测、路由、追踪与基准契约
+- `contracts/**` — C 分区共享契约面（registry、schema、proposal 等跨切片共享契约）
 - `skills/meta/custom-skill-creator/scripts/validate_skill.py` — 创建器和门禁共用的结构校验
 - `tests/**` — 仓库级门禁与安装器回归测试
 - `.github/workflows/**` — CI 流水线与权限配置
@@ -23,7 +25,7 @@
 - `docs/skill-evals.md`、`docs/pr-review.md` — 评测题面与独立评审约定
 - `LICENSE`、`SECURITY.md` — 许可与安全报告政策
 
-**硬规则**：上述路径的改动必须与业务 Skill 改动分开提交并分别开 PR，使用治理提交前缀（`chore(harness):` / `ci:` / `build(gate):`）并经维护者确认。治理路径、评测/合同路径与 `skills/**` 业务改动三者不得混合在同一 PR 中；`meta_gate.py` 会报告 `mixed_governance_and_skills`。PR 的元门禁以目标分支版本运行，比较 PR 实际 base 和 head。候选变更仍由质量门禁与回归测试验证。
+**硬规则**：上述路径的改动必须与业务 Skill 改动分开提交并分别开 PR，使用治理提交前缀（`chore(harness):` / `ci:` / `build(gate):`）并经维护者确认。治理路径、评测/合同路径与 `skills/**` 业务改动三者不得混合在同一 PR 中；`meta_gate.py` 会报告 `mixed_governance_and_skills`。分区判定按**改名前后路径的并集**进行，因此跨分区 rename 同时触及两类分区，同样被确定性拒绝。PR 的元门禁以目标分支版本运行，比较 PR 实际 base 和 head。候选变更仍由质量门禁与回归测试验证。
 
 ## 2. 可替换黑盒边界
 
