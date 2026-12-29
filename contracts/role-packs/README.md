@@ -55,10 +55,12 @@
 | `removed` | 基线条目在实际侧缺失 |
 | `drifted` | 同名条目的 `path`、`profile`、`explicitOnly`、`sha256` 或 `entrySha256` 与基线不同 |
 | `duplicate_name` | 同一清单内同名技能重复出现（`side` 标明 `expected` 或 `actual`） |
-| `unauthorized_resource` | 角色未获授权的技能，包括非 PMO 角色混入 PMO 技能 |
-| `missing_restriction` | 基线或规范要求的手动限制在实际侧缺失（`absent`）或文本被改写（`changed`） |
+| `unauthorized_resource` | 角色未获授权的技能，包括非 PMO 角色混入 PMO 技能。基线与实际两侧按同一允许集合对称检查（`side` 标明 `expected` 或 `actual`）：基线自身混入越权技能同样拒绝，不返回 `aligned` |
+| `missing_restriction` | 规范限制或基线附加限制缺失（`absent`）或文本被改写（`changed`），`side` 标明发生在哪一侧 |
 
-没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析或含重复键、缺少字段、未知字段、`schemaVersion` 错误、字段长度或格式不符、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills`、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、既有的 profile/技能选择参数与角色包参数混用。
+规范限制（`ROLE_PACK_RESTRICTIONS[role]`）是不可削弱的基线：基线清单不能改写或覆盖它，只能追加 `id` 不冲突的附加限制；实际侧必须同时保留规范限制与基线附加限制。`optionalSkills` 由 `present` 退回 `absent` 时只输出一条 `removed`。
+
+没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析、嵌套过深、含重复键或 `NaN`/`Infinity` 常量、缺少字段、未知字段、`schemaVersion` 错误、字段格式不符（含任何换行或回车）、字段超过 schema 的 `maxLength`（`name`/`profile`/限制 `id` 48 字符、`path` 112 字符、限制 `text` 240 字符）、限制 `text` 为纯空白、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills` 或 `pmo` 缺少该条目、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、`--source-commit` 与 `--diff-role-pack` 混用、既有的 profile/技能选择参数与角色包参数混用。
 
 `sourceCommit` 变化但指纹全部一致时报告 `sourceCommitChanged=true`，仍判 `aligned`：对齐以内容指纹为准。
 
@@ -67,7 +69,7 @@
 ```bash
 # 编译：标准输出即清单字节，可直接重定向保存
 python -I -B scripts/skill_profiles.py --compile-role-pack pmo > pmo.role-pack.json
-python -I -B scripts/skill_profiles.py --compile-role-pack executor --source-commit <40 位提交号>
+python -I -B scripts/skill_profiles.py --compile-role-pack executor --source-commit <40 位提交号>   # 仅编译可用
 
 # 差异：实际目录默认为当前仓库，也可指定清单文件或技能目录
 python -I -B scripts/skill_profiles.py --diff-role-pack pmo.role-pack.json

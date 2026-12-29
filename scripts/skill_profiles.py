@@ -141,6 +141,7 @@ ROLE_PACK_MAX_BYTES = 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+NEWLINE = re.compile(r"[\r\n]")
 # Minimal role packs reference existing profiles only; a skill is never registered twice.
 ROLE_PACKS: dict[str, tuple[str, ...]] = {
     "orca-coordinator": ("coordination",),
@@ -258,17 +259,20 @@ def validate_role_pack(data):
     require(commit is None or (isinstance(commit, str) and COMMIT.fullmatch(commit)),
             "sourceCommit must be null or a 40 digit hex sha")
     profiles = data["profiles"]
-    require(isinstance(profiles, list) and profiles and all(isinstance(p, str) and KEBAB.fullmatch(p) for p in profiles)
-            and len(set(profiles)) == len(profiles), "profiles must be unique profile names")
+    require(isinstance(profiles, list) and profiles and
+            all(isinstance(p, str) and len(p) <= 48 and KEBAB.fullmatch(p) for p in profiles)
+            and len(set(profiles)) == len(profiles), "profiles must be unique profile names of at most 48 characters")
     skills = data["skills"]
     require(isinstance(skills, list), "skills must be a list")
     for item in skills:
         require(isinstance(item, dict) and item.keys() == SKILL_KEYS, f"invalid skill entry: {item!r}")
         name, path = item["name"], item["path"]
         require(isinstance(name, str) and len(name) <= 48 and KEBAB.fullmatch(name), f"invalid skill name: {name!r}")
-        require(isinstance(path, str) and re.fullmatch(r"skills/[a-z0-9]+(?:-[a-z0-9]+)*" + re.escape(f"/{name}"), path),
-                f"{name}: path must be skills/<category>/{name}")
-        require(isinstance(item["profile"], str) and KEBAB.fullmatch(item["profile"]), f"{name}: invalid profile")
+        require(isinstance(path, str) and len(path) <= 112 and
+                re.fullmatch(r"skills/[a-z0-9]+(?:-[a-z0-9]+)*" + re.escape(f"/{name}"), path),
+                f"{name}: path must be skills/<category>/{name} of at most 112 characters")
+        require(isinstance(item["profile"], str) and len(item["profile"]) <= 48 and KEBAB.fullmatch(item["profile"]),
+                f"{name}: invalid profile")
         require(type(item["explicitOnly"]) is bool, f"{name}: explicitOnly must be a boolean")
         require(all(isinstance(item[key], str) and HEX64.fullmatch(item[key]) for key in ("sha256", "entrySha256")),
                 f"{name}: sha256 and entrySha256 must be 64 digit hex")
@@ -285,7 +289,8 @@ def validate_role_pack(data):
         require(isinstance(item, dict) and item.keys() == RESTRICTION_KEYS, f"invalid manual restriction: {item!r}")
         require(isinstance(item["id"], str) and len(item["id"]) <= 48 and KEBAB.fullmatch(item["id"]),
                 f"invalid manual restriction id: {item.get('id')!r}")
-        require(isinstance(item["text"], str) and 1 <= len(item["text"]) <= 240, f"{item.get('id')!r}: invalid restriction text")
+        require(isinstance(item["text"], str) and 1 <= len(item["text"]) <= 240 and item["text"].strip()
+                and not NEWLINE.search(item["text"]), f"{item.get('id')!r}: invalid restriction text")
     require(isinstance(data["manifestSha256"], str) and HEX64.fullmatch(data["manifestSha256"]),
             "manifestSha256 must be 64 digit hex")
     require(data == seal_role_pack(data), "manifestSha256 does not match the manifest content")
@@ -301,7 +306,13 @@ def unique_keys(pairs):
 def load_role_pack(file):
     file = Path(file)
     require(file.is_file() and file.stat().st_size <= ROLE_PACK_MAX_BYTES, f"role pack is missing or too large: {file}")
-    data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=unique_keys)
+    def reject_constant(value):
+        raise ValueError(f"invalid JSON constant {value} in role pack")
+
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"), object_pairs_hook=unique_keys, parse_constant=reject_constant)
+    except RecursionError as exc:
+        raise ValueError("role pack JSON is nested too deeply") from exc
     return validate_role_pack(data)
 
 
@@ -337,16 +348,20 @@ def diff_role_pack(expected, actual):
                 differences["duplicate_name"].append(dict(side=side, name=name, count=len(rows)))
     wanted, found = index(expected["skills"]), index(actual["skills"])
     reported = set()
+    # Both sides are held to the same allowed set; a tampered baseline is never trusted.
+    for side, rows_by_name in (("expected", wanted), ("actual", found)):
+        for name, rows in sorted(rows_by_name.items()):
+            if not role_pack_allowed(role, name):
+                differences["unauthorized_resource"].append(dict(side=side, name=name, path=rows[0]["path"], role=role))
+                reported.add(name)
     for name, rows in sorted(found.items()):
-        if not role_pack_allowed(role, name):
-            differences["unauthorized_resource"].append(dict(name=name, path=rows[0]["path"], role=role))
-            reported.add(name)
-        elif name not in wanted:
+        if role_pack_allowed(role, name) and name not in wanted:
             differences["added"].append(dict(name=name, path=rows[0]["path"]))
             reported.add(name)
     for name in sorted(set(wanted) - set(found)):
         if role_pack_allowed(role, name):
             differences["removed"].append(dict(name=name, path=wanted[name][0]["path"]))
+            reported.add(name)
     for name in sorted(set(wanted) & set(found)):
         for field in SKILL_FIELDS:
             if wanted[name][0][field] != found[name][0][field]:
@@ -357,8 +372,10 @@ def diff_role_pack(expected, actual):
         if before["status"] != after["status"] and PMO_OPTIONAL_SKILL[0] not in reported:
             kind = "added" if after["status"] == "present" else "removed"
             differences[kind].append(dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1]))
-    required = {key: text for key, text in ROLE_PACK_RESTRICTIONS[role]}
-    required.update({item["id"]: item["text"] for item in expected["manualRestrictions"]})
+    # The canonical restrictions cannot be overridden by the baseline; extra baseline ones add to them.
+    required = dict(ROLE_PACK_RESTRICTIONS[role])
+    for item in expected["manualRestrictions"]:
+        required.setdefault(item["id"], item["text"])
     for side, restrictions in (("expected", expected["manualRestrictions"]), ("actual", actual["manualRestrictions"])):
         present = {}
         for item in restrictions:
@@ -388,13 +405,15 @@ def main():
                            help="compare an authorized role pack manifest; exit 1 on any difference")
     parser.add_argument("--role-pack-actual", type=Path, metavar="PATH",
                         help="actual manifest or catalog directory for --diff-role-pack, default this repository")
-    parser.add_argument("--source-commit", help="record this commit as sourceCommit instead of the local HEAD")
+    parser.add_argument("--source-commit", help="--compile-role-pack only: record this commit as sourceCommit instead of the local HEAD")
     args = parser.parse_args()
     try:
         if args.compile_role_pack or args.diff_role_pack:
             if args.skill or args.profile or args.installed or args.exact:
                 parser.error("role pack options cannot be combined with --skill, --profile, --installed or --exact")
             if args.diff_role_pack:
+                if args.source_commit:
+                    parser.error("--source-commit requires --compile-role-pack")
                 result = diff_role_pack(args.diff_role_pack, args.role_pack_actual or ROOT)
                 print(json.dumps(result, sort_keys=True))
                 return 1 if result["status"] != "aligned" else 0
