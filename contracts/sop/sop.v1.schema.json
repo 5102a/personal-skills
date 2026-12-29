@@ -283,7 +283,7 @@
             "measurablePairedCount": {
               "type": "integer",
               "minimum": 12,
-              "description": "Same-task-key paired intersection count for rework: tasks where BOTH baseline and candidate measured rework_rounds (aligned with evidence.py matched_versions.rework_rounds.count; the none arm is not required to have rework_rounds for the baseline-vs-candidate reduction, and when all three arms are measured it can also be cross-checked against matched.rework_rounds.count). 12 is a hard floor; any higher pre-registered minimum applies to this same intersection count. Unknowns are excluded and must not be counted from the raw paired total."
+              "description": "Same-task-key paired intersection count for rework: tasks where BOTH baseline and candidate measured rework_rounds, aligned with evidence.py matched_versions.rework_rounds.count. Only tasks with baseline or candidate rework_rounds IS NULL are excluded; a task with result == unknown whose rework_rounds are measured in both arms MUST still be counted (do not drop unknown results with measured rework, and do not take the raw paired total). The none arm is not required to have rework_rounds for the baseline-vs-candidate reduction; when all three arms are measured it can also be cross-checked against matched.rework_rounds.count. 12 is a hard floor; any higher pre-registered minimum applies to this same intersection count."
             },
             "measurableFirstPassCount": {
               "type": "integer",
@@ -394,7 +394,7 @@
         "document": {
           "type": "string",
           "minLength": 21,
-          "maxLength": 256,
+          "maxLength": 83,
           "pattern": "^contracts/sop/(?!registry\\.json$|sop\\.v1\\.schema\\.json$)[a-z0-9]+(?:-[a-z0-9]+)*\\.json$",
           "not": { "pattern": "\\.\\.|[\\\\\\r\\n]|//" },
           "description": "Formal SOP JSON document under contracts/sop/<sopId>.json only. registry.json, sop.v1.schema.json and non-JSON files are rejected."
