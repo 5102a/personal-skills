@@ -239,7 +239,6 @@ CI_DEPENDENCY_STEP = "Install locked gate and screenshot dependencies"
 CI_RUN_KEYS = frozenset({"databaseId", "headSha", "attempt", "createdAt", "startedAt", "updatedAt",
                          "conclusion", "status", "event", "workflowName", "jobs"})
 CI_FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure", "action_required"})
-CI_INCOMPLETE_STATUSES = frozenset({"queued", "in_progress", "waiting", "requested", "pending"})
 CI_TIMESTAMP_RE = re.compile(
     r"[0-9]{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))", re.ASCII)
 CI_SHA_RE = re.compile(r"[0-9a-f]{40}", re.ASCII)
@@ -304,10 +303,18 @@ def ci_nonempty(value):
 
 
 def ci_timestamp_field(container, label, key, alt=None):
-    raw = ci_field(container, key, alt) if alt else container.get(key)
-    if raw is None:
+    """Parse one timestamp key; when an alias is supplied both must be valid and agree."""
+    names = [key] + ([alt] if alt else [])
+    present = [(name, container[name]) for name in names if name in container]
+    if not present:
         return None
-    return ci_epoch_us(raw, f"{label}.{key}")
+    parsed = [(name, None if value is None else ci_epoch_us(value, f"{label}.{name}"))
+              for name, value in present]
+    first = parsed[0][1]
+    for name, value in parsed[1:]:
+        if value != first:
+            raise ValueError(f"{label}: {key} and {alt} disagree")
+    return first
 
 
 def ci_workflow_run(record, label):
@@ -323,7 +330,9 @@ def ci_workflow_run(record, label):
     head = ci_field(record, "headSha", "head_sha")
     if not isinstance(head, str) or not CI_SHA_RE.fullmatch(head):
         raise ValueError(f"{label}: headSha must be a 40-character lowercase hex digest")
-    attempt = record.get("attempt", 1)
+    if "attempt" not in record:
+        raise ValueError(f"{label}: attempt is required")
+    attempt = record["attempt"]
     if type(attempt) is not int or attempt < 1:
         raise ValueError(f"{label}: attempt must be a positive integer")
     workflow = record.get("workflowName")
@@ -375,21 +384,11 @@ def ci_cache_state(container, label):
 
 
 def ci_step_matches(step):
-    """Exact dependency-install step recognition; negated/removal steps never match."""
+    """Exact dependency-install step match after whitespace and case normalization."""
     name = ci_field(step, "name")
     if not isinstance(name, str):
         return False
-    normalized = " ".join(name.casefold().split())
-    if normalized == CI_DEPENDENCY_STEP.casefold():
-        return True
-    tokens = re.findall(r"[a-z0-9]+", normalized)
-    negative = {"uninstall", "uninstalled", "reinstall", "remove", "removed", "delete", "clean", "skip"}
-    if any(token in negative for token in tokens):
-        return False
-    if CI_DEPENDENCY_STEP.casefold() in normalized:
-        return True
-    return any(token in ("install", "installs") for token in tokens) and any(
-        token in ("locked", "dependencies", "dependency") for token in tokens)
+    return " ".join(name.split()).casefold() == CI_DEPENDENCY_STEP.casefold()
 
 
 def ci_step_duration(step, label):
@@ -482,19 +481,15 @@ def ci_job_facts(run, label):
 
 
 def ci_scope_ok(run):
-    """Same-definition scope: target workflow and pull_request event when declared."""
-    if run["workflow"] is not None and run["workflow"] != CI_WORKFLOW_NAME:
-        return False
-    if run["event"] is not None and run["event"] != CI_EVENT:
-        return False
-    return True
+    """Same-definition scope: workflow and event must be explicit and exactly match."""
+    return run["workflow"] == CI_WORKFLOW_NAME and run["event"] == CI_EVENT
 
 
 def ci_classify(run, facts, seen_heads):
     """One mutually exclusive category per record; every accepted record is counted."""
     if not ci_scope_ok(run):
         return "out_of_scope"
-    if run["status"] in CI_INCOMPLETE_STATUSES or run["conclusion"] is None:
+    if run["status"] != "completed" or run["conclusion"] is None:
         return "incomplete"
     if run["conclusion"] == "cancelled":
         return "cancelled"
@@ -631,6 +626,7 @@ def ci_report(samples, deduped):
     cache_counts = {"hit": 0, "miss": 0, "unknown": 0}
     for sample in valid:
         cache_counts[sample["cache"]] += 1
+    known_cache = cache_counts["hit"] + cache_counts["miss"]
     total = len(samples)
     if sum(categories.values()) != total:
         raise ValueError("category counts do not sum to total")
@@ -648,7 +644,7 @@ def ci_report(samples, deduped):
         "rerun": {"n": len(reruns), "rate": round(len(reruns) / total, 4) if total else None,
                   "run_ids": [s["run"] for s in reruns], "repeated_head_shas": repeated_heads},
         "cache": {"counts": cache_counts, "hit_rate": (
-            round(cache_counts["hit"] / valid_n, 4) if valid_n else None)},
+            round(cache_counts["hit"] / known_cache, 4) if known_cache else None)},
         "run_to_complete_seconds": ci_distribution([s["_execution_us"] for s in valid]),
         "dependency_install_seconds": ci_distribution([s["_install_us"] for s in valid]),
         "proven": valid_n >= CI_MIN_SAMPLES,
@@ -699,15 +695,20 @@ def ci_compare(before_records, after_records):
     run_after = ci_p95_us([s["_execution_us"] for s in after_valid]) if sufficient else None
     install_before = ci_p50_us([s["_install_us"] for s in before_valid]) if sufficient else None
     install_after = ci_p50_us([s["_install_us"] for s in after_valid]) if sufficient else None
-    run_met = None
-    install_met = None
-    if sufficient:
-        run_met = run_before > 0 and Fraction(run_after) * 4 <= Fraction(run_before) * 3
-        install_met = install_before > 0 and install_after * 10 <= install_before * 7
+    if not sufficient:
+        status, reason = "unproven", (
+            f"before n={len(before_valid)}, after n={len(after_valid)}; both need >= {CI_MIN_SAMPLES} valid samples")
+    elif run_before <= 0 or install_before <= 0:
+        status, reason = "unproven", "baseline percentile is zero; relative reduction is undefined"
+    else:
+        status, reason = "proven", None
+    proven = status == "proven"
+    run_met = (Fraction(run_after) * 4 <= Fraction(run_before) * 3) if proven else None
+    install_met = (install_after * 10 <= install_before * 7) if proven else None
     run_drop = (float(round(Fraction(run_before - run_after, run_before), 6))
-                if sufficient and run_before > 0 else None)
+                if proven else None)
     install_drop = (float(round(Fraction(install_before - install_after, install_before), 6))
-                    if sufficient and install_before > 0 else None)
+                    if proven else None)
     targets = {
         "run_to_complete_p95": {"before_seconds": ci_seconds(run_before), "after_seconds": ci_seconds(run_after),
                                 "reduction": run_drop, "target": CI_TARGETS["run_to_complete_p95_reduction"],
@@ -718,13 +719,6 @@ def ci_compare(before_records, after_records):
                                    "target": CI_TARGETS["dependency_install_p50_reduction"],
                                    "met": install_met},
     }
-    if not sufficient:
-        status, reason = "unproven", (
-            f"before n={len(before_valid)}, after n={len(after_valid)}; both need >= {CI_MIN_SAMPLES} valid samples")
-    elif run_before <= 0 or install_before <= 0:
-        status, reason = "unproven", "baseline percentile is zero; relative reduction is undefined"
-    else:
-        status, reason = "proven", None
     result = {
         "contract": CI_CONTRACT,
         "status": status,
