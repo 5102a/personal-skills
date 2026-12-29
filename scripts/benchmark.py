@@ -2,6 +2,7 @@
 """Run paired CLI workloads against two local trees without touching client state."""
 
 import argparse
+from datetime import datetime
 import hashlib
 import json
 import math
@@ -226,15 +227,414 @@ def aggregate(rows):
     return summary
 
 
+CI_CONTRACT = "ci-timing-v1"
+CI_MIN_SAMPLES = 30
+CI_TARGETS = {"run_to_complete_p95_reduction": 0.25, "dependency_install_p50_reduction": 0.30}
+CI_GATE_JOB = "gate"
+CI_COMPLETE_JOB = "CI Complete"
+CI_DEPENDENCY_STEP = "Install locked gate and screenshot dependencies"
+CI_RUN_KEYS = frozenset({"databaseId", "headSha", "attempt", "createdAt", "startedAt", "updatedAt",
+                         "conclusion", "status", "event", "workflowName", "jobs"})
+CI_FAILURE_CONCLUSIONS = frozenset({"failure", "timed_out", "startup_failure", "action_required"})
+CI_TIMESTAMP_RE = re.compile(
+    r"[0-9]{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))", re.ASCII)
+CI_SHA_RE = re.compile(r"[0-9a-f]{40}", re.ASCII)
+
+
+def ci_timestamp(value, label):
+    if not isinstance(value, str) or value.endswith("-00:00") or not CI_TIMESTAMP_RE.fullmatch(value):
+        raise ValueError(f"{label}: missing or malformed timezone-aware timestamp")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def ci_span(start, end, label):
+    start_at, end_at = ci_timestamp(start, f"{label}.startedAt"), ci_timestamp(end, f"{label}.completedAt")
+    seconds = (end_at - start_at).total_seconds()
+    if seconds < 0:
+        raise ValueError(f"{label}: negative duration")
+    return round(seconds, 3)
+
+
+def ci_percentile(values, quantile):
+    ordered = sorted(values)
+    return round(ordered[math.ceil(quantile * len(ordered)) - 1], 3)
+
+
+def ci_distribution(values):
+    """Nearest-rank P50/P95. P95 stays unproven (null) below the 30-sample tail."""
+    ordered = sorted(values)
+    if not ordered:
+        return {"n": 0, "p50": None, "p95": None, "min": None, "max": None}
+    return {
+        "n": len(ordered),
+        "p50": round(statistics.median(ordered), 3),
+        "p95": ci_percentile(ordered, .95) if len(ordered) >= CI_MIN_SAMPLES else None,
+        "min": round(ordered[0], 3),
+        "max": round(ordered[-1], 3),
+    }
+
+
+def ci_unique_keys(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def ci_field(obj, *names):
+    for name in names:
+        if name in obj:
+            return obj[name]
+    return None
+
+
+def ci_nonempty(value):
+    return isinstance(value, str) and bool(value) and value.strip() == value and value.isprintable()
+
+
+def ci_workflow_run(record, label):
+    """Validate one `gh run list` record plus its `gh run view --json jobs` payload."""
+    if not isinstance(record, dict):
+        raise ValueError(f"{label}: run record must be an object")
+    unknown = sorted(set(record) - CI_RUN_KEYS)
+    if unknown:
+        raise ValueError(f"{label}: unsupported keys {unknown}")
+    run_id = ci_field(record, "databaseId", "database_id")
+    if type(run_id) is not int or run_id <= 0:
+        raise ValueError(f"{label}: databaseId must be a positive integer")
+    head = ci_field(record, "headSha", "head_sha")
+    if not isinstance(head, str) or not CI_SHA_RE.fullmatch(head):
+        raise ValueError(f"{label}: headSha must be a 40-character lowercase hex digest")
+    attempt = record.get("attempt", 1)
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError(f"{label}: attempt must be a positive integer")
+    workflow = record.get("workflowName")
+    if workflow is not None and not ci_nonempty(workflow):
+        raise ValueError(f"{label}: workflowName must be a nonempty string")
+    event = record.get("event")
+    if event is not None and not ci_nonempty(event):
+        raise ValueError(f"{label}: event must be a nonempty string")
+    created = ci_timestamp(record.get("createdAt"), f"{label}.createdAt")
+    started_raw = record.get("startedAt")
+    updated_raw = record.get("updatedAt")
+    started = ci_timestamp(started_raw, f"{label}.startedAt") if started_raw is not None else None
+    updated = ci_timestamp(updated_raw, f"{label}.updatedAt") if updated_raw is not None else None
+    if started is not None and started < created:
+        raise ValueError(f"{label}: startedAt precedes createdAt (out-of-order timestamps)")
+    if updated is not None and started is not None and updated < started:
+        raise ValueError(f"{label}: updatedAt precedes startedAt (out-of-order timestamps)")
+    status = record.get("status")
+    if status is not None and not ci_nonempty(status):
+        raise ValueError(f"{label}: status must be a nonempty string")
+    conclusion = record.get("conclusion")
+    if conclusion is not None and not ci_nonempty(conclusion):
+        raise ValueError(f"{label}: conclusion must be a nonempty string or null")
+    jobs = record.get("jobs")
+    if jobs is not None and not isinstance(jobs, list):
+        raise ValueError(f"{label}: jobs must be a list")
+    return {
+        "run": run_id, "head": head, "attempt": attempt, "workflow": workflow, "event": event,
+        "createdAt": created, "startedAt": started, "updatedAt": updated, "status": status,
+        "conclusion": conclusion, "jobs": jobs,
+    }
+
+
+def ci_step_matches(step):
+    """Recognize the locked dependency install step (and optional cache markers) by name."""
+    if not isinstance(step, dict):
+        return False
+    name = ci_field(step, "name")
+    if not isinstance(name, str):
+        return False
+    lowered = name.casefold()
+    if CI_DEPENDENCY_STEP.casefold() in lowered:
+        return True
+    return "install locked" in lowered or ("dependency" in lowered and "install" in lowered) or (
+        "dependencies" in lowered and "install" in lowered)
+
+
+def ci_step_cache(step, job):
+    """Extract cache status from explicit step/job annotations; never infer a hit."""
+    for container in (step, job):
+        if not isinstance(container, dict):
+            continue
+        for key in ("cacheHit", "cache_hit", "cache"):
+            if key not in container:
+                continue
+            value = container[key]
+            if value is True or value is False:
+                return "hit" if value else "miss"
+            if isinstance(value, str):
+                lowered = value.casefold()
+                if lowered in ("hit", "cached", "cache-hit", "true"):
+                    return "hit"
+                if lowered in ("miss", "uncached", "cache-miss", "false"):
+                    return "miss"
+                if lowered == "unknown":
+                    return "unknown"
+    annotations = []
+    for container in (step, job):
+        if isinstance(container, dict) and isinstance(container.get("annotations"), list):
+            annotations.extend(container["annotations"])
+    for annotation in annotations:
+        if isinstance(annotation, str):
+            lowered = annotation.casefold()
+            if "cache hit" in lowered or "cache-hit" in lowered or "cache restored" in lowered:
+                return "hit"
+            if "cache miss" in lowered or "cache-miss" in lowered:
+                return "miss"
+    return "unknown"
+
+
+def ci_step_duration(step, label):
+    completed = ci_field(step, "completedAt", "completed_at")
+    started = ci_field(step, "startedAt", "started_at")
+    if completed is None or started is None:
+        return None
+    return ci_span(started, completed, label)
+
+
+def ci_job_facts(run, label):
+    """Return per-job timings, dependency-install durations, and explicit cache status."""
+    jobs = run["jobs"]
+    if jobs is None:
+        return {"gate_seconds": None, "complete_seconds": None, "install_seconds": None,
+                "cache": "unknown", "missing": "jobs"}
+    by_name = {}
+    for index, job in enumerate(jobs, 1):
+        if not isinstance(job, dict):
+            raise ValueError(f"{label}.jobs[{index}]: job must be an object")
+        name = ci_field(job, "name")
+        if not ci_nonempty(name):
+            raise ValueError(f"{label}.jobs[{index}]: missing job name")
+        if name in by_name:
+            raise ValueError(f"{label}: duplicate job {name!r}")
+        by_name[name] = job
+    facts = {"gate_seconds": None, "complete_seconds": None, "install_seconds": None,
+             "cache": "unknown", "missing": None}
+    gate = by_name.get(CI_GATE_JOB)
+    complete = by_name.get(CI_COMPLETE_JOB)
+    if gate is None:
+        facts["missing"] = "gate"
+    if complete is None:
+        facts["missing"] = "CI Complete" if facts["missing"] is None else facts["missing"]
+    if gate is not None:
+        completed = ci_field(gate, "completedAt", "completed_at")
+        started = ci_field(gate, "startedAt", "started_at")
+        if completed is not None and started is not None:
+            facts["gate_seconds"] = ci_span(started, completed, f"{label}.gate")
+        steps = ci_field(gate, "steps")
+        if isinstance(steps, list):
+            install_steps = [step for step in steps if ci_step_matches(step)]
+            if len(install_steps) > 1:
+                raise ValueError(f"{label}: multiple dependency install steps in gate")
+            for step in steps:
+                cache = ci_step_cache(step, gate)
+                if cache != "unknown":
+                    facts["cache"] = cache
+                if install_steps and step is install_steps[0]:
+                    facts["install_seconds"] = ci_step_duration(step, f"{label}.install")
+        elif steps is not None:
+            raise ValueError(f"{label}: gate steps must be a list")
+        if facts["cache"] == "unknown":
+            facts["cache"] = ci_step_cache({}, gate)
+    if complete is not None:
+        completed = ci_field(complete, "completedAt", "completed_at")
+        started = ci_field(complete, "startedAt", "started_at")
+        if completed is not None and started is not None:
+            facts["complete_seconds"] = ci_span(started, completed, f"{label}.CI Complete")
+    return facts
+
+
+def ci_classify(run, facts, seen_heads):
+    """Assign one mutually exclusive category; never drop a malformed record silently."""
+    if run["status"] in ("queued", "in_progress", "waiting", "requested", "pending") or run["conclusion"] is None:
+        return "incomplete"
+    if run["conclusion"] == "cancelled":
+        return "cancelled"
+    if run["conclusion"] in CI_FAILURE_CONCLUSIONS:
+        return "failure"
+    if run["conclusion"] != "success":
+        return "other_conclusion"
+    if run["attempt"] > 1 or seen_heads.get(run["head"], 0) > 1:
+        return "rerun"
+    if facts["missing"] is not None:
+        return "incomplete"
+    if facts["gate_seconds"] is None or facts["complete_seconds"] is None:
+        return "missing_timestamps"
+    return "valid"
+
+
+def ci_sample(record, index, seen_heads):
+    label = f"sample[{index}]"
+    run = ci_workflow_run(record, label)
+    facts = ci_job_facts(run, label)
+    queued = None
+    if run["startedAt"] is not None:
+        queued = round((run["startedAt"] - run["createdAt"]).total_seconds(), 3)
+    run_seconds = None
+    if run["startedAt"] is not None and run["updatedAt"] is not None:
+        run_seconds = round((run["updatedAt"] - run["createdAt"]).total_seconds(), 3)
+    category = ci_classify(run, facts, seen_heads)
+    if category == "valid" and run_seconds is None:
+        category = "missing_timestamps"
+    if category == "valid" and facts["install_seconds"] is None:
+        category = "missing_install_step"
+    return {
+        "run": run["run"], "head": run["head"], "attempt": run["attempt"],
+        "conclusion": run["conclusion"], "status": run["status"],
+        "category": category, "queued_seconds": queued, "run_seconds": run_seconds,
+        "gate_seconds": facts["gate_seconds"], "complete_seconds": facts["complete_seconds"],
+        "install_seconds": facts["install_seconds"], "cache": facts["cache"],
+    }
+
+
+def ci_analyze(records):
+    """Compute same-definition CI timing distributions and explicit categories."""
+    if not isinstance(records, list):
+        raise ValueError("sample file must contain a JSON array of run objects")
+    seen_heads = {}
+    for record in records:
+        if isinstance(record, dict) and isinstance(ci_field(record, "headSha", "head_sha"), str):
+            head = ci_field(record, "headSha", "head_sha")
+            seen_heads[head] = seen_heads.get(head, 0) + 1
+    samples, errors, seen_runs = [], [], set()
+    for index, record in enumerate(records, 1):
+        try:
+            sample = ci_sample(record, index, seen_heads)
+            key = (sample["run"], sample["attempt"])
+            if key in seen_runs:
+                raise ValueError(f"duplicate run {sample['run']} attempt {sample['attempt']}")
+            seen_runs.add(key)
+            samples.append(sample)
+        except ValueError as error:
+            errors.append({"index": index, "error": str(error)})
+    categories = {}
+    for sample in samples:
+        categories[sample["category"]] = categories.get(sample["category"], 0) + 1
+    valid = [sample for sample in samples if sample["category"] == "valid"]
+    queued = [s["queued_seconds"] for s in samples if s["queued_seconds"] is not None]
+    cancelled = [s for s in samples if s["category"] == "cancelled"]
+    failed = [s for s in samples if s["category"] == "failure"]
+    reruns = [s for s in samples if s["attempt"] > 1 or seen_heads.get(s["head"], 0) > 1]
+    cache_counts = {"hit": 0, "miss": 0, "unknown": 0}
+    for sample in valid:
+        cache_counts[sample["cache"]] += 1
+    total = len(records)
+    valid_n = len(valid)
+    report = {
+        "contract": CI_CONTRACT,
+        "total": total,
+        "accepted": len(samples),
+        "rejected": len(errors),
+        "errors": errors,
+        "categories": categories,
+        "queued_seconds": ci_distribution(queued),
+        "cancelled": {"n": len(cancelled), "rate": round(len(cancelled) / total, 4) if total else None,
+                      "run_ids": [s["run"] for s in cancelled]},
+        "failure": {"n": len(failed), "rate": round(len(failed) / total, 4) if total else None,
+                    "run_ids": [s["run"] for s in failed]},
+        "rerun": {"n": len(reruns), "rate": round(len(reruns) / total, 4) if total else None,
+                  "run_ids": [s["run"] for s in reruns]},
+        "cache": {"counts": cache_counts, "hit_rate": (
+            round(cache_counts["hit"] / valid_n, 4) if valid_n else None)},
+        "run_to_complete_seconds": ci_distribution([s["run_seconds"] for s in valid]),
+        "dependency_install_seconds": ci_distribution([s["install_seconds"] for s in valid]),
+        "proven": valid_n >= CI_MIN_SAMPLES,
+        "status": "proven" if valid_n >= CI_MIN_SAMPLES else "unproven",
+        "min_samples": CI_MIN_SAMPLES,
+        "samples": samples,
+    }
+    if valid_n < CI_MIN_SAMPLES:
+        report["reason"] = f"only {valid_n} valid samples; at least {CI_MIN_SAMPLES} required"
+    return report
+
+
+def ci_reduction(before, after):
+    if before is None or after is None or before == 0:
+        return None
+    return round((before - after) / before, 4)
+
+
+def ci_compare(before_records, after_records):
+    """Recompute baseline vs candidate with explicit unproven semantics below 30 samples."""
+    before = ci_analyze(before_records)
+    after = ci_analyze(after_records)
+    run_before = before["run_to_complete_seconds"]["p95"]
+    run_after = after["run_to_complete_seconds"]["p95"]
+    install_before = before["dependency_install_seconds"]["p50"]
+    install_after = after["dependency_install_seconds"]["p50"]
+    run_drop = ci_reduction(run_before, run_after)
+    install_drop = ci_reduction(install_before, install_after)
+    sufficient = before["proven"] and after["proven"]
+    proven = sufficient and run_drop is not None and install_drop is not None
+    targets = {
+        "run_to_complete_p95": {"reduction": run_drop, "target": CI_TARGETS["run_to_complete_p95_reduction"],
+                                "met": None if not proven else run_drop >= CI_TARGETS["run_to_complete_p95_reduction"]},
+        "dependency_install_p50": {"reduction": install_drop,
+                                   "target": CI_TARGETS["dependency_install_p50_reduction"],
+                                   "met": None if not proven else install_drop >= CI_TARGETS["dependency_install_p50_reduction"]},
+    }
+    if not sufficient:
+        status = "unproven"
+        reason = (f"before n={before['run_to_complete_seconds']['n']}, "
+                  f"after n={after['run_to_complete_seconds']['n']}; both need >= {CI_MIN_SAMPLES} valid samples")
+    elif not proven:
+        status = "unproven"
+        reason = "a required distribution has no defined percentile"
+    else:
+        status = "proven"
+        reason = None
+    result = {
+        "contract": CI_CONTRACT,
+        "status": status,
+        "proven": proven,
+        "min_samples": CI_MIN_SAMPLES,
+        "targets": targets,
+        "before": before,
+        "after": after,
+    }
+    if reason:
+        result["reason"] = reason
+    return result
+
+
+def ci_cli(args):
+    def load(path):
+        raw = path.read_text(encoding="utf-8")
+        return json.loads(raw, object_pairs_hook=ci_unique_keys)
+
+    try:
+        if args.ci_sample:
+            report = ci_analyze(load(args.ci_sample))
+        elif args.ci_compare:
+            report = ci_compare(load(args.ci_compare[0]), load(args.ci_compare[1]))
+        else:
+            raise ValueError("choose --ci-sample or --ci-compare BEFORE AFTER")
+    except (OSError, ValueError, TypeError, RecursionError) as error:
+        print(f"benchmark.py: {error}", file=sys.stderr)
+        raise SystemExit(2)
+    print(json.dumps(report, indent=2))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, required=True, help="trusted complete snapshot of the old version")
+    parser.add_argument("--baseline", type=Path, help="trusted complete snapshot of the old version")
     parser.add_argument("--candidate", type=Path, default=ROOT)
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--workload", choices=["sessions", "ui", "calibration"], default="sessions")
     parser.add_argument("--sessions", type=int, default=8)
     parser.add_argument("--progress", action="store_true", help="emit validated pairs to stderr as JSON Lines")
+    parser.add_argument("--ci-sample", type=Path, metavar="FILE",
+                        help="offline CI timing contract over one gh run list/view JSON export")
+    parser.add_argument("--ci-compare", type=Path, nargs=2, metavar=("BEFORE", "AFTER"),
+                        help="offline baseline vs candidate CI contract comparison")
     opts = parser.parse_args()
+    if opts.ci_sample or opts.ci_compare:
+        ci_cli(opts)
+        return
+    if opts.baseline is None:
+        parser.error("--baseline is required unless --ci-sample or --ci-compare is used")
     roots = [opts.baseline.resolve(), opts.candidate.resolve()]
     if opts.runs < 1 or opts.sessions < 0 or roots[0] == roots[1]:
         parser.error("use two distinct trees, positive runs and nonnegative session count")
