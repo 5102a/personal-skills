@@ -413,8 +413,54 @@ def ci_identity_check(job, run, label):
             raise ValueError(f"{label}.{key}: does not match run headSha")
 
 
+def ci_optional_text(container, label, key):
+    value = container.get(key)
+    if value is not None and not ci_nonempty(value):
+        raise ValueError(f"{label}.{key}: must be a nonempty string or null")
+    return value
+
+
+def ci_validate_step(step, label):
+    """Validate one step object's name, status, timestamps and cache fields."""
+    if not isinstance(step, dict):
+        raise ValueError(f"{label}: step must be an object")
+    if not ci_nonempty(step.get("name")):
+        raise ValueError(f"{label}: step name must be a nonempty string")
+    ci_optional_text(step, label, "status")
+    ci_optional_text(step, label, "conclusion")
+    ci_step_duration(step, label)
+    return ci_cache_state(step, label)
+
+
+def ci_validate_job(job, run, label):
+    """Validate one job object's identity, status, timestamps, cache and steps."""
+    if not isinstance(job, dict):
+        raise ValueError(f"{label}: job must be an object")
+    name = ci_field(job, "name")
+    if not ci_nonempty(name):
+        raise ValueError(f"{label}: missing job name")
+    ci_identity_check(job, run, label)
+    ci_optional_text(job, label, "status")
+    ci_optional_text(job, label, "conclusion")
+    started = ci_timestamp_field(job, label, "startedAt", "started_at")
+    completed = ci_timestamp_field(job, label, "completedAt", "completed_at")
+    if started is not None and completed is not None and completed < started:
+        raise ValueError(f"{label}: completedAt precedes startedAt")
+    cache = ci_cache_state(job, label)
+    steps = None
+    if "steps" in job:
+        steps = job["steps"]
+        if not isinstance(steps, list):
+            raise ValueError(f"{label}.steps: must be a list")
+        for index, step in enumerate(steps, 1):
+            ci_validate_step(step, f"{label}.steps[{index}]")
+    return name, {"started": started, "completed": completed,
+                  "status": job.get("status"), "conclusion": job.get("conclusion"),
+                  "cache": cache, "steps": steps}
+
+
 def ci_job_facts(run, label):
-    """Validate every present job and step before checking for missing jobs."""
+    """Validate every present job and step before applying business classification."""
     jobs = run["jobs"]
     facts = {"present": jobs is not None, "gate": None, "complete": None,
              "gate_started": None, "gate_completed": None, "gate_status": None, "gate_conclusion": None,
@@ -426,60 +472,43 @@ def ci_job_facts(run, label):
         return facts
     by_name = {}
     for index, job in enumerate(jobs, 1):
-        if not isinstance(job, dict):
-            raise ValueError(f"{label}.jobs[{index}]: job must be an object")
-        name = ci_field(job, "name")
-        if not ci_nonempty(name):
-            raise ValueError(f"{label}.jobs[{index}]: missing job name")
+        job_label = f"{label}.jobs[{index}]"
+        name, details = ci_validate_job(job, run, job_label)
         if name in by_name:
             raise ValueError(f"{label}: duplicate job {name!r}")
-        ci_identity_check(job, run, f"{label}.jobs[{index}]")
-        by_name[name] = job
-    gate, complete = by_name.get(CI_GATE_JOB), by_name.get(CI_COMPLETE_JOB)
-    facts["gate"], facts["complete"] = gate, complete
-    for job, prefix, tag in ((gate, "gate", "gate"), (complete, "CI Complete", "complete")):
-        if job is None:
+        by_name[name] = (details, job_label)
+    for key, tag in ((CI_GATE_JOB, "gate"), (CI_COMPLETE_JOB, "complete")):
+        if key not in by_name:
             continue
-        started = ci_timestamp_field(job, f"{label}.{prefix}", "startedAt", "started_at")
-        completed = ci_timestamp_field(job, f"{label}.{prefix}", "completedAt", "completed_at")
-        if started is not None and completed is not None and completed < started:
-            raise ValueError(f"{label}.{prefix}: completedAt precedes startedAt")
-        facts[f"{tag}_started"] = started
-        facts[f"{tag}_completed"] = completed
-        status = job.get("status")
-        if status is not None and not ci_nonempty(status):
-            raise ValueError(f"{label}.{prefix}: invalid status")
-        conclusion = job.get("conclusion")
-        if conclusion is not None and not ci_nonempty(conclusion):
-            raise ValueError(f"{label}.{prefix}: invalid conclusion")
-        facts[f"{tag}_status"] = status
-        facts[f"{tag}_conclusion"] = conclusion
-    if gate is not None:
-        steps = ci_field(gate, "steps")
-        if steps is not None and not isinstance(steps, list):
-            raise ValueError(f"{label}: gate steps must be a list")
-        install_steps = []
-        for index, step in enumerate(steps or [], 1):
-            if not isinstance(step, dict):
-                raise ValueError(f"{label}.gate.steps[{index}]: step must be an object")
-            if ci_step_matches(step):
-                install_steps.append((index, step))
-        if len(install_steps) > 1:
-            raise ValueError(f"{label}: multiple dependency install steps in gate")
-        if install_steps:
-            index, step = install_steps[0]
-            step_label = f"{label}.gate.steps[{index}]"
-            facts["install_found"] = True
-            facts["install_started"], facts["install_completed"] = ci_step_duration(step, step_label)
-            facts["install_status"] = step.get("status")
-            facts["install_conclusion"] = step.get("conclusion")
-            step_cache = ci_cache_state(step, step_label)
-            job_cache = ci_cache_state(gate, f"{label}.gate")
-            states = {state for state in step_cache + job_cache}
-            if len(states) == 1:
-                facts["cache"] = states.pop()
-            elif states:
-                facts["cache"] = "unknown"
+        details, _ = by_name[key]
+        facts[f"{tag}_started"] = details["started"]
+        facts[f"{tag}_completed"] = details["completed"]
+        facts[f"{tag}_status"] = details["status"]
+        facts[f"{tag}_conclusion"] = details["conclusion"]
+        if key == CI_GATE_JOB:
+            facts["gate"] = details
+        else:
+            facts["complete"] = details
+    if CI_GATE_JOB not in by_name:
+        return facts
+    gate_details, gate_label = by_name[CI_GATE_JOB]
+    install_steps = []
+    for index, step in enumerate(gate_details["steps"] or [], 1):
+        if ci_step_matches(step):
+            install_steps.append((index, step))
+    if len(install_steps) > 1:
+        raise ValueError(f"{label}: multiple dependency install steps in gate")
+    if install_steps:
+        index, step = install_steps[0]
+        step_label = f"{gate_label}.steps[{index}]"
+        facts["install_found"] = True
+        facts["install_started"] = ci_timestamp_field(step, step_label, "startedAt", "started_at")
+        facts["install_completed"] = ci_timestamp_field(step, step_label, "completedAt", "completed_at")
+        facts["install_status"] = step.get("status")
+        facts["install_conclusion"] = step.get("conclusion")
+        states = set(ci_cache_state(step, step_label)) | set(gate_details["cache"])
+        if len(states) == 1:
+            facts["cache"] = states.pop()
     return facts
 
 
@@ -502,14 +531,11 @@ def ci_classify(run, facts, seen_heads):
         return "other_conclusion"
     if run["attempt"] > 1 or seen_heads.get(run["head"], 0) > 1:
         return "rerun"
-    if not facts["present"]:
+    if not facts["present"] or facts["gate"] is None or facts["complete"] is None:
         return "incomplete"
-    gate, complete = facts["gate"], facts["complete"]
-    if gate is None or complete is None:
+    if facts["gate_status"] != "completed" or facts["gate_conclusion"] != "success":
         return "incomplete"
-    if gate.get("status") != "completed" or gate.get("conclusion") != "success":
-        return "incomplete"
-    if complete.get("status") != "completed" or complete.get("conclusion") != "success":
+    if facts["complete_status"] != "completed" or facts["complete_conclusion"] != "success":
         return "incomplete"
     if (facts["gate_started"] is None or facts["gate_completed"] is None
             or facts["complete_started"] is None or facts["complete_completed"] is None
