@@ -46,6 +46,9 @@ ALPHA_BODY = (
     "```md\n[hidden](references/hidden.md)\n```\n"
 )
 BETA_BODY = "# Beta\n\nNo references here.\n"
+NEW_PATH_OTHER_DESC = "Other description"
+NEW_PATH_KEY = "skills/writing/fresh"
+NEW_PATH_OTHER = "skills/writing/other"
 WRAPPER = (
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
@@ -372,6 +375,137 @@ class TokenBudgetTest(unittest.TestCase):
                       *({key: bad} for bad in malformed)]:
             with self.subTest(value=value):
                 self.check_transition(key, original, {**baseline, "transitions": value}, 2)
+
+    def fingerprint(self, documents):
+        return hashlib.sha256(
+            json.dumps(documents, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+
+    def new_path_case(self, *, description="Fresh skill description",
+                      body="[read](references/a.md)", reference="New reference body",
+                      expires="2099-12-31", reason="Register the reviewed new skill path"):
+        repo = self.tmp / "new_path"
+        other_doc = skill_text("other", NEW_PATH_OTHER_DESC, "No references here.\n")
+        documents = {"SKILL.md": skill_text("fresh", description, body)}
+        if reference is not None:
+            documents["references/a.md"] = reference
+        files = dict(documents)
+        write_text(repo / NEW_PATH_OTHER / "SKILL.md", other_doc)
+        primary_total = len(description) + len(NEW_PATH_OTHER_DESC)
+        item = {
+            "documents_sha256": self.fingerprint(documents),
+            "directory_sha256": self.fingerprint(files),
+            "description_tokens": {
+                "o200k_base": len(description), "cl100k_base": 2 * len(description)},
+            "resident_description_total": {
+                "o200k_base": primary_total, "cl100k_base": 2 * primary_total},
+            "resident_description_margin": budget.RESIDENT_DESCRIPTION_LIMIT - primary_total,
+            "reference_count": len(documents) - 1,
+            "reason": reason,
+            "expires": expires,
+        }
+        baseline = {
+            NEW_PATH_OTHER: self.fingerprint({"SKILL.md": other_doc}),
+            "transitions": {},
+            "new_path_transitions": {NEW_PATH_KEY: item},
+        }
+        return repo, files, item, baseline
+
+    def write_new_path(self, repo, files):
+        directory = repo / NEW_PATH_KEY
+        if directory.exists():
+            shutil.rmtree(directory)
+        for rel, content in files.items():
+            write_text(directory / rel, content)
+
+    def check_new_path(self, repo, baseline, expected):
+        write_text(repo / "tests/token-baseline.json", json.dumps(baseline))
+        code, out, err = self.run_main(["--repo", repo, "--json", "--check"])
+        self.assertEqual(code, expected, err)
+        if expected == 2:
+            self.assertEqual(out, "")
+            self.assertIn("transition", err)
+        else:
+            self.assertEqual(json.loads(out)["evaluation"]["check_passed"], expected == 0)
+        return err
+
+    def test_new_path_transition_accepts_absent_and_exact_target(self):
+        repo, files, _item, baseline = self.new_path_case()
+        self.check_new_path(repo, baseline, 0)
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, baseline, 0)
+
+    def test_new_path_transition_rejects_third_state(self):
+        repo, files, _item, baseline = self.new_path_case()
+        for rel in files:
+            with self.subTest(tampered=rel):
+                self.write_new_path(repo, {**files, rel: files[rel] + "!"})
+                self.check_new_path(repo, baseline, 1)
+        self.write_new_path(repo, {**files, "scripts/tool.py": "print('tool')\n"})
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_rejects_unregistered_paths(self):
+        repo, files, _item, baseline = self.new_path_case()
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, {k: v for k, v in baseline.items() if k != "new_path_transitions"}, 1)
+        self.write_new_path(repo, {"references/a.md": "orphaned without an entry\n"})
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_requires_complete_reachable_references(self):
+        for changes in ({"body": "No link here"}, {"reference": "[lost](missing.md)"}):
+            with self.subTest(changes=changes):
+                repo, files, _item, baseline = self.new_path_case(**changes)
+                self.write_new_path(repo, files)
+                self.check_new_path(repo, baseline, 1)
+        repo, files, item, baseline = self.new_path_case()
+        baseline["new_path_transitions"][NEW_PATH_KEY]["reference_count"] = item["reference_count"] + 1
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_enforces_catalog_budget(self):
+        for total, expected in ((718, 0), (719, 1)):
+            with self.subTest(total=total):
+                description = "x" * (total - len(NEW_PATH_OTHER_DESC))
+                repo, files, _item, baseline = self.new_path_case(description=description)
+                self.write_new_path(repo, files)
+                self.check_new_path(repo, baseline, expected)
+        repo, _files, _item, baseline = self.new_path_case(
+            description="x" * (719 - len(NEW_PATH_OTHER_DESC)))
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_registration_must_be_well_formed(self):
+        repo, files, item, baseline = self.new_path_case()
+        self.write_new_path(repo, files)
+        malformed = [
+            {}, {**item, "skip": True}, {**item, "reason": " "},
+            {**item, "expires": "2000-01-01"}, {**item, "expires": "bad"},
+            {**item, "documents_sha256": "*"}, {**item, "directory_sha256": "*"},
+            {**item, "description_tokens": {}},
+            {**item, "description_tokens": {"o200k_base": True, "cl100k_base": 2}},
+            {**item, "resident_description_total": {}},
+            {**item, "resident_description_margin": "0"},
+            {**item, "resident_description_margin": item["resident_description_margin"] + 1},
+            {**item, "reference_count": -1},
+            {**item, "reference_count": True},
+        ]
+        malformed.extend({k: v for k, v in item.items() if k != missing} for missing in item)
+        values = [None, [], {"*": item}, {"skills/writing/Fresh": item},
+                  {"skills/writing/fresh/extra": item},
+                  {NEW_PATH_KEY: item, NEW_PATH_OTHER: item},
+                  *({NEW_PATH_KEY: bad} for bad in malformed)]
+        for value in values:
+            with self.subTest(value=value):
+                self.check_new_path(repo, {**baseline, "new_path_transitions": value}, 2)
+
+    def test_new_path_transition_is_optional_and_keeps_transitions_strict(self):
+        repo, _files, _item, baseline = self.new_path_case()
+        self.check_new_path(repo, {k: v for k, v in baseline.items() if k != "new_path_transitions"}, 0)
+        unknown = {"skills/writing/missing": {
+            "documents_sha256": "0" * 64,
+            "description_tokens": {"o200k_base": 1, "cl100k_base": 1},
+            "reason": "Reviewed", "expires": "2099-12-31"}}
+        self.check_new_path(repo, {**baseline, "transitions": unknown}, 2)
+        self.check_new_path(repo, {**baseline, "transitions": {NEW_PATH_KEY: unknown["skills/writing/missing"]}}, 2)
 
     def test_json_schema_keys_and_determinism(self):
         report = self.report()

@@ -39,6 +39,16 @@ PRIMARY_ENCODING = "o200k_base"
 ANNOTATION_ENCODING = "cl100k_base"
 ENCODINGS = (PRIMARY_ENCODING, ANNOTATION_ENCODING)
 RESIDENT_DESCRIPTION_LIMIT = 718
+NEW_PATH_FIELDS = frozenset({
+    "documents_sha256",
+    "directory_sha256",
+    "description_tokens",
+    "resident_description_total",
+    "resident_description_margin",
+    "reference_count",
+    "reason",
+    "expires",
+})
 PINNED_TIKTOKEN_VERSION = "0.14.0"
 PINNED_CACHE = {
     PRIMARY_ENCODING: {
@@ -269,6 +279,9 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
         "documents_sha256": hashlib.sha256(
             json.dumps(docs, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest(),
+        "directory_sha256": hashlib.sha256(
+            json.dumps(files, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest(),
         "description_chars": len(description),
         "description_utf8_bytes": len(description.encode("utf-8")),
         "description_tokens": {
@@ -489,6 +502,70 @@ def validate_transitions(expected: dict, transitions: object) -> None:
             raise BudgetError(f"invalid or expired transition: {path}")
 
 
+def validate_new_path_transitions(expected: dict, new_paths: object) -> None:
+    """Structurally validate the absent -> target registrations. Exit code 2."""
+    if not isinstance(new_paths, dict):
+        raise BudgetError("token baseline new_path_transitions must be a mapping")
+    today = datetime.now(timezone.utc).date()
+    for path, item in new_paths.items():
+        if not isinstance(path, str) or not re.fullmatch(r"skills/[a-z0-9-]+/[a-z0-9-]+", path):
+            raise BudgetError(f"invalid new path transition path: {path}")
+        if path in expected:
+            raise BudgetError(f"new path transition already pinned by the baseline: {path}")
+        if not isinstance(item, dict) or set(item) != NEW_PATH_FIELDS:
+            raise BudgetError(f"invalid new path transition fields: {path}")
+        for field in ("documents_sha256", "directory_sha256"):
+            value = item[field]
+            if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+                raise BudgetError(f"invalid new path transition digest: {path}")
+        for field, minimum in (("description_tokens", 1), ("resident_description_total", 0)):
+            counts = item[field]
+            if (not isinstance(counts, dict) or set(counts) != set(ENCODINGS)
+                    or any(type(n) is not int or n < minimum for n in counts.values())):
+                raise BudgetError(f"invalid new path transition {field}: {path}")
+        if type(item["reference_count"]) is not int or item["reference_count"] < 0:
+            raise BudgetError(f"invalid new path transition reference count: {path}")
+        if not isinstance(item["reason"], str) or not item["reason"].strip():
+            raise BudgetError(f"missing new path transition reason: {path}")
+        try:
+            expires = date.fromisoformat(item["expires"])
+        except (TypeError, ValueError) as exc:
+            raise BudgetError(f"invalid new path transition expiry: {path}") from exc
+        if expires.isoformat() != item["expires"] or expires < today:
+            raise BudgetError(f"invalid or expired new path transition: {path}")
+        margin = item["resident_description_margin"]
+        if type(margin) is not int:
+            raise BudgetError(f"invalid new path transition margin: {path}")
+        declared = item["resident_description_total"][PRIMARY_ENCODING]
+        if margin != RESIDENT_DESCRIPTION_LIMIT - declared:
+            raise BudgetError(f"inconsistent new path transition margin: {path}")
+
+
+def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
+                      report: dict[str, object], validator) -> bool:
+    """True when the registered path is in a state other than absent or exact target."""
+    if item["resident_description_margin"] < 0:
+        return True
+    skill_dir = repo / path
+    if actual is None:
+        return skill_dir.exists()
+    if actual["documents_sha256"] != item["documents_sha256"]:
+        return True
+    if actual["directory_sha256"] != item["directory_sha256"]:
+        return True
+    if actual["description_tokens"] != item["description_tokens"]:
+        return True
+    if report["resident_description_total"] != item["resident_description_total"]:
+        return True
+    if len(actual["references"]) != item["reference_count"]:
+        return True
+    if actual["unreferenced_references"]:
+        return True
+    return bool(validator.invalid_resource_links(
+        skill_dir, read_utf8(skill_dir / "SKILL.md", path)
+    ))
+
+
 def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
     baseline = repo / "tests/token-baseline.json"
     # Keep standalone --repo probes usable without a repository contract.
@@ -511,8 +588,11 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
         raise BudgetError(f"token baseline must be a path-to-digest mapping: {baseline}")
     transitions = expected.pop("transitions", {})
     validate_transitions(expected, transitions)
+    new_paths = expected.pop("new_path_transitions", {})
+    validate_new_path_transitions(expected, new_paths)
     actual = {item["path"]: item for item in report["skills"]}
-    changed = expected.keys() ^ actual.keys()
+    registered = set(new_paths)
+    changed = {path for path in expected.keys() ^ actual.keys() if path not in registered}
     for path in expected.keys() & actual.keys():
         item = actual[path]
         if item["documents_sha256"] == expected[path]:
@@ -525,6 +605,11 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
                     repo / path, read_utf8(repo / path / "SKILL.md", path)
                 )):
             changed.add(path)
+    if new_paths:
+        validator = load_link_validator()
+        for path, item in new_paths.items():
+            if new_path_mismatch(repo, path, item, actual.get(path), report, validator):
+                changed.add(path)
     return sorted(changed)
 
 

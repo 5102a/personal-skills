@@ -65,11 +65,45 @@ python -I -B scripts/skills_token_budget.py --check
 
 脚本按技能目录路径核对 `tests/token-baseline.json`。每项指纹把 `SKILL.md` 和全部 `references/**/*.md` 的相对路径映射至 UTF-8 文本，以 `json.dumps(docs, sort_keys=True, ensure_ascii=False)` 序列化，取 UTF-8 字节的 SHA-256。增删或移动入口、改描述、改正文、删除引用文档都会触发差异，即使双编码常驻总量完全相同。辅助程序和资产由其他质量检查覆盖。
 
+`directory_sha256` 用同一序列化规则覆盖该技能目录下**全部文件**的相对路径与文本，仅供新增路径双态过渡精确比对，不参与既有单态与 `transitions` 校验。
+
 本仓必须有可读的基线。外部 `--repo` 若包含同名预算脚本或基线，也执行核对。仅含技能树的独立样本可单测硬顶。偏差路径输出至标准错误，JSON 仍返回计量结果。检查差异时用 `--json` 查看各技能的 `path` 和 `documents_sha256`，逐一核对源文件。顶层 `transitions` 缺省或为 `{}` 时，每项只接受现有指纹。
 
 1. **G 注册**。保留原路径的指纹（from）。在 `transitions` 下用同一完整技能路径登记目标（to）。仅允许四个字段，分别为预审的 `documents_sha256`（入口和所有引用文档的联合指纹，64 位小写十六进制，须与原值不同）、`description_tokens`（仅含 `o200k_base` 和 `cl100k_base` 两个正整数）、非空字符串 `reason` 和 `expires`（UTC 日期 YYYY-MM-DD，当天有效）。同时预审受影响的回归测试固定总量。禁止通配、跳过和从待测树生成期望值。未知技能键、结构错误或过期均退出 2，原态也不能绕过。
 2. **S 落地**。只提交已审内容。目标指纹和两项描述计数必须同时匹配，引用文档须可达，资源链接须有效。仅改引用可保持常驻增量为零。第三种内容、断链、漏引用或实测主口径合计超过 718 均退出 1。附注计数用于识别目标，无总量硬顶。
 3. **G 收口**。在期限内将已核实的目标指纹替换原指纹，删除该过渡项并固定新总量。复验新态通过、旧态被拒。若取消变更则恢复原态后删除过渡项。
+
+### 新增路径双态过渡（`new_path_transitions`）
+
+`transitions` 只覆盖**已在基线中的路径**（from → to）。新增技能路径没有 from 态，须用独立的顶层键 `new_path_transitions` 登记；两个键互不替代，`transitions` 的未知技能键、字段集与过期校验保持原样，仍然退出 `2`。
+
+每个登记项恰好八个字段，缺一、多一或类型不符均退出 `2`：
+
+| 字段 | 规范 |
+| --- | --- |
+| `documents_sha256` | 目标态 `SKILL.md` 与全部 `references/**/*.md` 的联合指纹，64 位小写十六进制 |
+| `directory_sha256` | 目标态该技能目录下**全部文件**（含 `scripts/`、`assets/`、`tests/`）的联合指纹，64 位小写十六进制 |
+| `description_tokens` | 目标态该技能 description 的双编码计数，仅 `o200k_base` 与 `cl100k_base`，正整数 |
+| `resident_description_total` | 目标态**全仓**常驻 description 双编码总量，非负整数 |
+| `resident_description_margin` | 主口径余量，须精确等于 `718 - resident_description_total.o200k_base`，非负才可放行 |
+| `reference_count` | 目标态该技能 `references/**/*.md` 文件数，非负整数 |
+| `reason` | 非空字符串 |
+| `expires` | UTC 日期 `YYYY-MM-DD`，当天有效，早于当天即过期 |
+
+路径键须完整匹配 `skills/<category>/<skill>`（小写字母、数字、连字符），禁止通配符；已由基线单态固定的路径不得再登记为新增路径，否则退出 `2`。禁止从待测树自证：登记值必须来自 G 侧预审的目标文档，不得由被测树反推。
+
+**两态语义**：
+
+| 状态 | 判定 | 退出码 |
+| --- | --- | --- |
+| absent | 该路径目录不存在（`skills/*/*/SKILL.md` 未出现） | `0` |
+| target | 路径存在且**同时**精确匹配：两个指纹、该技能双编码 description、`reference_count`、全仓双编码总量，且无未引用 references、无失效资源链接 | `0` |
+
+第三态一律退出 `1`：任一指纹不符、description 计数不符、全仓总量不符、引用数不符、目录内多出未登记文件、漏引用、断链、实测主口径合计超过 `718`（例如 `719`）、登记余量为负。**未登记**的新增路径仍按基线差异退出 `1`。恰好 `718` 且合规时退出 `0`。
+
+登记项本身过期或畸形（缺字段、类型错误、`true` 冒充整数、非法日期、过期日期、通配符摘要、未知路径键、与已固定路径重叠）一律退出 `2`，与树处于哪一态无关。顶层键缺省等价于 `{}`，现行单态基线（`transitions: {}`，703/718）行为完全不变。
+
+收口同样分三步：G 登记目标 → S 只落地已审内容 → G 在期限内把目标指纹与总量写入单态基线并删除该登记项。
 
 ## `--json` 输出结构
 
@@ -77,7 +111,7 @@ python -I -B scripts/skills_token_budget.py --check
 
 - `methodology`：口径说明、计数规则、编码角色、离线缓存 pin 与诚实边界。
 - `encoder`：`library`、`version` 与每个编码的缓存文件 SHA-256/字节数。
-- `skills[]`：每项包含 `name`、`category`、`path`、`documents_sha256`、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`。
+- `skills[]`：每项包含 `name`、`category`、`path`、`documents_sha256`（`SKILL.md` 与全部 references 的联合指纹）、`directory_sha256`（该技能目录全部文件的联合指纹）、`description_chars`、`description_tokens`、`frontmatter_tokens`、`skill_md_tokens`、`references`（`path`、`tokens`、`reachable`）、`references_tokens`、`reachable_references`、`unreferenced_references`、`on_demand_total`、`directory_tokens`。
 - `totals`：`skill_count`、`description_tokens`、`skill_md_tokens`、`references_files`、`references_tokens`、`on_demand_total`、`skill_md_plus_all_references`、`directory_tokens`、`unreferenced_reference_count` 等汇总。
 - `resident_description_total`：常驻 description 总量（按编码分键）。
 - `max_single_skill_static`：各编码下单 Skill 静态按需（`on_demand_total`）最大值及其 Skill 名。
