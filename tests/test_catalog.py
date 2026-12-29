@@ -5,7 +5,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from meta_gate import PROTECTED_EXACT_PATHS, PROTECTED_PREFIXES
+from meta_gate import (
+    CONTRACT_OR_EVAL_EXACT_PATHS,
+    CONTRACT_OR_EVAL_PREFIXES,
+    GOVERNANCE_EXACT_PATHS,
+    GOVERNANCE_PREFIXES,
+    PROTECTED_EXACT_PATHS,
+    PROTECTED_PREFIXES,
+)
 
 
 class CatalogTest(unittest.TestCase):
@@ -38,3 +45,12 @@ class CatalogTest(unittest.TestCase):
         rules = [line.split()[0] for line in (ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8").splitlines()
                  if line.strip() and not line.lstrip().startswith("#")]
         self.assertCountEqual(rules, [f"/{path}" for path in (*PROTECTED_EXACT_PATHS, *PROTECTED_PREFIXES)])
+
+    def test_control_partition_doc_lists_every_protected_path(self):
+        doc = (ROOT / "docs/control-partition.md").read_text(encoding="utf-8")
+        for path in (*GOVERNANCE_EXACT_PATHS, *CONTRACT_OR_EVAL_EXACT_PATHS):
+            with self.subTest(path=path):
+                self.assertIn(f"`{path}`", doc)
+        for prefix in (*GOVERNANCE_PREFIXES, *CONTRACT_OR_EVAL_PREFIXES):
+            with self.subTest(prefix=prefix):
+                self.assertIn(f"`{prefix}**`", doc)
