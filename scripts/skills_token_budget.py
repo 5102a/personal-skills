@@ -61,6 +61,10 @@ PINNED_CACHE = {
     },
 }
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)^---[ \t]*$", re.M | re.S)
+# Mirrors scripts/gate.py ALLOWED_CATEGORIES and validate_skill.validate_name.
+ALLOWED_CATEGORIES = ("engineering", "frontend-qa", "git-workflow", "writing", "meta")
+SKILL_NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+MAX_SKILL_NAME_LENGTH = 48
 VALIDATE_SKILL = ROOT / "skills/meta/custom-skill-creator/scripts/validate_skill.py"
 
 
@@ -239,15 +243,21 @@ def scan_skill(skill_file: Path, repo: Path, encoders: dict[str, object], resour
     files: dict[str, str] = {}
     file_tokens: dict[str, dict[str, int]] = {}
     docs: dict[str, str] = {"SKILL.md": text}
-    for path in sorted(skill_dir.rglob("*")):
-        if not path.is_file():
-            continue
-        rel = path.relative_to(skill_dir).as_posix()
-        body = text if rel == "SKILL.md" else read_utf8(path, f"{rel_dir}/{rel}")
-        files[rel] = body
-        file_tokens[rel] = {enc_name: token_count(encoder, body) for enc_name, encoder in encoders.items()}
-        if is_reference(rel):
-            docs[rel] = body
+    # Walk without following symlinks: a symlinked entry is never a legitimate
+    # regular file of the measured tree and must not be silently skipped.
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+        dirnames.sort()
+        base = Path(dirpath)
+        for filename in sorted(filenames):
+            path = base / filename
+            if path.is_symlink() or not path.is_file():
+                continue
+            rel = path.relative_to(skill_dir).as_posix()
+            body = text if rel == "SKILL.md" else read_utf8(path, f"{rel_dir}/{rel}")
+            files[rel] = body
+            file_tokens[rel] = {enc_name: token_count(encoder, body) for enc_name, encoder in encoders.items()}
+            if is_reference(rel):
+                docs[rel] = body
 
     reachable = reachable_files(skill_dir, resource_links, docs)
     all_refs = sorted(rel for rel in files if is_reference(rel))
@@ -362,7 +372,11 @@ def build_report(
     skills_root = repo / "skills"
     if not skills_root.is_dir():
         raise BudgetError(f"skills directory not found: {skills_root}")
-    skill_files = sorted(skills_root.glob("*/*/SKILL.md"))
+    # Symlinked skill entries are never measured; baseline_changes reports them as drift.
+    skill_files = sorted(
+        path for path in skills_root.glob("*/*/SKILL.md")
+        if not (path.is_symlink() or path.parent.is_symlink() or path.parent.parent.is_symlink())
+    )
     if not skill_files:
         raise BudgetError(f"no skills found under {skills_root} (expected skills/*/*/SKILL.md)")
 
@@ -508,7 +522,9 @@ def validate_new_path_transitions(expected: dict, new_paths: object) -> None:
         raise BudgetError("token baseline new_path_transitions must be a mapping")
     today = datetime.now(timezone.utc).date()
     for path, item in new_paths.items():
-        if not isinstance(path, str) or not re.fullmatch(r"skills/[a-z0-9-]+/[a-z0-9-]+", path):
+        parts = path.split("/") if isinstance(path, str) else []
+        if (len(parts) != 3 or parts[0] != "skills" or parts[1] not in ALLOWED_CATEGORIES
+                or len(parts[2]) > MAX_SKILL_NAME_LENGTH or not SKILL_NAME_RE.fullmatch(parts[2])):
             raise BudgetError(f"invalid new path transition path: {path}")
         if path in expected:
             raise BudgetError(f"new path transition already pinned by the baseline: {path}")
@@ -541,14 +557,41 @@ def validate_new_path_transitions(expected: dict, new_paths: object) -> None:
             raise BudgetError(f"inconsistent new path transition margin: {path}")
 
 
+def has_symlinked_component(repo: Path, path: str) -> bool:
+    """True when any component of the registered path is a symlink."""
+    current = repo
+    for part in path.split("/"):
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def symlinked_entries(skill_dir: Path) -> list[str]:
+    """Relative names of every symlinked entry under the skill directory, root included."""
+    found = ["."] if skill_dir.is_symlink() else []
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+        base = Path(dirpath)
+        for name in sorted(dirnames) + sorted(filenames):
+            candidate = base / name
+            if candidate.is_symlink():
+                found.append(candidate.relative_to(skill_dir).as_posix())
+    return found
+
+
 def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
                       report: dict[str, object], validator) -> bool:
     """True when the registered path is in a state other than absent or exact target."""
     if item["resident_description_margin"] < 0:
         return True
     skill_dir = repo / path
+    if has_symlinked_component(repo, path):
+        return True
     if actual is None:
-        return skill_dir.exists()
+        # Absent must be proven: no directory entry of any kind, dangling symlinks included.
+        return os.path.lexists(skill_dir)
+    if symlinked_entries(skill_dir):
+        return True
     if actual["documents_sha256"] != item["documents_sha256"]:
         return True
     if actual["directory_sha256"] != item["directory_sha256"]:
@@ -564,6 +607,19 @@ def new_path_mismatch(repo: Path, path: str, item: dict, actual: dict | None,
     return bool(validator.invalid_resource_links(
         skill_dir, read_utf8(skill_dir / "SKILL.md", path)
     ))
+
+
+def symlinked_skill_entries(repo: Path) -> list[str]:
+    """Registered-style paths of every symlinked entry directly under skills/<category>/."""
+    skills_root = repo / "skills"
+    if not skills_root.is_dir():
+        return []
+    found: list[str] = []
+    for candidate in sorted(skills_root.glob("*/*")):
+        if (candidate.is_symlink() or candidate.parent.is_symlink()
+                or (candidate / "SKILL.md").is_symlink()):
+            found.append(candidate.relative_to(repo).as_posix())
+    return found
 
 
 def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
@@ -610,6 +666,7 @@ def baseline_changes(repo: Path, report: dict[str, object]) -> list[str]:
         for path, item in new_paths.items():
             if new_path_mismatch(repo, path, item, actual.get(path), report, validator):
                 changed.add(path)
+    changed.update(symlinked_skill_entries(repo))
     return sorted(changed)
 
 

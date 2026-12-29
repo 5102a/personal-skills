@@ -383,8 +383,9 @@ class TokenBudgetTest(unittest.TestCase):
 
     def new_path_case(self, *, description="Fresh skill description",
                       body="[read](references/a.md)", reference="New reference body",
-                      expires="2099-12-31", reason="Register the reviewed new skill path"):
-        repo = self.tmp / "new_path"
+                      expires="2099-12-31", reason="Register the reviewed new skill path",
+                      root="new_path"):
+        repo = self.tmp / root
         other_doc = skill_text("other", NEW_PATH_OTHER_DESC, "No references here.\n")
         documents = {"SKILL.md": skill_text("fresh", description, body)}
         if reference is not None:
@@ -496,6 +497,50 @@ class TokenBudgetTest(unittest.TestCase):
         for value in values:
             with self.subTest(value=value):
                 self.check_new_path(repo, {**baseline, "new_path_transitions": value}, 2)
+
+    def test_new_path_transition_rejects_symlinked_third_states(self):
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_dangling_root")
+        os.symlink("missing-target", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_dir_root")
+        os.symlink("other", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_file_root")
+        write_text(repo / "payload.md", "not a skill directory\n")
+        os.symlink("../../payload.md", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_dangling_inside")
+        self.write_new_path(repo, files)
+        os.symlink("missing.md", repo / NEW_PATH_KEY / "extra")
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_dir_inside")
+        self.write_new_path(repo, files)
+        os.symlink("../other", repo / NEW_PATH_KEY / "extra")
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_file_inside")
+        self.write_new_path(repo, files)
+        write_text(repo / "payload.md", files["references/a.md"])
+        (repo / NEW_PATH_KEY / "references/a.md").unlink()
+        os.symlink("../../../../payload.md", repo / NEW_PATH_KEY / "references/a.md")
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_rejects_illegal_path_keys(self):
+        repo, _files, item, baseline = self.new_path_case(root="illegal_keys")
+        keys = [
+            "skills/engineering/a--b",
+            "skills/engineering/end-",
+            "skills/engineering/" + "x" * 49,
+            "skills/a/-",
+            "skills/unlisted/omega",
+        ]
+        for key in keys:
+            with self.subTest(key=key):
+                self.check_new_path(repo, {**baseline, "new_path_transitions": {key: item}}, 2)
 
     def test_new_path_transition_is_optional_and_keeps_transitions_strict(self):
         repo, _files, _item, baseline = self.new_path_case()
