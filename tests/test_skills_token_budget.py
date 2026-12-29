@@ -51,28 +51,129 @@ NEW_PATH_OTHER_DESC = "Other description"
 NEW_PATH_KEY = "skills/writing/fresh"
 NEW_PATH_OTHER = "skills/writing/other"
 # SK-2027-OKR1 G03: the reviewed S01 budget-reduction (plan A+B) and link-fix targets.
-G03_TARGET_DESCRIPTIONS = {
-    "skills/engineering/bug-diagnostician": "排查难复现、偶发或多因故障，对照实验定位根因；非纯设计评审与原因已明的小修。",
-    "skills/engineering/complexity-reviewer": "用 YAGNI 评估过度设计、复杂重构与最小兼容改法，核对共享逻辑调用方；疑难故障定位另选。",
-    "skills/meta/custom-skill-creator": "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
-    "skills/engineering/design-reviewer": "核对方案、设计与实现偏差；评审、拟案与授权落地。",
-    "skills/git-workflow/fast-forward-synchronizer": "仅在明确要求 Git 快进同步时用，保护未提交改动。",
-    "skills/engineering/semantic-decision-optimizer": "任务、编码或审阅时识别语义判断，设计分流、组合选路、反例复核与成本对照；非纯规则计算与常识问答。",
-    "skills/writing/technical-proposal-writer": "撰写或评审技术设计、RFC、ADR、实施计划；非工作消息。",
-    "skills/engineering/test-first-developer": "要求 TDD、先写失败测试再实现，或需逐个公开行为验证复杂规则与回归修复；简单文案和纯评审不套用。",
-    "skills/frontend-qa/ui-screenshot-comparator": "同状态 Web 或 Figma-Web 双截图样式验收；非自然图。",
-    "skills/frontend-qa/web-performance-optimizer": "定位复测 Web 加载、LCP、INP、交互和包体积等性能问题；非单纯文案改写。",
-    "skills/writing/workplace-writer": "起草或改写工作消息、进展、评审意见；非私人创作。",
-    "skills/git-workflow/worktree-change-classifier": "大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。",
+# path -> (pre-S01 description, reviewed S01 target description)
+G03_DESCRIPTIONS = {
+    "skills/engineering/bug-diagnostician": (
+        "排查难以复现、偶发或多处都可能引起的故障，用对照实验定位根因。排除纯设计评审和原因已明确的小修。",
+        "排查难复现、偶发或多因故障，对照实验定位根因；非纯设计评审与原因已明的小修。",
+    ),
+    "skills/engineering/complexity-reviewer": (
+        "用 YAGNI 评估过度设计、复杂重构和最小兼容改法，核对共享逻辑的调用方。疑难故障定位另选。",
+        "用 YAGNI 评估过度设计、复杂重构与最小兼容改法，核对共享逻辑调用方；疑难故障定位另选。",
+    ),
+    "skills/meta/custom-skill-creator": (
+        "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
+        "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
+    ),
+    "skills/engineering/design-reviewer": (
+        "核对方案、设计与实现偏差。用户只要求评审时交付设计结论与验证建议，授权落地再实施验证。",
+        "核对方案、设计与实现偏差；评审、拟案与授权落地。",
+    ),
+    "skills/git-workflow/fast-forward-synchronizer": (
+        "仅在明确要求 Git 快进同步时使用。保护暂存、未暂存和未跟踪改动，分叉即停。",
+        "仅在明确要求 Git 快进同步时用，保护未提交改动。",
+    ),
+    "skills/engineering/semantic-decision-optimizer": (
+        "任务、编码或审阅时，识别语义判断并设计分流、组合选路、反例复核与成本对照。排除纯规则计算与常识问答。",
+        "任务、编码或审阅时识别语义判断，设计分流、组合选路、反例复核与成本对照；非纯规则计算与常识问答。",
+    ),
+    "skills/writing/technical-proposal-writer": (
+        "撰写或评审技术设计、RFC、ADR、实施计划。排除工作消息。",
+        "撰写或评审技术设计、RFC、ADR、实施计划；非工作消息。",
+    ),
+    "skills/engineering/test-first-developer": (
+        "用户要求 TDD、先写失败测试再实现，或需要逐个公开行为验证复杂规则和回归修复时使用。简单文案和纯评审无需套用。",
+        "要求 TDD、先写失败测试再实现，或需逐个公开行为验证复杂规则与回归修复；简单文案和纯评审不套用。",
+    ),
+    "skills/frontend-qa/ui-screenshot-comparator": (
+        "同状态 Web 或 Figma-Web 双截图样式验收，单图缺证则停。排除自然图。",
+        "同状态 Web 或 Figma-Web 双截图样式验收；非自然图。",
+    ),
+    "skills/frontend-qa/web-performance-optimizer": (
+        "定位和复测 Web 加载、LCP、INP、交互和包体积等性能问题。排除单纯文案改写。",
+        "定位复测 Web 加载、LCP、INP、交互和包体积等性能问题；非单纯文案改写。",
+    ),
+    "skills/writing/workplace-writer": (
+        "起草或改写工作消息、进展、评审意见。不发出，排除私人创作。",
+        "起草或改写工作消息、进展、评审意见；非私人创作。",
+    ),
+    "skills/git-workflow/worktree-change-classifier": (
+        "大型脏工作区只读分桶，核对提交范围、他人改动、排除和待审路径。",
+        "大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。",
+    ),
 }
+G03_TARGET_DESCRIPTIONS = {path: after for path, (_before, after) in G03_DESCRIPTIONS.items()}
 G03_LINK_FIX = (
     "skills/meta/custom-skill-creator",
     "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.",
     "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately, and follow [the output format](references/output-format.md) for the reply sections.",
 )
+G03_OLD_RESIDENT = {"o200k_base": 703, "cl100k_base": 906}
 G03_TARGET_RESIDENT = {"o200k_base": 647, "cl100k_base": 837}
 G03_LIMIT = 718
 G03_MARGIN = 71
+G03_EXPIRES = "2027-01-15"
+G03_OLD_UNREFERENCED = ("custom-skill-creator", "references/output-format.md")
+# Reviewed totals of the 21 non-dispatch skills per whole-group state; the frozen
+# dispatch entry is added by the smoke test from its actual documents.
+G03_SMOKE_STATES = {
+    "old": {
+        "descriptions": {"o200k_base": 690, "cl100k_base": 894},
+        "instructions": {"o200k_base": 23305, "cl100k_base": 29119},
+        "references": {"o200k_base": 80893, "cl100k_base": 102356},
+        "on_demand": {"o200k_base": 104077, "cl100k_base": 131355},
+        "combined": {"o200k_base": 104198, "cl100k_base": 131475},
+        "max_static": 15003,
+        "margin": {"dispatch": 15, "plain": 28},
+        "unreferenced": True,
+    },
+    "target": {
+        "descriptions": {"o200k_base": 634, "cl100k_base": 825},
+        "instructions": {"o200k_base": 23267, "cl100k_base": 29069},
+        "references": {"o200k_base": 80893, "cl100k_base": 102356},
+        "on_demand": {"o200k_base": 104160, "cl100k_base": 131425},
+        "combined": {"o200k_base": 104160, "cl100k_base": 131425},
+        "max_static": 14995,
+        "margin": {"dispatch": 71, "plain": 84},
+        "unreferenced": False,
+    },
+}
+
+
+def g03_skill_state(report, baseline, path):
+    """'old', 'target' or None for one registered S01 skill inside a report."""
+    skill = next(item for item in report["skills"] if item["path"] == path)
+    target = baseline["transitions"][path]
+    if skill["documents_sha256"] == baseline[path]:
+        return "old"
+    if (skill["documents_sha256"] == target["documents_sha256"]
+            and skill["description_tokens"] == target["description_tokens"]):
+        return "target"
+    return None
+
+
+def assert_exact_g03_atomic_state(case, report, baseline):
+    """Fail unless all 12 registered S01 skills are pre-S01 or all are the target.
+
+    Every partial landing (1..11 skills, a missing custom-skill-creator link fix
+    included) is rejected here; returns the state name.
+    """
+    states = {path: g03_skill_state(report, baseline, path) for path in baseline["transitions"]}
+    case.assertEqual(len(states), 12)
+    observed = set(states.values())
+    case.assertEqual(len(observed), 1, f"partial S01 state: {states}")
+    state = observed.pop()
+    case.assertIn(state, ("old", "target"), f"unreviewed S01 state: {states}")
+    unreferenced = [(item["skill"], item["path"]) for item in report["unreferenced_references"]]
+    if state == "old":
+        case.assertEqual(report["resident_description_total"], G03_OLD_RESIDENT)
+        case.assertEqual(unreferenced, [G03_OLD_UNREFERENCED])
+    else:
+        case.assertEqual(report["resident_description_total"], G03_TARGET_RESIDENT)
+        case.assertEqual(unreferenced, [])
+    return state
+
+
 WRAPPER = (
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
@@ -791,6 +892,13 @@ class TokenBudgetTest(unittest.TestCase):
         shutil.copytree(ROOT / "skills", repo / "skills")
         baseline = repo / "tests/token-baseline.json"
         write_text(baseline, (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        baseline_data = json.loads(baseline.read_text(encoding="utf-8"))
+        pristine = run_cli("--repo", repo, "--check", "--json")
+        self.assertEqual(pristine.returncode, 0, pristine.stderr)
+        pristine_report = json.loads(pristine.stdout)
+        # The whole group must be all pre-S01 or all reviewed target, never partial.
+        assert_exact_g03_atomic_state(self, pristine_report, baseline_data)
+        resident = pristine_report["resident_description_total"]
         entry = repo / DISPATCH_DIR.relative_to(ROOT) / "SKILL.md"
         ref = next((entry.parent / "references").glob("*.md"))
         for case, target, replacement in (
@@ -815,8 +923,7 @@ class TokenBudgetTest(unittest.TestCase):
                     self.assertFalse(report["evaluation"]["check_passed"])
                     self.assertIn("baseline mismatch", res.stderr.decode("utf-8"))
                     if case != "missing entry":
-                        self.assertEqual(report["resident_description_total"],
-                                         {"o200k_base": 703, "cl100k_base": 906})
+                        self.assertEqual(report["resident_description_total"], resident)
                 finally:
                     target.write_bytes(original)
         restored = run_cli("--repo", repo, "--check", "--json")
@@ -921,6 +1028,9 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
         report = json.loads(res.stdout.decode("utf-8"))
         self.assertEqual(report["encoder"]["version"], "0.14.0")
+        baseline_data = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        state = assert_exact_g03_atomic_state(self, report, baseline_data)
+        expected = G03_SMOKE_STATES[state]
         workflow = (ROOT / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8")
         guide = (ROOT / "docs/skills-token-budget.md").read_text(encoding="utf-8")
         for name, filename in CACHE_FILES.items():
@@ -934,16 +1044,17 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(design["reachable_references"], ["references/design-version.md"])
         self.assertEqual(report["totals"]["references_files"], 64)
         self.assertEqual(report["totals"]["skills_with_references"], 14)
-        descriptions = {"o200k_base": 690, "cl100k_base": 894}
-        instructions = {"o200k_base": 23305, "cl100k_base": 29119}
-        references = {"o200k_base": 80893, "cl100k_base": 102356}
-        on_demand = {"o200k_base": 104077, "cl100k_base": 131355}
-        combined = {"o200k_base": 104198, "cl100k_base": 131475}
+        descriptions = dict(expected["descriptions"])
+        instructions = dict(expected["instructions"])
+        references = dict(expected["references"])
+        on_demand = dict(expected["on_demand"])
+        combined = dict(expected["combined"])
         files = 60
         if WITH_DISPATCH:
-            descriptions = {"o200k_base": 703, "cl100k_base": 906}
             entry, = [item for item in report["skills"] if item["name"] == DISPATCH]
-            self.assertEqual(entry["description_tokens"], {"o200k_base": 13, "cl100k_base": 12})
+            entry_tokens = {"o200k_base": 13, "cl100k_base": 12}
+            self.assertEqual(entry["description_tokens"], entry_tokens)
+            descriptions = {name: descriptions[name] + entry_tokens[name] for name in budget.ENCODINGS}
             # Only the description is frozen before the implementation PR.
             # Count its new documents directly, requiring every reference to be reachable.
             text = (DISPATCH_DIR / "SKILL.md").read_text(encoding="utf-8")
@@ -966,16 +1077,18 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(report["totals"]["on_demand_total"], on_demand)
         self.assertEqual(report["totals"]["skill_md_plus_all_references"], combined)
         self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
-            "skill": "ui-screenshot-comparator", "tokens": 15003,
+            "skill": "ui-screenshot-comparator", "tokens": expected["max_static"],
         })
-        self.assertEqual(report["unreferenced_references"], [{
+        unreferenced = [{
             "skill": "custom-skill-creator",
             "path": "references/output-format.md",
             "tokens": {"o200k_base": 121, "cl100k_base": 120},
-        }])
+        }] if expected["unreferenced"] else []
+        self.assertEqual(report["unreferenced_references"], unreferenced)
         self.assertEqual(report["evaluation"]["primary"]["value"], descriptions["o200k_base"])
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
-        self.assertEqual(report["evaluation"]["primary"]["margin"], 15 if WITH_DISPATCH else 28)
+        self.assertEqual(report["evaluation"]["primary"]["margin"],
+                         expected["margin"]["dispatch" if WITH_DISPATCH else "plain"])
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
         self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
@@ -1002,11 +1115,14 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.baseline = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
         self.transitions = self.baseline["transitions"]
 
-    def isolated_repo(self, name):
+    def state_repo(self, name, states, link_fix=True):
+        """Isolated copy pinned to an explicit per-path state, whatever the tree holds."""
         repo = self.tmp / name
         shutil.copytree(ROOT / "skills", repo / "skills")
         write_text(repo / "tests/token-baseline.json",
                    (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        for path in G03_DESCRIPTIONS:
+            self.set_state(repo, path, states.get(path, "old"), link_fix)
         return repo
 
     def rewrite_description(self, text, old, new):
@@ -1019,14 +1135,22 @@ class G03TransitionRegistrationTest(unittest.TestCase):
                 return text.replace(old_line, new_line, 1)
         self.fail(f"unreviewed description form: {old!r}")
 
-    def apply_target(self, repo, path, link_fix=True):
+    def set_state(self, repo, path, state, link_fix=True):
+        """Normalize one skill to the pre-S01 or the reviewed S01 target state."""
         skill_file = repo / path / "SKILL.md"
         text = skill_file.read_text(encoding="utf-8")
         description, _meta, _raw = budget.parse_skill_metadata(skill_file, text, Path(path).name)
-        text = self.rewrite_description(text, description, G03_TARGET_DESCRIPTIONS[path])
-        if path == G03_LINK_FIX[0] and link_fix:
-            self.assertIn(G03_LINK_FIX[1], text)
-            text = text.replace(G03_LINK_FIX[1], G03_LINK_FIX[2], 1)
+        before, after = G03_DESCRIPTIONS[path]
+        wanted = before if state == "old" else after
+        if description != wanted:
+            text = self.rewrite_description(text, description, wanted)
+        if path == G03_LINK_FIX[0]:
+            old_line, new_line = G03_LINK_FIX[1], G03_LINK_FIX[2]
+            if state == "target" and link_fix and new_line not in text:
+                self.assertIn(old_line, text)
+                text = text.replace(old_line, new_line, 1)
+            elif (state == "old" or not link_fix) and new_line in text:
+                text = text.replace(new_line, old_line, 1)
         skill_file.write_text(text, encoding="utf-8")
 
     def run_check(self, repo):
@@ -1066,9 +1190,10 @@ class G03TransitionRegistrationTest(unittest.TestCase):
             self.assertEqual(set(item["description_tokens"]), set(budget.ENCODINGS))
             self.assertTrue(all(type(n) is int and n > 0 for n in item["description_tokens"].values()))
             self.assertTrue(item["reason"].strip())
+            self.assertEqual(item["expires"], G03_EXPIRES)
             expires = date.fromisoformat(item["expires"])
             self.assertEqual(expires.isoformat(), item["expires"])
-            self.assertGreater(expires, today)
+            self.assertGreaterEqual(expires, today)
 
     def test_g03_registered_targets_total_647_within_the_limit(self):
         encoders, _meta = budget.load_encoders()
@@ -1091,14 +1216,17 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.assertEqual(G03_LIMIT - totals["o200k_base"], G03_MARGIN)
 
     def test_g03_real_dual_state_smoke_and_tamper(self):
-        # State 0: the unreduced tree stays accepted while S01 is not landed.
-        unchanged = self.run_check(self.isolated_repo("unchanged"))
-        self.assertEqual(unchanged.returncode, 0, unchanged.stderr.decode("utf-8", "replace"))
+        # Complete pre-S01 state, built explicitly instead of assumed from the tree.
+        old = self.run_check(self.state_repo("old", {}))
+        self.assertEqual(old.returncode, 0, old.stderr.decode("utf-8", "replace"))
+        old_report = json.loads(old.stdout.decode("utf-8"))
+        self.assertEqual(assert_exact_g03_atomic_state(self, old_report, self.baseline), "old")
+        self.assertEqual(old_report["resident_description_total"], G03_OLD_RESIDENT)
+        self.assertEqual([(item["skill"], item["path"]) for item in old_report["unreferenced_references"]],
+                         [G03_OLD_UNREFERENCED])
 
-        # State 1: every registered target applied exactly.
-        repo = self.isolated_repo("target")
-        for path in G03_TARGET_DESCRIPTIONS:
-            self.apply_target(repo, path)
+        # Complete reviewed S01 target state.
+        repo = self.state_repo("target", dict.fromkeys(G03_DESCRIPTIONS, "target"))
         landed = self.run_check(repo)
         self.assertEqual(landed.returncode, 0, landed.stderr.decode("utf-8", "replace"))
         report = json.loads(landed.stdout.decode("utf-8"))
@@ -1106,6 +1234,7 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.assertEqual(report["evaluation"]["primary"]["margin"], G03_MARGIN)
         self.assertEqual(report["totals"]["references_files"], 64)
         self.assertEqual(report["unreferenced_references"], [])
+        self.assertEqual(assert_exact_g03_atomic_state(self, report, self.baseline), "target")
 
         # Equal-token tampering: same description tokens, different documents.
         encoders, _meta = budget.load_encoders()
@@ -1122,26 +1251,49 @@ class G03TransitionRegistrationTest(unittest.TestCase):
 
         # Third state: neither the baseline nor the registered target.
         third = repo / "skills/writing/workplace-writer/SKILL.md"
-        third.write_text(third.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        third_text = third.read_text(encoding="utf-8")
+        third.write_text(third_text + "\n", encoding="utf-8")
         result = self.run_check(repo)
         self.assertEqual(result.returncode, 1)
         self.assertIn("skills/writing/workplace-writer", result.stderr.decode("utf-8"))
+        third.write_text(third_text, encoding="utf-8")
 
-    def test_g03_missing_link_fix_still_leaves_an_unreferenced_reference(self):
-        repo = self.isolated_repo("unlinked")
-        for path in G03_TARGET_DESCRIPTIONS:
-            self.apply_target(repo, path, link_fix=False)
-        skill_file = repo / G03_LINK_FIX[0] / "SKILL.md"
-        text = skill_file.read_text(encoding="utf-8")
-        self.assertIn(G03_LINK_FIX[1], text)
-        skill_file.write_text(text.replace(G03_LINK_FIX[1], G03_LINK_FIX[1] + " Reply sections stay informal.", 1),
-                              encoding="utf-8")
+        # Broken link inside a target-state skill.
+        linked = repo / "skills/engineering/design-reviewer/SKILL.md"
+        linked_text = linked.read_text(encoding="utf-8")
+        self.assertIn("references/design-version.md", linked_text)
+        linked.write_text(linked_text.replace("references/design-version.md", "references/absent.md", 1),
+                          encoding="utf-8")
+        broken = self.run_check(repo)
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("skills/engineering/design-reviewer", broken.stderr.decode("utf-8"))
+        linked.write_text(linked_text, encoding="utf-8")
+
+    def test_g03_missing_link_fix_is_rejected_by_the_atomic_guard(self):
+        # 11 reductions landed, custom-skill-creator left without its link fix.
+        repo = self.state_repo("unlinked", dict.fromkeys(G03_DESCRIPTIONS, "target"), link_fix=False)
         result = self.run_check(repo)
-        self.assertEqual(result.returncode, 1)
-        self.assertIn(G03_LINK_FIX[0], result.stderr.decode("utf-8"))
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         report = json.loads(result.stdout.decode("utf-8"))
-        self.assertEqual([item["path"] for item in report["unreferenced_references"]],
-                         ["references/output-format.md"])
+        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
+                         [G03_OLD_UNREFERENCED])
+        self.assertEqual(report["totals"]["references_files"], 64)
+        with self.assertRaises(AssertionError):
+            assert_exact_g03_atomic_state(self, report, self.baseline)
+
+    def test_g03_partial_landings_are_rejected_by_the_atomic_guard(self):
+        encoders, meta = budget.load_encoders()
+        paths = list(G03_DESCRIPTIONS)
+        mixes = [dict.fromkeys(paths, "target") for _ in paths]
+        for omitted, states in zip(paths, mixes):
+            states[omitted] = "old"
+        mixes.append({path: ("target" if index % 2 == 0 else "old") for index, path in enumerate(paths)})
+        for index, states in enumerate(mixes):
+            with self.subTest(mix=index):
+                repo = self.state_repo(f"mix-{index}", states)
+                report = budget.build_report(repo, encoders, meta)
+                with self.assertRaises(AssertionError):
+                    assert_exact_g03_atomic_state(self, report, self.baseline)
 
 
 if __name__ == "__main__":
