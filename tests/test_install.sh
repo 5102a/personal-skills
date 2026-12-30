@@ -552,6 +552,315 @@ exec \"$real_rm\" \"\$@\""
   [[ -L "$h2/home/.codex/skills/$clarifier" ]] || fail "fake rm failure removed codex link"
 }
 
+# PMO-only skills (skills/pmo/* and project-portfolio-coordinator) never reach a
+# client: bulk selectors skip them, naming one fails before any write, and the
+# Orca refusal stays in force. Uses a synthetic checkout so the real tree is untouched.
+run_pmo_isolation_suite() (
+  local fixture="$test_home/pmo" repo_copy="$test_home/pmo-repo"
+  local pmo_name=project-portfolio-coordinator pmo_group_skill=pmo-risk-register
+  local out err rc args
+  export HOME="$fixture/home" TMPDIR="$fixture/tmp"
+  unset BASH_ENV
+  for key in "${!ORCA_@}"; do unset "$key"; done
+  mkdir -p "$HOME" "$TMPDIR" "$repo_copy/scripts" \
+    "$repo_copy/skills/engineering/$pmo_name" "$repo_copy/skills/pmo/$pmo_group_skill"
+  cp -- "$repo/scripts/install.sh" "$repo_copy/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$repo_copy/scripts/skill-names.tsv"
+  cp -R -- "$repo/skills/writing" "$repo_copy/skills/writing"
+  cp -R -- "$repo/skills/engineering/engineering-controls-auditor" "$repo_copy/skills/engineering/engineering-controls-auditor"
+  printf -- '---\nname: %s\ndescription: Synthetic PMO skill\n---\n# %s\n' \
+    "$pmo_name" "$pmo_name" > "$repo_copy/skills/engineering/$pmo_name/SKILL.md"
+  printf -- '---\nname: %s\ndescription: Synthetic PMO group skill\n---\n# %s\n' \
+    "$pmo_group_skill" "$pmo_group_skill" > "$repo_copy/skills/pmo/$pmo_group_skill/SKILL.md"
+  local install="$repo_copy/scripts/install.sh"
+  local agents="$HOME/.agents/skills" codex="$HOME/.codex/skills"
+  pmo_install() {
+    rc=0
+    out="$(bash "$install" "$@" 2>"$fixture/err.txt")" || rc=$?
+    err="$(<"$fixture/err.txt")"
+  }
+  pmo_absent() {
+    local root
+    for root in "$agents" "$codex"; do
+      [[ ! -e "$root/$pmo_name" && ! -L "$root/$pmo_name"
+         && ! -e "$root/$pmo_group_skill" && ! -L "$root/$pmo_group_skill" ]] \
+        || fail "PMO skill reached $root"
+    done
+    [[ -z "$(find "$HOME" \( -name '.skill-copy.*' -o -name '.skill-backup.*' \) -print)" ]] \
+      || fail "PMO refusal left staging"
+  }
+
+  pmo_install --list
+  [[ "$rc" -eq 0 && "$out" == *"engineering/$pmo_name"$'\n'* && "$out" == *"pmo/$pmo_group_skill"* ]] \
+    || fail "--list no longer reports PMO skills"
+  [[ ! -e "$HOME/.agents" ]] || fail "--list created a client"
+
+  # Bulk previews and installs skip PMO skills in every mode.
+  # <preview args>|<shared skill that must still be planned>
+  for args in \
+    "--dry-run --target agents --all --legacy-global|workplace-writer" \
+    "--dry-run|workplace-writer" \
+    "--dry-run --targets agents,codex --category engineering --legacy-global|engineering-controls-auditor"; do
+    pmo_install ${args%%|*}
+    [[ "$rc" -eq 0 ]] || fail "bulk preview failed: [$args] $err"
+    [[ "$out" == *"${args##*|}"* ]] || fail "bulk preview dropped shared skills: [$args]"
+    [[ "$out" != *"$pmo_name"* && "$out" != *"$pmo_group_skill"* ]] || fail "bulk preview planned a PMO skill: [$args]"
+    [[ "$err" == *"[pmo] Excluded from bulk selection: engineering/$pmo_name"* ]] || fail "bulk preview missing [pmo] exclusion: [$args]"
+    [[ ! -e "$HOME/.agents" && ! -e "$HOME/.codex" ]] || fail "bulk preview wrote a client: [$args]"
+  done
+  for args in \
+    "--target agents --all --legacy-global --mode copy" \
+    "--target codex --category engineering --legacy-global --mode copy"; do
+    pmo_install ${args}
+    [[ "$rc" -eq 0 ]] || fail "bulk install failed: [$args] $err"
+    [[ "$err" == *"[pmo] Excluded"* ]] || fail "bulk install missing [pmo] exclusion: [$args]"
+    pmo_absent
+  done
+  [[ -f "$agents/workplace-writer/$marker" && -f "$agents/engineering-controls-auditor/$marker" ]] \
+    || fail "--all did not install non-PMO skills"
+  [[ ! -e "$codex/workplace-writer" && -f "$codex/engineering-controls-auditor/$marker" ]] \
+    || fail "--category engineering scope changed"
+  pmo_install --dry-run --uninstall --target agents --all --legacy-global
+  [[ "$rc" -eq 0 && "$out" == *"Would remove managed copy"*workplace-writer* ]] \
+    || fail "uninstall preview dropped shared skills: $out"
+  [[ "$out" != *"$pmo_name"* && "$err" == *"[pmo] Excluded"* ]] || fail "uninstall preview planned a PMO skill"
+  [[ -f "$agents/workplace-writer/$marker" ]] || fail "uninstall preview wrote"
+
+  # Explicit names, aliases and mixed selections fail before the first write.
+  for args in \
+    "--target agents $pmo_name" \
+    "--target agents engineering/$pmo_name" \
+    "--target agents $pmo_group_skill" \
+    "--strict --target agents $pmo_name" \
+    "--dry-run --target agents $pmo_name" \
+    "--target agents --uninstall $pmo_name" \
+    "--targets codex workplace-writer $pmo_name" \
+    "--mode copy --targets codex workplace-writer engineering/$pmo_name"; do
+    pmo_install ${args}
+    [[ "$rc" -eq 1 ]] || fail "PMO request accepted: [$args] rc=$rc"
+    [[ "$err" == *"[pmo]"* ]] || fail "PMO refusal missing [pmo] diagnostic: [$args]"
+    [[ ! -e "$codex/workplace-writer" ]] || fail "mixed selection wrote a shared skill: [$args]"
+    pmo_absent
+  done
+  pmo_install --target agents --category pmo --legacy-global
+  [[ "$rc" -eq 1 && "$err" == *"[pmo] Refused selector 'pmo' (pmo group)"* ]] || fail "pmo group accepted"
+  pmo_absent
+  [[ -f "$agents/workplace-writer/$marker" ]] || fail "refusals changed installed shared skills"
+
+  # Bulk uninstall keeps the same exclusion; the Orca refusal still applies.
+  pmo_install --target agents --uninstall --all --legacy-global
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded"* ]] || fail "bulk uninstall did not exclude PMO skills"
+  [[ ! -e "$agents/workplace-writer" ]] || fail "bulk uninstall kept a managed skill"
+  pmo_absent
+  ORCA_SESSION_ID=fixture pmo_install --target agents --all --legacy-global
+  [[ "$rc" -eq 1 && "$err" == *"Orca context detected"* ]] || fail "Orca refusal weakened"
+  [[ -z "$(ls -A "$agents")" ]] || fail "refused Orca request wrote a skill"
+
+  # Reserved names and pmo path variants fail in the argument stage, whatever
+  # the spelling, the checkout contents or the client flags.
+  local variant_repo="$test_home/pmo-variants" variant_install
+  mkdir -p "$variant_repo/scripts" "$variant_repo/skills/writing/workplace-writer"
+  cp -- "$repo/scripts/install.sh" "$variant_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$variant_repo/scripts/skill-names.tsv"
+  cp -- "$repo/skills/writing/workplace-writer/SKILL.md" "$variant_repo/skills/writing/workplace-writer/SKILL.md"
+  variant_install="$variant_repo/scripts/install.sh"
+  for variant in \
+    project-portfolio-coordinator Project-Portfolio-Coordinator PROJECT-PORTFOLIO-COORDINATOR \
+    engineering/project-portfolio-coordinator Engineering/Project-Portfolio-Coordinator \
+    pmo PMO pmo/whatever skills/pmo skills/pmo/whatever ./pmo writing/../pmo/x writing/./../engineering/project-portfolio-coordinator \
+    'writing\..\pmo\x' pmo\\x; do
+    for flags in "--target agents" "--targets agents,codex" "--dry-run --target agents" "--strict --targets agents"; do
+      rc=0
+      out="$(HOME="$fixture/variant-home" bash "$variant_install" $flags "$variant" workplace-writer 2>"$fixture/verr.txt")" || rc=$?
+      err="$(<"$fixture/verr.txt")"
+      [[ "$rc" -eq 1 && "$err" == *"[pmo]"* ]] || fail "reserved variant accepted: [$variant] [$flags] rc=$rc err=$err"
+    done
+  done
+  for variant in pmo PMO writing,pmo writing,PMO engineering,pmo/x; do
+    rc=0
+    out="$(bash "$variant_install" --target agents --category "$variant" --legacy-global 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 1 && "$err" == *"[pmo]"* ]] || fail "pmo category accepted: [$variant] rc=$rc err=$err"
+  done
+  [[ ! -e "$fixture/variant-home" ]] || fail "reserved variant created a client directory"
+  bash "$variant_install" --target agents workplace-writer --mode copy >/dev/null 2>&1
+  [[ -f "$HOME/.agents/skills/workplace-writer/$marker" ]] || fail "variant checkout lost the shared skill"
+
+  # Symlinked skill or category directories never become installable sources.
+  mkdir -p "$fixture/outside-skill"
+  cp -- "$repo/skills/writing/workplace-writer/SKILL.md" "$fixture/outside-skill/SKILL.md"
+  ln -s ../pmo/pmo-risk-register "$repo_copy/skills/writing/zz-pmo-alias"
+  ln -s "$fixture/outside-skill" "$repo_copy/skills/writing/out-alias"
+  ln -s pmo "$repo_copy/skills/qq"
+  pmo_install --list
+  [[ "$rc" -eq 0 && "$out" != *"zz-pmo-alias"* && "$out" != *"out-alias"* && "$out" != *"qq/"* ]] \
+    || fail "--list offered a symlinked source alias"
+  rm -rf -- "$agents" "$codex"
+  pmo_install --target agents --all --legacy-global --mode copy
+  [[ "$rc" -eq 0 ]] || fail "bulk install with aliased source failed: $err"
+  [[ "$err" == *"[source] Excluded"* ]] || fail "aliased source not reported"
+  [[ -f "$agents/workplace-writer/$marker" && ! -e "$agents/zz-pmo-alias" && ! -e "$agents/out-alias" ]] \
+    || fail "bulk installed an aliased source"
+  pmo_install --target agents zz-pmo-alias
+  [[ "$rc" -eq 1 && ! -e "$agents/zz-pmo-alias" ]] || fail "aliased PMO source installed"
+  pmo_install --target agents out-alias
+  [[ "$rc" -eq 1 && ! -e "$agents/out-alias" ]] || fail "source outside the checkout installed"
+
+  # A client directory that leads outside HOME is refused; one inside HOME works.
+  mkdir -p "$fixture/outside-skills" "$HOME/inside-skills" "$HOME/.claude" "$HOME/.codex"
+  ln -s "$fixture/outside-skills" "$HOME/.claude/skills"
+  ln -s "$HOME/inside-skills" "$HOME/.codex/skills"
+  pmo_install --target claude workplace-writer --mode copy
+  [[ "$rc" -eq 1 && -z "$(ls -A "$fixture/outside-skills")" ]] || fail "client directory escaping HOME was written"
+  pmo_install --target codex workplace-writer --mode copy
+  [[ "$rc" -eq 0 && -f "$HOME/inside-skills/workplace-writer/$marker" ]] || fail "client directory inside HOME refused"
+
+  # The nearest existing ancestor is checked when the target directory is absent:
+  # ~/.trae symlinks outside HOME and ~/.trae/skills does not exist yet.
+  mkdir -p "$fixture/outside-parent"
+  ln -s "$fixture/outside-parent" "$HOME/.trae"
+  pmo_install --target trae workplace-writer --mode copy
+  [[ "$rc" -eq 1 && -z "$(ls -A "$fixture/outside-parent")" ]] || fail "ancestor symlink escaping HOME was written"
+  [[ ! -e "$fixture/outside-parent/skills" && ! -L "$fixture/outside-parent/skills" ]] || fail "ancestor symlink escaped HOME created skills"
+
+  # A symlinked skills/ root is refused before any listing or write.
+  local symlinked_repo="$test_home/pmo-skills-symlink"
+  mkdir -p "$symlinked_repo/scripts"
+  cp -- "$repo/scripts/install.sh" "$symlinked_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$symlinked_repo/scripts/skill-names.tsv"
+  ln -s "$repo_copy/skills" "$symlinked_repo/skills"
+  rc=0
+  out="$(HOME="$fixture/symlink-home" bash "$symlinked_repo/scripts/install.sh" --list 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$out" == "" && "$err" == *"symlinked skills directory"* ]] \
+    || fail "symlinked skills root listed skills: rc=$rc out=$out err=$err"
+  rc=0
+  out="$(HOME="$fixture/symlink-home" bash "$symlinked_repo/scripts/install.sh" --target agents workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && ! -e "$fixture/symlink-home" ]] \
+    || fail "symlinked skills root installed: rc=$rc err=$err"
+
+  # D-R3-3: existing leaf does not skip ancestor checks. ~/.claude points
+  # outside HOME and its skills link bounces back into HOME.
+  local bounce="$test_home/pmo-bounce" bounce_home="$fixture/bounce-home"
+  mkdir -p "$bounce_home" "$bounce/outside" "$bounce_home/real-skills"
+  ln -s "$bounce/outside" "$bounce_home/.claude"
+  ln -s "$bounce_home/real-skills" "$bounce/outside/skills"
+  rc=0
+  out="$(HOME="$bounce_home" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"outside HOME"* ]] \
+    || fail "existing leaf skipped ancestor escape check: rc=$rc err=$err"
+  [[ -z "$(ls -A "$bounce_home/real-skills")" && -z "$(ls -A "$bounce/outside" | grep -v '^skills$')" ]] \
+    || fail "bounce link wrote through outside HOME"
+
+  # D-R3-3: a dangling parent symlink fails cleanly without a raw cd error.
+  mkdir -p "$fixture/broken-home"
+  ln -s "$fixture/definitely-missing" "$fixture/broken-home/.trae"
+  rc=0
+  out="$(HOME="$fixture/broken-home" TMPDIR="$fixture/tmp" bash "$install" --target trae workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" != *"cd:"* && "$err" == *"Cannot resolve directory"* ]] \
+    || fail "dangling parent symlink leaked raw cd error: rc=$rc err=$err"
+  [[ ! -e "$fixture/definitely-missing" ]] || fail "dangling symlink target created"
+
+  # D-R3-4: a decoy same-named skill outside skills/pmo/ cannot shadow the
+  # PMO entry even when its SKILL.md is broken; sort order must not matter.
+  local shadow_repo="$test_home/pmo-shadow"
+  mkdir -p "$shadow_repo/scripts" "$shadow_repo/skills/aaa/risk-board" \
+    "$shadow_repo/skills/writing/risk-board" "$shadow_repo/skills/pmo/risk-board"
+  cp -- "$repo/scripts/install.sh" "$shadow_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$shadow_repo/scripts/skill-names.tsv"
+  for cat in aaa writing; do
+    printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+      > "$shadow_repo/skills/$cat/risk-board/SKILL.md"
+  done
+  printf -- 'not frontmatter at all\n' > "$shadow_repo/skills/pmo/risk-board/SKILL.md"
+  local shadow_home="$fixture/shadow-home"
+  mkdir -p "$shadow_home"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents risk-board --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"[pmo]"* && ! -e "$shadow_home/.agents" ]] \
+    || fail "decoy risk-board installed despite broken skills/pmo copy: rc=$rc err=$err"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents --category aaa --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded"* && ! -e "$shadow_home/.agents/skills/risk-board" ]] \
+    || fail "category aaa installed shadowed PMO name: rc=$rc err=$err out=$out"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents --all --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded from bulk selection"* && ! -e "$shadow_home/.agents/skills/risk-board" ]] \
+    || fail "--all installed shadowed PMO name: rc=$rc err=$err out=$out"
+
+  # D-R4-1: a symlinked HOME and a literal /tmp HOME are both legal as long
+  # as the client directory resolves inside HOME's physical path.
+  local sym_real="$fixture/symlink-home-real" sym_link="$fixture/symlink-home-link"
+  mkdir -p "$sym_real"
+  ln -s "$sym_real" "$sym_link"
+  rc=0
+  out="$(HOME="$sym_link" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && -f "$sym_real/.claude/skills/workplace-writer/$marker" ]] \
+    || fail "symlinked HOME refused with .claude absent: rc=$rc err=$err"
+  local sym_real2="$fixture/symlink-home-real2" sym_link2="$fixture/symlink-home-link2"
+  mkdir -p "$sym_real2/.claude"
+  ln -s "$sym_real2" "$sym_link2"
+  rc=0
+  out="$(HOME="$sym_link2" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && -f "$sym_real2/.claude/skills/workplace-writer/$marker" ]] \
+    || fail "symlinked HOME refused with .claude present: rc=$rc err=$err"
+  local lit_home lit_rc=0
+  lit_home="$(mktemp -d /tmp/g02-pmo-home.XXXXXXXX)"
+  out="$(HOME="$lit_home" TMPDIR="$fixture/tmp" bash "$install" --target agents workplace-writer --mode copy 2>"$fixture/verr.txt")" || lit_rc=$?
+  err="$(<"$fixture/verr.txt")"
+  rm -rf -- "$lit_home"
+  [[ "$lit_rc" -eq 0 ]] || fail "literal /tmp HOME refused: rc=$lit_rc err=$err"
+
+  # D-R4-4: --dry-run also validates the HOME boundary and refuses an escape.
+  rc=0
+  out="$(HOME="$bounce_home" TMPDIR="$fixture/tmp" bash "$install" --dry-run --target claude workplace-writer 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"outside HOME"* ]] \
+    || fail "dry-run skipped HOME boundary check: rc=$rc err=$err"
+
+  # D-R4-3/D-R4-4: PMO name collection is case-insensitive and includes a
+  # broken symlink under skills/pmo/, so lower-case decoys stay excluded.
+  local case_repo="$test_home/pmo-case"
+  mkdir -p "$case_repo/scripts" "$case_repo/skills/pmo/Risk-Board" \
+    "$case_repo/skills/writing/risk-board" "$case_repo/skills/aaa/risk-board" \
+    "$case_repo/skills/writing/ghost-skill"
+  cp -- "$repo/scripts/install.sh" "$case_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$case_repo/scripts/skill-names.tsv"
+  printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/writing/risk-board/SKILL.md"
+  printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/aaa/risk-board/SKILL.md"
+  printf -- '---\nname: ghost-skill\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/writing/ghost-skill/SKILL.md"
+  ln -s "$case_repo/skills/does-not-exist" "$case_repo/skills/pmo/ghost-skill"
+  local case_home="$fixture/case-home"
+  mkdir -p "$case_home"
+  for selector in risk-board Risk-Board ghost-skill; do
+    rc=0
+    out="$(HOME="$case_home" bash "$case_repo/scripts/install.sh" --target agents "$selector" --mode copy 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 1 && "$err" == *"[pmo]"* && ! -e "$case_home/.agents/skills/$selector" ]] \
+      || fail "case-insensitive PMO selector installed: [$selector] rc=$rc err=$err"
+  done
+  for category in aaa writing; do
+    rc=0
+    out="$(HOME="$case_home" bash "$case_repo/scripts/install.sh" --target agents --category "$category" --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded from bulk selection"* ]] \
+      || fail "case-insensitive bulk exclusion failed: [$category] rc=$rc err=$err"
+    [[ ! -e "$case_home/.agents/skills/risk-board" && ! -e "$case_home/.agents/skills/ghost-skill" ]] \
+      || fail "case-insensitive bulk installed PMO decoy: [$category]"
+  done
+)
+
 # Leftover staging directories of any transaction state.
 staging_leftovers() {
   find "$1" \( -name '.skill-copy.*' -o -name '.skill-backup.*' \) -print 2>/dev/null || true
@@ -666,6 +975,7 @@ exec \"$real_mktemp\" \"\$@\""
 }
 
 run_isolation_suite
+run_pmo_isolation_suite
 if probe_native_symlinks; then
   run_redirect_suite
   run_symlink_suite
