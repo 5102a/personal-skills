@@ -11,7 +11,6 @@ the reviewed 22-skill baseline.
 from __future__ import annotations
 
 import contextlib
-from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -50,9 +49,11 @@ BETA_BODY = "# Beta\n\nNo references here.\n"
 NEW_PATH_OTHER_DESC = "Other description"
 NEW_PATH_KEY = "skills/writing/fresh"
 NEW_PATH_OTHER = "skills/writing/other"
-# SK-2027-OKR1 G03: the reviewed S01 budget-reduction (plan A+B) and link-fix targets.
-# path -> (pre-S01 description, reviewed S01 target description)
-G03_DESCRIPTIONS = {
+# SK-2027-OKR1 G04: locked S01 single-state fixtures. S01_DESCRIPTIONS holds the
+# reviewed targets as the pinned state; the pre-S01 texts exist only to build
+# rollback and partial-landing regressions in isolated copies.
+# path -> (pre-S01 description, reviewed S01 description)
+S01_DESCRIPTIONS = {
     "skills/engineering/bug-diagnostician": (
         "排查难以复现、偶发或多处都可能引起的故障，用对照实验定位根因。排除纯设计评审和原因已明确的小修。",
         "排查难复现、偶发或多因故障，对照实验定位根因；非纯设计评审与原因已明的小修。",
@@ -102,76 +103,49 @@ G03_DESCRIPTIONS = {
         "大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。",
     ),
 }
-G03_TARGET_DESCRIPTIONS = {path: after for path, (_before, after) in G03_DESCRIPTIONS.items()}
-G03_LINK_FIX = (
+S01_LINK_FIX = (
     "skills/meta/custom-skill-creator",
     "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.",
     "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately, and follow [the output format](references/output-format.md) for the reply sections.",
 )
-G03_OLD_RESIDENT = {"o200k_base": 703, "cl100k_base": 906}
-G03_TARGET_RESIDENT = {"o200k_base": 647, "cl100k_base": 837}
-G03_LIMIT = 718
-G03_MARGIN = 71
-G03_EXPIRES = "2027-01-15"
-G03_OLD_UNREFERENCED = ("custom-skill-creator", "references/output-format.md")
-# Reviewed totals of the 21 non-dispatch skills per whole-group state; the frozen
-# dispatch entry is added by the smoke test from its actual documents.
-G03_SMOKE_STATES = {
-    "old": {
-        "descriptions": {"o200k_base": 690, "cl100k_base": 894},
-        "instructions": {"o200k_base": 23305, "cl100k_base": 29119},
-        "references": {"o200k_base": 80893, "cl100k_base": 102356},
-        "on_demand": {"o200k_base": 104077, "cl100k_base": 131355},
-        "combined": {"o200k_base": 104198, "cl100k_base": 131475},
-        "max_static": 15003,
-        "margin": {"dispatch": 15, "plain": 28},
-        "unreferenced": True,
-    },
-    "target": {
-        "descriptions": {"o200k_base": 634, "cl100k_base": 825},
-        "instructions": {"o200k_base": 23267, "cl100k_base": 29069},
-        "references": {"o200k_base": 80893, "cl100k_base": 102356},
-        "on_demand": {"o200k_base": 104160, "cl100k_base": 131425},
-        "combined": {"o200k_base": 104160, "cl100k_base": 131425},
-        "max_static": 14995,
-        "margin": {"dispatch": 71, "plain": 84},
-        "unreferenced": False,
-    },
+S01_RESIDENT = {"o200k_base": 647, "cl100k_base": 837}
+S01_LIMIT = 718
+S01_MARGIN = 71
+S01_REFERENCES_FILES = 64
+# Pre-S01 rollback fixtures: only used to build isolated copies that must be rejected.
+S01_OLD_RESIDENT = {"o200k_base": 703, "cl100k_base": 906}
+S01_OLD_UNREFERENCED = ("custom-skill-creator", "references/output-format.md")
+# Reviewed totals of the 21 non-dispatch skills at the pinned single state; the
+# frozen dispatch entry is added by the smoke test from its actual documents.
+S01_SMOKE_STATE = {
+    "descriptions": {"o200k_base": 634, "cl100k_base": 825},
+    "instructions": {"o200k_base": 23267, "cl100k_base": 29069},
+    "references": {"o200k_base": 80893, "cl100k_base": 102356},
+    "on_demand": {"o200k_base": 104160, "cl100k_base": 131425},
+    "combined": {"o200k_base": 104160, "cl100k_base": 131425},
+    "max_static": 14995,
+    "margin": {"dispatch": 71, "plain": 84},
+    "unreferenced": False,
 }
 
 
-def g03_skill_state(report, baseline, path):
-    """'old', 'target' or None for one registered S01 skill inside a report."""
-    skill = next(item for item in report["skills"] if item["path"] == path)
-    target = baseline["transitions"][path]
-    if skill["documents_sha256"] == baseline[path]:
-        return "old"
-    if (skill["documents_sha256"] == target["documents_sha256"]
-            and skill["description_tokens"] == target["description_tokens"]):
-        return "target"
-    return None
+def assert_single_state_baseline(case, report, baseline):
+    """Fail unless the repository matches the locked S01 single-state baseline.
 
-
-def assert_exact_g03_atomic_state(case, report, baseline):
-    """Fail unless all 12 registered S01 skills are pre-S01 or all are the target.
-
-    Every partial landing (1..11 skills, a missing custom-skill-creator link fix
-    included) is rejected here; returns the state name.
+    There is no second accepted state: transitions and new_path_transitions
+    must both be empty, every pinned skill must match its exact fingerprint,
+    and the resident total, reference count and reachability must be exact.
     """
-    states = {path: g03_skill_state(report, baseline, path) for path in baseline["transitions"]}
-    case.assertEqual(len(states), 12)
-    observed = set(states.values())
-    case.assertEqual(len(observed), 1, f"partial S01 state: {states}")
-    state = observed.pop()
-    case.assertIn(state, ("old", "target"), f"unreviewed S01 state: {states}")
-    unreferenced = [(item["skill"], item["path"]) for item in report["unreferenced_references"]]
-    if state == "old":
-        case.assertEqual(report["resident_description_total"], G03_OLD_RESIDENT)
-        case.assertEqual(unreferenced, [G03_OLD_UNREFERENCED])
-    else:
-        case.assertEqual(report["resident_description_total"], G03_TARGET_RESIDENT)
-        case.assertEqual(unreferenced, [])
-    return state
+    case.assertEqual(baseline.get("transitions", {}), {})
+    case.assertEqual(baseline.get("new_path_transitions", {}), {})
+    pinned = {path: digest for path, digest in baseline.items() if path.startswith("skills/")}
+    case.assertEqual(len(pinned), 22)
+    case.assertEqual(set(pinned), {item["path"] for item in report["skills"]})
+    for item in report["skills"]:
+        case.assertEqual(item["documents_sha256"], pinned[item["path"]], item["path"])
+    case.assertEqual(report["resident_description_total"], S01_RESIDENT)
+    case.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+    case.assertEqual(report["unreferenced_references"], [])
 
 
 WRAPPER = (
@@ -896,8 +870,7 @@ class TokenBudgetTest(unittest.TestCase):
         pristine = run_cli("--repo", repo, "--check", "--json")
         self.assertEqual(pristine.returncode, 0, pristine.stderr)
         pristine_report = json.loads(pristine.stdout)
-        # The whole group must be all pre-S01 or all reviewed target, never partial.
-        assert_exact_g03_atomic_state(self, pristine_report, baseline_data)
+        assert_single_state_baseline(self, pristine_report, baseline_data)
         resident = pristine_report["resident_description_total"]
         entry = repo / DISPATCH_DIR.relative_to(ROOT) / "SKILL.md"
         ref = next((entry.parent / "references").glob("*.md"))
@@ -1029,8 +1002,8 @@ class TokenBudgetTest(unittest.TestCase):
         report = json.loads(res.stdout.decode("utf-8"))
         self.assertEqual(report["encoder"]["version"], "0.14.0")
         baseline_data = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
-        state = assert_exact_g03_atomic_state(self, report, baseline_data)
-        expected = G03_SMOKE_STATES[state]
+        assert_single_state_baseline(self, report, baseline_data)
+        expected = S01_SMOKE_STATE
         workflow = (ROOT / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8")
         guide = (ROOT / "docs/skills-token-budget.md").read_text(encoding="utf-8")
         for name, filename in CACHE_FILES.items():
@@ -1089,6 +1062,8 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
         self.assertEqual(report["evaluation"]["primary"]["margin"],
                          expected["margin"]["dispatch" if WITH_DISPATCH else "plain"])
+        self.assertEqual(S01_LIMIT - report["resident_description_total"]["o200k_base"], S01_MARGIN)
+        self.assertEqual(report["evaluation"]["annotation"]["value"], S01_RESIDENT["cl100k_base"])
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
         self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
@@ -1105,24 +1080,23 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertIn("Check result: PASS", check.stdout.decode("utf-8"))
 
 
-class G03TransitionRegistrationTest(unittest.TestCase):
-    """SK-2027-OKR1 G03: exact registration of the 12 reviewed S01 transitions."""
+class S01SingleStateBaselineTest(unittest.TestCase):
+    """SK-2027-OKR1 G04: locked S01 single-state baseline, no second accepted state."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.tmp = Path(temp.name)
         self.baseline = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
-        self.transitions = self.baseline["transitions"]
 
-    def state_repo(self, name, states, link_fix=True):
-        """Isolated copy pinned to an explicit per-path state, whatever the tree holds."""
+    def state_repo(self, name, states=None, link_fix=True):
+        """Isolated copy with every S01 skill at its pinned state except overrides."""
         repo = self.tmp / name
         shutil.copytree(ROOT / "skills", repo / "skills")
         write_text(repo / "tests/token-baseline.json",
                    (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
-        for path in G03_DESCRIPTIONS:
-            self.set_state(repo, path, states.get(path, "old"), link_fix)
+        for path in S01_DESCRIPTIONS:
+            self.set_state(repo, path, (states or {}).get(path, "target"), link_fix)
         return repo
 
     def rewrite_description(self, text, old, new):
@@ -1136,16 +1110,16 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.fail(f"unreviewed description form: {old!r}")
 
     def set_state(self, repo, path, state, link_fix=True):
-        """Normalize one skill to the pre-S01 or the reviewed S01 target state."""
+        """Normalize one skill to the pre-S01 or the reviewed S01 pinned state."""
         skill_file = repo / path / "SKILL.md"
         text = skill_file.read_text(encoding="utf-8")
         description, _meta, _raw = budget.parse_skill_metadata(skill_file, text, Path(path).name)
-        before, after = G03_DESCRIPTIONS[path]
+        before, after = S01_DESCRIPTIONS[path]
         wanted = before if state == "old" else after
         if description != wanted:
             text = self.rewrite_description(text, description, wanted)
-        if path == G03_LINK_FIX[0]:
-            old_line, new_line = G03_LINK_FIX[1], G03_LINK_FIX[2]
+        if path == S01_LINK_FIX[0]:
+            old_line, new_line = S01_LINK_FIX[1], S01_LINK_FIX[2]
             if state == "target" and link_fix and new_line not in text:
                 self.assertIn(old_line, text)
                 text = text.replace(old_line, new_line, 1)
@@ -1173,68 +1147,85 @@ class G03TransitionRegistrationTest(unittest.TestCase):
                     return candidate
         self.fail("no equal-token variant found")
 
-    def test_g03_registration_is_exact_and_avoids_pinned_skills(self):
-        expected = set(G03_TARGET_DESCRIPTIONS)
-        self.assertEqual(len(expected), 12)
-        self.assertEqual(set(self.transitions), expected)
-        self.assertEqual(self.baseline.get("new_path_transitions", {}), {})
-        pinned = json.loads((ROOT / ".harness/skills.json").read_text(encoding="utf-8"))["skills"]
-        today = datetime.now(timezone.utc).date()
-        for path, item in self.transitions.items():
-            name = Path(path).name
-            self.assertNotIn(name, pinned)
-            self.assertNotEqual(name, DISPATCH)
-            self.assertEqual(set(item), {"documents_sha256", "description_tokens", "reason", "expires"})
-            self.assertRegex(item["documents_sha256"], r"\A[0-9a-f]{64}\Z")
-            self.assertNotEqual(item["documents_sha256"], self.baseline[path])
-            self.assertEqual(set(item["description_tokens"]), set(budget.ENCODINGS))
-            self.assertTrue(all(type(n) is int and n > 0 for n in item["description_tokens"].values()))
-            self.assertTrue(item["reason"].strip())
-            self.assertEqual(item["expires"], G03_EXPIRES)
-            expires = date.fromisoformat(item["expires"])
-            self.assertEqual(expires.isoformat(), item["expires"])
-            self.assertGreaterEqual(expires, today)
+    def test_g04_repository_baseline_is_locked_single_state(self):
+        skill_paths = {
+            path.relative_to(ROOT).parent.as_posix()
+            for path in (ROOT / "skills").glob("*/*/SKILL.md")
+        }
+        self.assertEqual(len(skill_paths), 22)
+        self.assertTrue(set(S01_DESCRIPTIONS).issubset(skill_paths))
+        self.assertEqual(set(self.baseline), {"transitions", *skill_paths})
+        self.assertEqual(self.baseline["transitions"], {})
+        self.assertNotIn("new_path_transitions", self.baseline)
+        result = self.run_check(ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        assert_single_state_baseline(self, report, self.baseline)
+        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
+        self.assertEqual(report["resident_description_total"], {"o200k_base": 647, "cl100k_base": 837})
+        self.assertNotEqual(report["resident_description_total"], S01_OLD_RESIDENT)
+        self.assertEqual(report["evaluation"]["primary"]["margin"], S01_MARGIN)
+        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        self.assertEqual(report["unreferenced_references"], [])
+        # A re-registered transition is not a second accepted state.
+        second_state = {**self.baseline, "transitions": {next(iter(S01_DESCRIPTIONS)): {
+            "documents_sha256": "0" * 64,
+            "description_tokens": {"o200k_base": 1, "cl100k_base": 1},
+            "reason": "re-registered", "expires": "2099-12-31"}}}
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, second_state)
 
-    def test_g03_registered_targets_total_647_within_the_limit(self):
-        encoders, _meta = budget.load_encoders()
-        totals = dict.fromkeys(budget.ENCODINGS, 0)
-        for path in self.baseline:
-            if not path.startswith("skills/"):
-                continue
-            if path in self.transitions:
-                counts = self.transitions[path]["description_tokens"]
-            else:
-                skill_file = ROOT / path / "SKILL.md"
-                description, _meta, _raw = budget.parse_skill_metadata(
-                    skill_file, skill_file.read_text(encoding="utf-8"), Path(path).name)
-                counts = {name: len(encoder.encode(description, disallowed_special=()))
-                          for name, encoder in encoders.items()}
-            for name in budget.ENCODINGS:
-                totals[name] += counts[name]
-        self.assertEqual(totals, G03_TARGET_RESIDENT)
-        self.assertLessEqual(totals["o200k_base"], G03_LIMIT)
-        self.assertEqual(G03_LIMIT - totals["o200k_base"], G03_MARGIN)
+    def test_g04_reverting_any_s01_skill_to_old_state_is_rejected(self):
+        encoders, meta = budget.load_encoders()
+        for index, path in enumerate(S01_DESCRIPTIONS):
+            with self.subTest(path=path):
+                repo = self.state_repo(f"rollback-{index}", {path: "old"})
+                result = self.run_check(repo)
+                self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+                self.assertIn(path, result.stderr.decode("utf-8"))
+                report = json.loads(result.stdout.decode("utf-8"))
+                self.assertFalse(report["evaluation"]["check_passed"])
+                with self.assertRaises(AssertionError):
+                    assert_single_state_baseline(self, report, self.baseline)
+                with self.assertRaises(AssertionError):
+                    assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
 
-    def test_g03_real_dual_state_smoke_and_tamper(self):
-        # Complete pre-S01 state, built explicitly instead of assumed from the tree.
-        old = self.run_check(self.state_repo("old", {}))
-        self.assertEqual(old.returncode, 0, old.stderr.decode("utf-8", "replace"))
-        old_report = json.loads(old.stdout.decode("utf-8"))
-        self.assertEqual(assert_exact_g03_atomic_state(self, old_report, self.baseline), "old")
-        self.assertEqual(old_report["resident_description_total"], G03_OLD_RESIDENT)
-        self.assertEqual([(item["skill"], item["path"]) for item in old_report["unreferenced_references"]],
-                         [G03_OLD_UNREFERENCED])
+    def test_g04_full_rollback_to_703_state_is_rejected(self):
+        repo = self.state_repo("rollback-all", dict.fromkeys(S01_DESCRIPTIONS, "old"))
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(report["resident_description_total"], S01_OLD_RESIDENT)
+        self.assertEqual(report["evaluation"]["primary"]["value"], 703)
+        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
+                         [S01_OLD_UNREFERENCED])
+        self.assertFalse(report["evaluation"]["check_passed"])
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, self.baseline)
 
-        # Complete reviewed S01 target state.
-        repo = self.state_repo("target", dict.fromkeys(G03_DESCRIPTIONS, "target"))
+    def test_g04_missing_custom_skill_creator_link_is_rejected(self):
+        encoders, meta = budget.load_encoders()
+        repo = self.state_repo("unlinked", dict.fromkeys(S01_DESCRIPTIONS, "target"), link_fix=False)
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
+        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
+                         [S01_OLD_UNREFERENCED])
+        self.assertFalse(report["evaluation"]["check_passed"])
+        self.assertIn(S01_LINK_FIX[0], result.stderr.decode("utf-8"))
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, self.baseline)
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
+
+    def test_g04_pinned_state_tamper_and_broken_link_are_rejected(self):
+        repo = self.state_repo("target", dict.fromkeys(S01_DESCRIPTIONS, "target"))
         landed = self.run_check(repo)
         self.assertEqual(landed.returncode, 0, landed.stderr.decode("utf-8", "replace"))
         report = json.loads(landed.stdout.decode("utf-8"))
-        self.assertEqual(report["resident_description_total"], G03_TARGET_RESIDENT)
-        self.assertEqual(report["evaluation"]["primary"]["margin"], G03_MARGIN)
-        self.assertEqual(report["totals"]["references_files"], 64)
-        self.assertEqual(report["unreferenced_references"], [])
-        self.assertEqual(assert_exact_g03_atomic_state(self, report, self.baseline), "target")
+        assert_single_state_baseline(self, report, self.baseline)
 
         # Equal-token tampering: same description tokens, different documents.
         encoders, _meta = budget.load_encoders()
@@ -1249,7 +1240,7 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.assertIn(tampered_path, tampered.stderr.decode("utf-8"))
         skill_file.write_text(text, encoding="utf-8")
 
-        # Third state: neither the baseline nor the registered target.
+        # Third state: extra body line.
         third = repo / "skills/writing/workplace-writer/SKILL.md"
         third_text = third.read_text(encoding="utf-8")
         third.write_text(third_text + "\n", encoding="utf-8")
@@ -1258,7 +1249,7 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.assertIn("skills/writing/workplace-writer", result.stderr.decode("utf-8"))
         third.write_text(third_text, encoding="utf-8")
 
-        # Broken link inside a target-state skill.
+        # Broken link inside a pinned skill.
         linked = repo / "skills/engineering/design-reviewer/SKILL.md"
         linked_text = linked.read_text(encoding="utf-8")
         self.assertIn("references/design-version.md", linked_text)
@@ -1269,31 +1260,8 @@ class G03TransitionRegistrationTest(unittest.TestCase):
         self.assertIn("skills/engineering/design-reviewer", broken.stderr.decode("utf-8"))
         linked.write_text(linked_text, encoding="utf-8")
 
-    def test_g03_missing_link_fix_is_rejected_by_the_atomic_guard(self):
-        # 11 reductions landed, custom-skill-creator left without its link fix.
-        repo = self.state_repo("unlinked", dict.fromkeys(G03_DESCRIPTIONS, "target"), link_fix=False)
-        result = self.run_check(repo)
-        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
-        report = json.loads(result.stdout.decode("utf-8"))
-        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
-                         [G03_OLD_UNREFERENCED])
-        self.assertEqual(report["totals"]["references_files"], 64)
-        with self.assertRaises(AssertionError):
-            assert_exact_g03_atomic_state(self, report, self.baseline)
-
-    def test_g03_partial_landings_are_rejected_by_the_atomic_guard(self):
-        encoders, meta = budget.load_encoders()
-        paths = list(G03_DESCRIPTIONS)
-        mixes = [dict.fromkeys(paths, "target") for _ in paths]
-        for omitted, states in zip(paths, mixes):
-            states[omitted] = "old"
-        mixes.append({path: ("target" if index % 2 == 0 else "old") for index, path in enumerate(paths)})
-        for index, states in enumerate(mixes):
-            with self.subTest(mix=index):
-                repo = self.state_repo(f"mix-{index}", states)
-                report = budget.build_report(repo, encoders, meta)
-                with self.assertRaises(AssertionError):
-                    assert_exact_g03_atomic_state(self, report, self.baseline)
+        restored = self.run_check(repo)
+        self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":
