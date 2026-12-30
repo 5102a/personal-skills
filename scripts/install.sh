@@ -223,6 +223,10 @@ fi
 
 # Discover all skills under skills/<category>/<skill-name>/SKILL.md
 ALL_PATHS=()
+# Collect PMO names from every real directory under skills/pmo/ (or the reserved
+# name), whether or not its SKILL.md is valid: a decoy same-named skill in
+# another category must stay excluded even when the PMO copy is broken.
+PMO_NAMES=" "
 # Only real directories inside this checkout's skills tree are sources. A
 # symlinked category or skill directory could alias the PMO group or a skill
 # outside the checkout, so it is never listed, installed or uninstalled.
@@ -242,6 +246,14 @@ for cat_dir in "$SKILLS_DIR"/*/; do
   cat_name="${cat_dir%/}"
   cat_name="${cat_name##*/}"
   cat_physical="$(cd -P -- "$cat_dir" 2>/dev/null && pwd -P)" || continue
+  for sub_dir in "$cat_dir"*/; do
+    [[ -d "$sub_dir" ]] || continue
+    sub_name="${sub_dir%/}"
+    sub_name="${sub_name##*/}"
+    if [[ "$PMO_GROUPS" == *" $cat_name "* || "$PMO_SKILL_NAMES" == *" $sub_name "* ]]; then
+      PMO_NAMES+="$sub_name "
+    fi
+  done
   for skill_dir in "$cat_dir"*/; do
     [[ -f "${skill_dir}SKILL.md" ]] || continue
     skill_name="${skill_dir%/}"
@@ -275,6 +287,10 @@ done < "$REPO_ROOT/scripts/skill-names.tsv"
 MATCHED=()
 if [[ ${#SELECTED[@]} -gt 0 ]]; then
   for want in "${SELECTED[@]}"; do
+    if [[ "$PMO_NAMES" == *" ${want#*/} "* ]]; then
+      echo "[pmo] $want is a PMO-only skill: this installer refuses to install or remove it; see docs/install.md." >&2
+      exit 1
+    fi
     found=0
     for item in "${ALL_PATHS[@]}"; do
       sname="${item#*/}"
@@ -328,7 +344,7 @@ PMO_EXCLUDED=()
 FILTERED=()
 if [[ ${#MATCHED[@]} -gt 0 ]]; then
   for item in "${MATCHED[@]}"; do
-    if is_pmo_skill "$item"; then
+    if is_pmo_skill "$item" || [[ "$PMO_NAMES" == *" ${item#*/} "* ]]; then
       PMO_EXCLUDED+=("$item")
     else
       FILTERED+=("$item")
@@ -387,7 +403,7 @@ check_directory() {
   local physical
   check_location "$1"
   if [[ -e "$1" || -L "$1" ]]; then
-    physical="$(cd -P -- "$1" && pwd -P)" || die "Cannot resolve directory: $1"
+    physical="$(cd -P -- "$1" 2>/dev/null && pwd -P)" || die "Cannot resolve directory: $1"
     check_location "$physical"
   fi
 }
@@ -402,22 +418,31 @@ check_write_paths() (
   for root in "${DESTINATIONS[@]}"; do
     check_directory "${root%/*}"
     check_directory "$root"
-    # A client directory may be a link, but only to a place inside HOME. When
-    # the target does not exist yet, its nearest existing ancestor is checked:
-    # a symlinked parent such as ~/.claude must not lead outside HOME.
-    physical=""
-    if [[ -e "$root" || -L "$root" ]]; then
-      physical="$(cd -P -- "$root" && pwd -P)" || die "Cannot resolve directory: $root"
-    else
-      local probe="$root"
-      while [[ "$probe" != "/" && ! -e "$probe" && ! -L "$probe" ]]; do
-        probe="${probe%/*}"
-        [[ -n "$probe" ]] || probe="/"
-      done
-      physical="$(cd -P -- "$probe" && pwd -P)" || die "Cannot resolve directory: $probe"
-    fi
+    # A client directory may be a link, but only to a place inside HOME. Check
+    # every existing ancestor level whether or not the leaf exists: an escaping
+    # parent such as ~/.claude linked outside must never be written through,
+    # even when an inner link bounces back into HOME.
+    local probe="$root"
+    while [[ "$probe" != "/" && ! -e "$probe" && ! -L "$probe" ]]; do
+      probe="${probe%/*}"
+      [[ -n "$probe" ]] || probe="/"
+    done
+    physical="$(cd -P -- "$probe" 2>/dev/null && pwd -P)" || die "Cannot resolve directory: $probe"
     [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
       || die "Refusing a client directory outside HOME: $root -> $physical"
+    local level="$probe"
+    while :; do
+      if [[ -e "$level" || -L "$level" ]]; then
+        physical="$(cd -P -- "$level" 2>/dev/null && pwd -P)" || die "Cannot resolve directory: $level"
+        [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
+          || die "Refusing a client directory outside HOME: $root -> $physical"
+      fi
+      [[ ( "$level" == "$HOME" && "$HOME" == "$home_physical" ) || "$level" == "$home_physical" || "$level" == "/" ]] && break
+      local parent="${level%/*}"
+      [[ -n "$parent" ]] || parent="/"
+      [[ "$parent" == "$level" ]] && break
+      level="$parent"
+    done
     [[ ${#MATCHED[@]} -gt 0 ]] || continue
     for item in "${MATCHED[@]}"; do
       dest="$root/${item#*/}"

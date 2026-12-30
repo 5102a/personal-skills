@@ -107,7 +107,7 @@ def is_pmo_skill(name):
 
 def is_pmo_source_path(path):
     """A source location (catalog entry, marker or link target) in the PMO group or a reserved name."""
-    parts = [p for p in str(path).replace("\\", "/").lower().split("/") if p]
+    parts = [p for p in str(path).replace("\\", "/").lower().split("/") if p not in ("", ".")]
     if parts and parts[-1] in PMO_SKILL_NAMES:
         return True
     if "skills" in parts:
@@ -136,7 +136,9 @@ def entry_is_pmo(path):
         if marker.is_file() and not is_link(marker):
             return is_pmo_source_path(marker.read_text(encoding="utf-8").strip())
     except (OSError, UnicodeError):
-        return False
+        # An unreadable link target or managed-copy marker cannot be verified as
+        # foreign to PMO: fail closed so it stays protected from removal.
+        return True
     return False
 
 
@@ -176,7 +178,7 @@ def pmo_violations(targets, state, catalog=None, device=None):
                 if not skills_dir.is_dir():
                     continue
                 for entry in iter_entries(skills_dir):
-                    if entry_is_pmo(entry):
+                    if entry_is_pmo(entry) or bool(catalog.get(entry.name, {}).get("pmo")):
                         found.add(f"{scope}/{skills_dir.parent.name}/skills/{entry.name}")
     return sorted(found)
 
@@ -497,6 +499,16 @@ def load_source_catalog(source_root):
         )
     entries = {}
     problems = []
+    # Collect PMO names from every real directory first: a same-named directory
+    # in another category stays restricted even when the skills/pmo/ copy has
+    # broken frontmatter and is skipped below.
+    pmo_names = set()
+    for candidate in sorted(skills_root.glob("*/*")):
+        if not candidate.is_dir():
+            continue
+        rel_candidate = candidate.relative_to(source_root).as_posix()
+        if is_pmo_source(candidate.name, rel_candidate):
+            pmo_names.add(candidate.name)
     for skill_file in sorted(skills_root.glob("*/*/SKILL.md")):
         skill_dir = skill_file.parent
         name = skill_dir.name
@@ -521,7 +533,7 @@ def load_source_catalog(source_root):
         except (OSError, UnicodeError, ValueError) as exc:
             problems.append(f"{name}: {exc}")
             continue
-        entry_pmo = is_pmo_source(name, skill_dir.relative_to(source_root).as_posix())
+        entry_pmo = is_pmo_source(name, skill_dir.relative_to(source_root).as_posix()) or name in pmo_names
         if name in entries and (entries[name].get("pmo") or entry_pmo):
             # A same-named directory in another category must never strip the
             # PMO restriction from a reserved name or a skills/pmo/ entry.
@@ -1118,6 +1130,8 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             saved_state.get("assignments", {}).get("targets", {}), saved_state, catalog, device
         )
     for role in revoke_roles:
+        # Refuse an escaping role directory before reading or revoking anything in it.
+        ensure_targets_inside_device(device, {target_rel("role", role): {}})
         role_dir = device / target_rel("role", role)
         if role_dir.is_dir() and any(entry_is_pmo(entry) for entry in iter_entries(role_dir)):
             raise CliError(
@@ -1218,6 +1232,12 @@ def execute_connect(device_arg, source_arg, args, apply, correlation_id=None):
             "name": project,
             "skills": dedupe(project_skills),
         }
+    if revoke_roles:
+        # Check the roles about to be revoked as well, before they are dropped from
+        # the plan: a roles/<role> link outside the device must never be touched.
+        ensure_targets_inside_device(
+            device, {**targets, **{target_rel("role", role): {} for role in revoke_roles}}
+        )
     for role in revoke_roles:
         targets.pop(target_rel("role", role), None)
 

@@ -1753,6 +1753,144 @@ class SkillsCliTest(unittest.TestCase):
             self.assertEqual(payload["reason"], "pmo_restricted")
         self.assertEqual(snapshot(dev), before)
 
+    def test_revoke_role_checks_outside_device_before_popping_target(self):
+        self.add_role("personal")
+        dev = self.device("dev-revoke-escape", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--role", "personal", "--global", "workplace-writer", "--mode", "copy",
+            "--apply", expect=0)
+        role_dir = dev / "roles/personal"
+        self.assertTrue(any((role_dir / "skills").iterdir()))
+        outside = self.tmp / "outside-revoke-role"
+        outside.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(role_dir), str(outside))
+        os.symlink(str(outside), str(role_dir))
+        before = snapshot(dev)
+        outside_before = snapshot(outside)
+        payload = self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--revoke-role", "personal", "--apply", expect=1)
+        self.assertEqual(payload["reason"], "target_outside_device")
+        self.assertEqual(snapshot(outside), outside_before)
+        self.assertEqual((dev / ".skills-cli/state.json").read_bytes(),
+                         before[".skills-cli/state.json"][1])
+
+    def test_pmo_source_path_ignores_dot_segments_and_backslashes(self):
+        ppc = self.source / "skills/engineering/project-portfolio-coordinator"
+        for path in (
+            str(ppc) + "/.",
+            str(ppc) + "/./",
+            str(self.source / "skills/writing/./project-portfolio-coordinator"),
+            str(self.source / "skills/writing/../engineering/project-portfolio-coordinator"),
+            str(ppc).replace("/", "\\") + "\\.",
+            "skills/./pmo/anything",
+            "pmo/./anything",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(skills_cli.is_pmo_source_path(path))
+        self.assertFalse(skills_cli.is_pmo_source_path("skills/writing/workplace-writer/."))
+        self.assertFalse(skills_cli.is_pmo_source_path("skills/writing/./workplace-writer/."))
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-marker-dot", clients=("agents",))
+        entry = self.managed_copy(ppc, dev / "clients/agents/skills/dotted-coordinator")
+        (entry / MARKER).write_text(str(ppc) + "/.\n", encoding="utf-8")
+        self.assertTrue(skills_cli.entry_is_pmo(entry))
+        before = snapshot(dev)
+        state_file = dev / ".skills-cli/state.json"
+        state_bytes = state_file.read_bytes() if state_file.exists() else None
+        revoked = self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--revoke-role", "personal", "--apply", expect=1)
+        self.assertEqual(revoked["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+        self.assertTrue(entry.is_dir())
+        if state_bytes is None:
+            self.assertFalse(state_file.exists())
+        else:
+            self.assertEqual(state_file.read_bytes(), state_bytes)
+
+    def test_broken_pmo_frontmatter_does_not_unlock_same_named_decoy(self):
+        self.add_pmo_source()
+        pmo_dir = self.source / "skills/pmo/risk-board"
+        pmo_dir.mkdir(parents=True)
+        (pmo_dir / "SKILL.md").write_text("broken frontmatter\n", encoding="utf-8")
+        for category in ("aaa", "writing"):
+            decoy = self.source / "skills" / category / "risk-board"
+            decoy.mkdir(parents=True)
+            (decoy / "SKILL.md").write_text(
+                "---\nname: risk-board\ndescription: decoy\n---\n\n# decoy\n",
+                encoding="utf-8")
+        catalog, problems = skills_cli.load_source_catalog(self.source)
+        self.assertIn("risk-board", catalog)
+        self.assertTrue(catalog["risk-board"]["pmo"])
+        self.assertTrue(any("risk-board" in problem for problem in problems))
+        dev = self.device("dev-pmo-broken-frontmatter", clients=("agents",))
+        before = snapshot(dev)
+        for extra in (["--global", "risk-board", "--mode", "copy", "--apply"],):
+            payload = self.cli_json(
+                "connect", "--device", dev, "--source", self.source,
+                "--client", "agents", *extra, expect=2)
+            self.assertEqual(payload["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+
+    def test_pmo_violations_use_catalog_for_unregistered_entries(self):
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-catalog", clients=("agents",))
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=0)
+        state_file = dev / ".skills-cli/state.json"
+        state_bytes = state_file.read_bytes()
+        catalog, _ = skills_cli.load_source_catalog(self.source)
+        for shape in ("bare_dir", "dangling_link"):
+            with self.subTest(shape=shape):
+                entry = dev / "clients/agents/skills/pmo-risk-register"
+                if shape == "bare_dir":
+                    entry.mkdir()
+                else:
+                    os.symlink(str(self.tmp / "does-not-exist-target"), str(entry))
+                self.addCleanup(lambda path=entry: skills_cli.remove_entry(path))
+                self.assertFalse(skills_cli.entry_is_pmo(entry))
+                self.assertIn(f"clients/agents/skills/{entry.name}",
+                              skills_cli.pmo_violations({}, {}, catalog, dev))
+                before = snapshot(dev)
+                for extra in ([], ["--apply"]):
+                    payload = self.cli_json(
+                        "connect", "--device", dev, "--source", self.source,
+                        "--client", "agents", "--global", "workplace-writer",
+                        "--mode", "copy", *extra, expect=1)
+                    self.assertEqual(payload["reason"], "pmo_restricted")
+                self.assertEqual(snapshot(dev), before)
+                self.assertEqual(state_file.read_bytes(), state_bytes)
+                skills_cli.remove_entry(entry)
+
+    def test_unreadable_marker_fails_closed(self):
+        if os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+            # Permission bits do not block root or Windows; nothing to observe here.
+            return
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-pmo-unreadable", clients=("agents",))
+        entry = self.managed_copy(
+            self.source / CATALOG["workplace-writer"]["source"],
+            dev / "clients/agents/skills/renamed-copy")
+        before = snapshot(dev)
+        marker = entry / MARKER
+        marker.chmod(0)
+        self.addCleanup(lambda: marker.chmod(0o644))
+        self.assertTrue(skills_cli.entry_is_pmo(entry))
+        revoked = self.cli_json(
+            "load", "--device", dev, "--source", self.source, "--client", "agents",
+            "--skill", "renamed-copy", expect=3)
+        self.assertEqual(revoked["reason"], "pmo_restricted")
+        connect = self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=1)
+        self.assertEqual(connect["reason"], "pmo_restricted")
+        marker.chmod(0o644)
+        self.assertEqual(snapshot(dev), before)
+        self.assertTrue(entry.is_dir())
+
     def test_cli_stdio_is_utf8_without_utf8_environment(self):
         environments = {
             "cleared": child_env(),

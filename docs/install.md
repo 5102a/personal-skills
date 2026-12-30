@@ -25,9 +25,10 @@ bash scripts/install.sh --dry-run --targets agents,codex --category writing --le
 ### `install.sh`
 
 - **保留选择子在参数阶段拒绝。** 技能名或 `--category` 的任一项，经大小写折叠、反斜杠转斜杠、`.` 与 `..` 规范化后，若含 `pmo` 段或以 `project-portfolio-coordinator` 结尾（例如 `PMO`、`skills/pmo/x`、`writing/../pmo/x`、`Engineering/Project-Portfolio-Coordinator`、`--category writing,pmo`），整次请求立即以退出码 `1` 失败并输出 `[pmo] Refused selector`，不依赖检出内容，`--dry-run`、`--strict`、`--targets` 与否都一样。混入的其他技能不会写入。
+- **技能名段级拦截。** 无论检出内 `skills/pmo/<name>/SKILL.md` 是否损坏，`skills/pmo/` 下任一目录名与保留名 `project-portfolio-coordinator` 都会进入保留集合：点名、路径写法或批量遇到其他分类下的同名目录（如 `skills/writing/risk-board`）时，点名以退出码 `1` 失败，`--all`/`--category` 以 `[pmo] Excluded from bulk selection` 跳过，不允许字典序遮蔽绕过隔离。
 - **批量选择自动排除。** `--all`、`--category` 和默认预演只处理非 PMO 的真实目录技能，并在 stderr 用 `[pmo] Excluded from bulk selection` 列出被排除的条目。`--list` 会列出真实的 PMO 目录，只用于核对；批量卸载同样排除，已有的 PMO 条目保持原样。
 - **软链目录不是来源。** 分类目录或技能目录本身是软链，或其物理路径不在本检出的 `skills/` 下时，该条目不会进入 `--list`、批量选择或点名安装，stderr 输出 `[source] Excluded symlinked or external skill directory`；点名这类别名按未知技能处理（`--target` 下退出码 `1`）。
-- **客户端目录不得逃出 HOME。** 目标目录或其任一已存在的父/祖先目录是软链时（目标目录本身尚不存在时，取最近已存在的祖先目录），其物理路径必须位于 HOME 的物理路径之内，否则整次请求以退出码 `1` 失败（`Refusing a client directory outside HOME`），不创建任何文件。
+- **客户端目录不得逃出 HOME。** 无论目标目录的叶子是否存在，从 `$HOME` 向下到目标目录的每一级已存在及其祖先目录（含软链）的物理路径都必须位于 HOME 的物理路径之内（`pwd -P` 核验），否则整次请求以退出码 `1` 失败（`Refusing a client directory outside HOME`），不创建任何文件；`$HOME/.claude -> outside` 且 `outside/skills -> $HOME/real_skills` 的回跳写法同样拒绝，断裂父目录软链给出明确错误而非 `cd` 原始报错。
 - **`skills/` 根目录不得为软链。** 检出的 `skills/` 自身是软链或物理路径不在本检出内时，安装器在参数与选择校验之后立即以退出码 `1` 失败（`[source] Refusing a symlinked skills directory`），`--list`、批量预演和安装都不输出、不写入任何技能。
 
 ### `scripts/skills_cli.py`
@@ -41,6 +42,8 @@ bash scripts/install.sh --dry-run --targets agents,codex --category writing --le
 | 已保存状态（`assignments`、`installed`、`retired`）、目标设备客户端/角色/项目目录下未登记入 `state.json` 的现有 PMO 条目（按名称、软链目标或受管副本来源标记判定）含 PMO 技能时的 `connect`、`sync`（含 `--apply`、`--resume`、`--offline`）、`run` | 在任何计划或写入之前以 `pmo_restricted` 退出码 `1` 整单失败；`sync --offline` 在源仓可用时同样加载来源目录核对分组 PMO 技能（如 `risk-board`）；`state.json` 字节不变，同一状态下的非 PMO 更新也不应用，需先由 PMO 渠道移除相关记录 |
 | `connect`/`sync` 的源仓里软链分类或技能目录、物理路径在源仓 `skills/` 之外的目录 | 不进入来源目录；点名时返回 `missing_source_skill`（退出码 `2`） |
 | `connect`/`sync` 的目标范围目录（如 `clients/agents/skills`）及其已存在祖先目录（如 `clients/agents`、`clients`）经软链指向设备根之外，即使叶子目录尚不存在 | `target_outside_device`，退出码 `1`，零写入 |
+| `connect --revoke-role <role>` 撤销前，该角色目录（含 `roles/<role>/skills`）及其祖先经软链指向设备根之外 | `target_outside_device`，退出码 `1`，设备外零删除、`state.json` 字节不变 |
+| 目标目录下未登记裸目录/悬空软链与 `catalog` 中 PMO 条目同名 | 计入 `pmo_violations`，退出码 `1`、`state.json` 不变（与 `load --skill` 对称） |
 | `load --skill <PMO 技能>`（含 `--explicit`、`--open-session`） | `pmo_restricted`，退出码 `3`，`state: blocked`，不写入会话 |
 | `load` 的可见列表中出现 PMO 条目 | 该条目 `state: restricted`，列表请求退出码 `1`；`--open-session` 只在点名技能未被拒绝时才记录会话，且会话快照不含受限条目 |
 

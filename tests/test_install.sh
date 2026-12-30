@@ -739,6 +739,60 @@ run_pmo_isolation_suite() (
   err="$(<"$fixture/verr.txt")"
   [[ "$rc" -eq 1 && ! -e "$fixture/symlink-home" ]] \
     || fail "symlinked skills root installed: rc=$rc err=$err"
+
+  # D-R3-3: existing leaf does not skip ancestor checks. ~/.claude points
+  # outside HOME and its skills link bounces back into HOME.
+  local bounce="$test_home/pmo-bounce" bounce_home="$fixture/bounce-home"
+  mkdir -p "$bounce_home" "$bounce/outside" "$bounce_home/real-skills"
+  ln -s "$bounce/outside" "$bounce_home/.claude"
+  ln -s "$bounce_home/real-skills" "$bounce/outside/skills"
+  rc=0
+  out="$(HOME="$bounce_home" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"outside HOME"* ]] \
+    || fail "existing leaf skipped ancestor escape check: rc=$rc err=$err"
+  [[ -z "$(ls -A "$bounce_home/real-skills")" && -z "$(ls -A "$bounce/outside" | grep -v '^skills$')" ]] \
+    || fail "bounce link wrote through outside HOME"
+
+  # D-R3-3: a dangling parent symlink fails cleanly without a raw cd error.
+  mkdir -p "$fixture/broken-home"
+  ln -s "$fixture/definitely-missing" "$fixture/broken-home/.trae"
+  rc=0
+  out="$(HOME="$fixture/broken-home" TMPDIR="$fixture/tmp" bash "$install" --target trae workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" != *"cd:"* && "$err" == *"Cannot resolve directory"* ]] \
+    || fail "dangling parent symlink leaked raw cd error: rc=$rc err=$err"
+  [[ ! -e "$fixture/definitely-missing" ]] || fail "dangling symlink target created"
+
+  # D-R3-4: a decoy same-named skill outside skills/pmo/ cannot shadow the
+  # PMO entry even when its SKILL.md is broken; sort order must not matter.
+  local shadow_repo="$test_home/pmo-shadow"
+  mkdir -p "$shadow_repo/scripts" "$shadow_repo/skills/aaa/risk-board" \
+    "$shadow_repo/skills/writing/risk-board" "$shadow_repo/skills/pmo/risk-board"
+  cp -- "$repo/scripts/install.sh" "$shadow_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$shadow_repo/scripts/skill-names.tsv"
+  for cat in aaa writing; do
+    printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+      > "$shadow_repo/skills/$cat/risk-board/SKILL.md"
+  done
+  printf -- 'not frontmatter at all\n' > "$shadow_repo/skills/pmo/risk-board/SKILL.md"
+  local shadow_home="$fixture/shadow-home"
+  mkdir -p "$shadow_home"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents risk-board --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"[pmo]"* && ! -e "$shadow_home/.agents" ]] \
+    || fail "decoy risk-board installed despite broken skills/pmo copy: rc=$rc err=$err"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents --category aaa --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded"* && ! -e "$shadow_home/.agents/skills/risk-board" ]] \
+    || fail "category aaa installed shadowed PMO name: rc=$rc err=$err out=$out"
+  rc=0
+  out="$(HOME="$shadow_home" bash "$shadow_repo/scripts/install.sh" --target agents --all --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded from bulk selection"* && ! -e "$shadow_home/.agents/skills/risk-board" ]] \
+    || fail "--all installed shadowed PMO name: rc=$rc err=$err out=$out"
 )
 
 # Leftover staging directories of any transaction state.
