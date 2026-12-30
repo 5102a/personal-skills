@@ -11,6 +11,8 @@ the reviewed 22-skill baseline.
 from __future__ import annotations
 
 import contextlib
+import copy
+from datetime import date, datetime, timezone
 import hashlib
 import io
 import json
@@ -127,25 +129,84 @@ S01_SMOKE_STATE = {
     "margin": {"dispatch": 71, "plain": 84},
     "unreferenced": False,
 }
+# SK-2027-OKR2 G05: exact absent -> target registration of the PMO read-only skill.
+G05_PATH = "skills/engineering/project-portfolio-coordinator"
+G05_NAME = "project-portfolio-coordinator"
+G05_DOCUMENTS_SHA256 = "eebd1e0876fbaa5c808f7a40b8c82ad83f8b405544c39e9ba8763de61eec02da"
+G05_DIRECTORY_SHA256 = "c7b194dc4540f3eafb6815a9fef07bcad12a1e16a7f915d207eb087bb29966f5"
+G05_DESCRIPTION_TOKENS = {"o200k_base": 31, "cl100k_base": 39}
+G05_REFERENCE_COUNT = 1
+G05_EXPIRES = "2027-01-31"
+G05_REASON = "SK-2027-OKR2 G05 登记 PMO 只读技能 project-portfolio-coordinator 新路径 absent/target 双态过渡，S02 落地后收口为单态基线"
+G05_RESIDENT = {"o200k_base": 678, "cl100k_base": 876}
+G05_MARGIN = 40
+G05_REFERENCES_FILES = 65
+G05_NEW_PATH_FIELDS = frozenset({
+    "documents_sha256",
+    "directory_sha256",
+    "description_tokens",
+    "resident_description_total",
+    "resident_description_margin",
+    "reference_count",
+    "reason",
+    "expires",
+})
+G05_REGISTRATION = {
+    "documents_sha256": G05_DOCUMENTS_SHA256,
+    "directory_sha256": G05_DIRECTORY_SHA256,
+    "description_tokens": G05_DESCRIPTION_TOKENS,
+    "resident_description_total": G05_RESIDENT,
+    "resident_description_margin": G05_MARGIN,
+    "reference_count": G05_REFERENCE_COUNT,
+    "reason": G05_REASON,
+    "expires": G05_EXPIRES,
+}
+G05_SMOKE_DELTA = {
+    "descriptions": {"o200k_base": 31, "cl100k_base": 39},
+    "instructions": {"o200k_base": 654, "cl100k_base": 791},
+    "references": {"o200k_base": 1581, "cl100k_base": 1856},
+    "on_demand": {"o200k_base": 2235, "cl100k_base": 2647},
+    "combined": {"o200k_base": 2235, "cl100k_base": 2647},
+}
+G05_REFERENCE_PATH = "references/board-contract.md"
 
 
-def assert_single_state_baseline(case, report, baseline):
-    """Fail unless the repository matches the locked S01 single-state baseline.
+def assert_g05_dual_state_baseline(case, report, baseline):
+    """Fail unless the repository is exactly G05 absent or exactly G05 target.
 
-    There is no second accepted state: transitions and new_path_transitions
-    must both be empty, every pinned skill must match its exact fingerprint,
-    and the resident total, reference count and reachability must be exact.
+    No mixed state is accepted: the 22 pinned skills must keep their exact
+    fingerprints, the new path must be absent or match the registered target
+    exactly (both hashes, description tokens, reference count and reachability),
+    and the resident totals, reference count and reachability must be exact.
+    Returns the observed state, "absent" or "target".
     """
     case.assertEqual(baseline.get("transitions", {}), {})
-    case.assertEqual(baseline.get("new_path_transitions", {}), {})
+    case.assertEqual(baseline.get("new_path_transitions"), {G05_PATH: G05_REGISTRATION})
     pinned = {path: digest for path, digest in baseline.items() if path.startswith("skills/")}
     case.assertEqual(len(pinned), 22)
-    case.assertEqual(set(pinned), {item["path"] for item in report["skills"]})
-    for item in report["skills"]:
-        case.assertEqual(item["documents_sha256"], pinned[item["path"]], item["path"])
+    case.assertNotIn(G05_PATH, pinned)
+    skills = {item["path"]: item for item in report["skills"]}
+    present = G05_PATH in skills
+    case.assertEqual(set(skills) - set(pinned), {G05_PATH} if present else set())
+    case.assertTrue(set(pinned).issubset(skills))
+    for path, digest in pinned.items():
+        case.assertEqual(skills[path]["documents_sha256"], digest, path)
+    case.assertEqual(report["unreferenced_references"], [])
+    if present:
+        entry = skills[G05_PATH]
+        case.assertEqual(entry["documents_sha256"], G05_DOCUMENTS_SHA256)
+        case.assertEqual(entry["directory_sha256"], G05_DIRECTORY_SHA256)
+        case.assertEqual(entry["description_tokens"], G05_DESCRIPTION_TOKENS)
+        case.assertEqual([ref["path"] for ref in entry["references"]], [G05_REFERENCE_PATH])
+        case.assertEqual(entry["reachable_references"], [G05_REFERENCE_PATH])
+        case.assertEqual(entry["unreferenced_references"], [])
+        case.assertEqual(len(entry["references"]), G05_REFERENCE_COUNT)
+        case.assertEqual(report["resident_description_total"], G05_RESIDENT)
+        case.assertEqual(report["totals"]["references_files"], G05_REFERENCES_FILES)
+        return "target"
     case.assertEqual(report["resident_description_total"], S01_RESIDENT)
     case.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
-    case.assertEqual(report["unreferenced_references"], [])
+    return "absent"
 
 
 WRAPPER = (
@@ -870,7 +931,7 @@ class TokenBudgetTest(unittest.TestCase):
         pristine = run_cli("--repo", repo, "--check", "--json")
         self.assertEqual(pristine.returncode, 0, pristine.stderr)
         pristine_report = json.loads(pristine.stdout)
-        assert_single_state_baseline(self, pristine_report, baseline_data)
+        assert_g05_dual_state_baseline(self, pristine_report, baseline_data)
         resident = pristine_report["resident_description_total"]
         entry = repo / DISPATCH_DIR.relative_to(ROOT) / "SKILL.md"
         ref = next((entry.parent / "references").glob("*.md"))
@@ -1002,7 +1063,7 @@ class TokenBudgetTest(unittest.TestCase):
         report = json.loads(res.stdout.decode("utf-8"))
         self.assertEqual(report["encoder"]["version"], "0.14.0")
         baseline_data = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
-        assert_single_state_baseline(self, report, baseline_data)
+        state = assert_g05_dual_state_baseline(self, report, baseline_data)
         expected = S01_SMOKE_STATE
         workflow = (ROOT / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8")
         guide = (ROOT / "docs/skills-token-budget.md").read_text(encoding="utf-8")
@@ -1012,17 +1073,27 @@ class TokenBudgetTest(unittest.TestCase):
             self.assertIn(f"{digest}  {filename}", workflow)
             self.assertIn(f"`{filename}` | `{digest}`", guide)
         self.assertTrue(report["evaluation"]["check_passed"])
-        self.assertEqual(report["totals"]["skill_count"], 22)
+        self.assertEqual(report["totals"]["skill_count"], 22 if state == "absent" else 23)
         design, = [item for item in report["skills"] if item["name"] == "design-reviewer"]
         self.assertEqual(design["reachable_references"], ["references/design-version.md"])
-        self.assertEqual(report["totals"]["references_files"], 64)
-        self.assertEqual(report["totals"]["skills_with_references"], 14)
+        self.assertEqual(report["totals"]["references_files"],
+                         G05_REFERENCES_FILES if state == "target" else S01_REFERENCES_FILES)
+        self.assertEqual(report["totals"]["skills_with_references"], 14 if state == "absent" else 15)
         descriptions = dict(expected["descriptions"])
         instructions = dict(expected["instructions"])
         references = dict(expected["references"])
         on_demand = dict(expected["on_demand"])
         combined = dict(expected["combined"])
         files = 60
+        if state == "target":
+            for field, bucket in (
+                ("descriptions", descriptions), ("instructions", instructions),
+                ("references", references), ("on_demand", on_demand), ("combined", combined),
+            ):
+                delta = G05_SMOKE_DELTA[field]
+                for name in budget.ENCODINGS:
+                    bucket[name] += delta[name]
+            files += G05_REFERENCE_COUNT
         if WITH_DISPATCH:
             entry, = [item for item in report["skills"] if item["name"] == DISPATCH]
             entry_tokens = {"o200k_base": 13, "cl100k_base": 12}
@@ -1042,7 +1113,7 @@ class TokenBudgetTest(unittest.TestCase):
                 references[name] += extra
                 on_demand[name] += body + extra
                 combined[name] += body + extra
-        self.assertEqual(report["totals"]["skill_count"], EXPECTED_SKILLS)
+        self.assertEqual(report["totals"]["skill_count"], EXPECTED_SKILLS + (1 if state == "target" else 0))
         self.assertEqual(report["resident_description_total"], descriptions)
         self.assertEqual(report["totals"]["skill_md_tokens"], instructions)
         self.assertEqual(report["totals"]["references_files"], files)
@@ -1061,9 +1132,12 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(report["evaluation"]["primary"]["value"], descriptions["o200k_base"])
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
         self.assertEqual(report["evaluation"]["primary"]["margin"],
-                         expected["margin"]["dispatch" if WITH_DISPATCH else "plain"])
-        self.assertEqual(S01_LIMIT - report["resident_description_total"]["o200k_base"], S01_MARGIN)
-        self.assertEqual(report["evaluation"]["annotation"]["value"], S01_RESIDENT["cl100k_base"])
+                         G05_MARGIN if state == "target"
+                         else expected["margin"]["dispatch" if WITH_DISPATCH else "plain"])
+        self.assertEqual(S01_LIMIT - report["resident_description_total"]["o200k_base"],
+                         G05_MARGIN if state == "target" else S01_MARGIN)
+        self.assertEqual(report["evaluation"]["annotation"]["value"],
+                         G05_RESIDENT["cl100k_base"] if state == "target" else S01_RESIDENT["cl100k_base"])
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
         self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
@@ -1152,20 +1226,29 @@ class S01SingleStateBaselineTest(unittest.TestCase):
             path.relative_to(ROOT).parent.as_posix()
             for path in (ROOT / "skills").glob("*/*/SKILL.md")
         }
-        self.assertEqual(len(skill_paths), 22)
+        g05_present = G05_PATH in skill_paths
+        self.assertEqual(len(skill_paths), 23 if g05_present else 22)
         self.assertTrue(set(S01_DESCRIPTIONS).issubset(skill_paths))
-        self.assertEqual(set(self.baseline), {"transitions", *skill_paths})
+        pinned_paths = skill_paths - {G05_PATH}
+        self.assertEqual(len(pinned_paths), 22)
+        self.assertEqual(set(self.baseline), {"transitions", "new_path_transitions", *pinned_paths})
+        self.assertEqual(set(self.baseline) - {"transitions", "new_path_transitions"}, pinned_paths)
         self.assertEqual(self.baseline["transitions"], {})
-        self.assertNotIn("new_path_transitions", self.baseline)
+        self.assertEqual(self.baseline["new_path_transitions"], {G05_PATH: G05_REGISTRATION})
         result = self.run_check(ROOT)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         report = json.loads(result.stdout.decode("utf-8"))
-        assert_single_state_baseline(self, report, self.baseline)
-        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
-        self.assertEqual(report["resident_description_total"], {"o200k_base": 647, "cl100k_base": 837})
+        state = assert_g05_dual_state_baseline(self, report, self.baseline)
+        self.assertEqual(state, "target" if g05_present else "absent")
+        expected = G05_RESIDENT if g05_present else S01_RESIDENT
+        self.assertEqual(report["resident_description_total"], expected)
+        self.assertEqual(report["resident_description_total"],
+                         {"o200k_base": 678, "cl100k_base": 876} if g05_present
+                         else {"o200k_base": 647, "cl100k_base": 837})
         self.assertNotEqual(report["resident_description_total"], S01_OLD_RESIDENT)
-        self.assertEqual(report["evaluation"]["primary"]["margin"], S01_MARGIN)
-        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        self.assertEqual(report["evaluation"]["primary"]["margin"], G05_MARGIN if g05_present else S01_MARGIN)
+        self.assertEqual(report["totals"]["references_files"],
+                         G05_REFERENCES_FILES if g05_present else S01_REFERENCES_FILES)
         self.assertEqual(report["unreferenced_references"], [])
         # A re-registered transition is not a second accepted state.
         second_state = {**self.baseline, "transitions": {next(iter(S01_DESCRIPTIONS)): {
@@ -1173,7 +1256,11 @@ class S01SingleStateBaselineTest(unittest.TestCase):
             "description_tokens": {"o200k_base": 1, "cl100k_base": 1},
             "reason": "re-registered", "expires": "2099-12-31"}}}
         with self.assertRaises(AssertionError):
-            assert_single_state_baseline(self, report, second_state)
+            assert_g05_dual_state_baseline(self, report, second_state)
+        # Dropping the G05 registration is not an accepted state either.
+        without_g05 = {key: value for key, value in self.baseline.items() if key != "new_path_transitions"}
+        with self.assertRaises(AssertionError):
+            assert_g05_dual_state_baseline(self, report, without_g05)
 
     def test_g04_reverting_any_s01_skill_to_old_state_is_rejected(self):
         encoders, meta = budget.load_encoders()
@@ -1186,22 +1273,25 @@ class S01SingleStateBaselineTest(unittest.TestCase):
                 report = json.loads(result.stdout.decode("utf-8"))
                 self.assertFalse(report["evaluation"]["check_passed"])
                 with self.assertRaises(AssertionError):
-                    assert_single_state_baseline(self, report, self.baseline)
+                    assert_g05_dual_state_baseline(self, report, self.baseline)
                 with self.assertRaises(AssertionError):
-                    assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
+                    assert_g05_dual_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
 
     def test_g04_full_rollback_to_703_state_is_rejected(self):
         repo = self.state_repo("rollback-all", dict.fromkeys(S01_DESCRIPTIONS, "old"))
         result = self.run_check(repo)
         self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
         report = json.loads(result.stdout.decode("utf-8"))
-        self.assertEqual(report["resident_description_total"], S01_OLD_RESIDENT)
-        self.assertEqual(report["evaluation"]["primary"]["value"], 703)
+        g05_present = (ROOT / G05_PATH / "SKILL.md").is_file()
+        expected_old = {name: S01_OLD_RESIDENT[name] + (G05_DESCRIPTION_TOKENS[name] if g05_present else 0)
+                        for name in budget.ENCODINGS}
+        self.assertEqual(report["resident_description_total"], expected_old)
+        self.assertEqual(report["evaluation"]["primary"]["value"], expected_old["o200k_base"])
         self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
                          [S01_OLD_UNREFERENCED])
         self.assertFalse(report["evaluation"]["check_passed"])
         with self.assertRaises(AssertionError):
-            assert_single_state_baseline(self, report, self.baseline)
+            assert_g05_dual_state_baseline(self, report, self.baseline)
 
     def test_g04_missing_custom_skill_creator_link_is_rejected(self):
         encoders, meta = budget.load_encoders()
@@ -1209,23 +1299,26 @@ class S01SingleStateBaselineTest(unittest.TestCase):
         result = self.run_check(repo)
         self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
         report = json.loads(result.stdout.decode("utf-8"))
-        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
-        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        g05_present = (ROOT / G05_PATH / "SKILL.md").is_file()
+        expected = G05_RESIDENT if g05_present else S01_RESIDENT
+        self.assertEqual(report["resident_description_total"], expected)
+        self.assertEqual(report["totals"]["references_files"],
+                         G05_REFERENCES_FILES if g05_present else S01_REFERENCES_FILES)
         self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
                          [S01_OLD_UNREFERENCED])
         self.assertFalse(report["evaluation"]["check_passed"])
         self.assertIn(S01_LINK_FIX[0], result.stderr.decode("utf-8"))
         with self.assertRaises(AssertionError):
-            assert_single_state_baseline(self, report, self.baseline)
+            assert_g05_dual_state_baseline(self, report, self.baseline)
         with self.assertRaises(AssertionError):
-            assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
+            assert_g05_dual_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
 
     def test_g04_pinned_state_tamper_and_broken_link_are_rejected(self):
         repo = self.state_repo("target", dict.fromkeys(S01_DESCRIPTIONS, "target"))
         landed = self.run_check(repo)
         self.assertEqual(landed.returncode, 0, landed.stderr.decode("utf-8", "replace"))
         report = json.loads(landed.stdout.decode("utf-8"))
-        assert_single_state_baseline(self, report, self.baseline)
+        assert_g05_dual_state_baseline(self, report, self.baseline)
 
         # Equal-token tampering: same description tokens, different documents.
         encoders, _meta = budget.load_encoders()
@@ -1262,6 +1355,235 @@ class S01SingleStateBaselineTest(unittest.TestCase):
 
         restored = self.run_check(repo)
         self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
+
+
+class G05PmoNewPathRegistrationTest(unittest.TestCase):
+    """SK-2027-OKR2 G05: exact absent -> target registration of the PMO read-only skill."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.baseline = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+
+    def fingerprint(self, documents):
+        return hashlib.sha256(
+            json.dumps(documents, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+
+    def test_g05_registration_is_exact_and_within_expiry(self):
+        self.assertEqual(self.baseline["transitions"], {})
+        new_paths = self.baseline.get("new_path_transitions")
+        self.assertEqual(set(new_paths), {G05_PATH})
+        item = new_paths[G05_PATH]
+        self.assertEqual(set(item), G05_NEW_PATH_FIELDS)
+        self.assertEqual(item, G05_REGISTRATION)
+        self.assertEqual(item["expires"], G05_EXPIRES)
+        self.assertEqual(item["description_tokens"], {"o200k_base": 31, "cl100k_base": 39})
+        self.assertEqual(item["reference_count"], G05_REFERENCE_COUNT)
+        self.assertEqual(item["resident_description_total"], {"o200k_base": 678, "cl100k_base": 876})
+        for field in ("description_tokens", "resident_description_total"):
+            for encoding in ("o200k_base", "cl100k_base"):
+                self.assertIs(type(item[field][encoding]), int, f"{field}.{encoding}")
+        self.assertIs(type(item["reference_count"]), int)
+        self.assertEqual(item["resident_description_margin"], 718 - 678)
+        self.assertEqual(item["resident_description_margin"], G05_MARGIN)
+        self.assertRegex(item["documents_sha256"], r"\A[0-9a-f]{64}\Z")
+        self.assertRegex(item["directory_sha256"], r"\A[0-9a-f]{64}\Z")
+        self.assertTrue(item["reason"].strip())
+        expires = date.fromisoformat(item["expires"])
+        self.assertEqual(expires.isoformat(), item["expires"])
+        self.assertGreaterEqual(expires, datetime.now(timezone.utc).date())
+        pinned = {path for path in self.baseline if path.startswith("skills/")}
+        self.assertEqual(len(pinned), 22)
+        self.assertNotIn(G05_PATH, pinned)
+
+    def test_g05_repository_state_is_exactly_absent_or_target(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        state = assert_g05_dual_state_baseline(self, report, self.baseline)
+        present = (ROOT / G05_PATH / "SKILL.md").is_file()
+        self.assertEqual(state, "target" if present else "absent")
+        if present:
+            self.assertEqual(report["resident_description_total"], G05_RESIDENT)
+            self.assertEqual(report["evaluation"]["primary"]["margin"], G05_MARGIN)
+            self.assertEqual(report["totals"]["references_files"], G05_REFERENCES_FILES)
+            self.assertEqual(report["totals"]["skill_count"], 23)
+        else:
+            self.assertEqual(report["resident_description_total"], S01_RESIDENT)
+            self.assertEqual(report["evaluation"]["primary"]["margin"], S01_MARGIN)
+            self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+            self.assertEqual(report["totals"]["skill_count"], 22)
+
+    def test_g05_mixed_states_are_rejected(self):
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=120,
+        )
+        report = json.loads(result.stdout.decode("utf-8"))
+        assert_g05_dual_state_baseline(self, report, self.baseline)
+        # Any other registration (wrong digest, extra path, missing expiry) is not accepted.
+        for mutated in (
+            {**self.baseline, "new_path_transitions": {G05_PATH: {
+                **G05_REGISTRATION, "directory_sha256": "0" * 64}}},
+            {**self.baseline, "new_path_transitions": {G05_PATH: {
+                **G05_REGISTRATION, "reference_count": 2}}},
+            {**self.baseline, "new_path_transitions": {G05_PATH: {
+                **G05_REGISTRATION, "resident_description_total": {"o200k_base": 677, "cl100k_base": 875},
+                "resident_description_margin": 41}}},
+            {**self.baseline, "new_path_transitions": {
+                G05_PATH: G05_REGISTRATION, "skills/writing/extra": G05_REGISTRATION}},
+            {**self.baseline, "new_path_transitions": {}},
+        ):
+            with self.assertRaises(AssertionError):
+                assert_g05_dual_state_baseline(self, report, mutated)
+
+    def g05_fixture(self, root="g05_fixture"):
+        """Synthetic two-skill repo registered in the exact G05 eight-field shape."""
+        repo = self.tmp / root
+        other_path = "skills/writing/other"
+        other_doc = skill_text("other", NEW_PATH_OTHER_DESC, "No references here.\n")
+        write_text(repo / other_path / "SKILL.md", other_doc)
+        description = "只读汇总跨项目进度、阻塞与证据缺口；非派发、写回、审批与会话接手。"
+        documents = {
+            "SKILL.md": skill_text(
+                G05_NAME, description,
+                "# PMO\n\nRead [board](references/board-contract.md) and [check](scripts/check.py).\n"),
+            "references/board-contract.md": "Board contract body.\n",
+            "scripts/check.py": "print('check')\n",
+            "tests/test_check.py": "print('test')\n",
+        }
+        primary = len(description) + len(NEW_PATH_OTHER_DESC)
+        item = {
+            "documents_sha256": self.fingerprint(
+                {k: v for k, v in documents.items()
+                 if k == "SKILL.md" or (k.startswith("references/") and k.endswith(".md"))}),
+            "directory_sha256": self.fingerprint(documents),
+            "description_tokens": {"o200k_base": len(description), "cl100k_base": 2 * len(description)},
+            "resident_description_total": {"o200k_base": primary, "cl100k_base": 2 * primary},
+            "resident_description_margin": budget.RESIDENT_DESCRIPTION_LIMIT - primary,
+            "reference_count": 1,
+            "reason": "Synthetic G05 registration",
+            "expires": G05_EXPIRES,
+        }
+        baseline = {
+            other_path: self.fingerprint({"SKILL.md": other_doc}),
+            "transitions": {},
+            "new_path_transitions": {G05_PATH: item},
+        }
+        return repo, documents, item, baseline
+
+    def write_g05_skill(self, repo, files):
+        directory = repo / G05_PATH
+        if directory.exists():
+            shutil.rmtree(directory)
+        for rel, content in files.items():
+            write_text(directory / rel, content)
+
+    def run_g05_check(self, repo, baseline):
+        write_text(repo / "tests/token-baseline.json", json.dumps(baseline))
+        return run_wrapper("--repo", repo, "--json", "--check")
+
+    def test_g05_absent_and_exact_target_pass(self):
+        repo, files, _item, baseline = self.g05_fixture()
+        absent = self.run_g05_check(repo, baseline)
+        self.assertEqual(absent.returncode, 0, absent.stderr.decode("utf-8", "replace"))
+        absent_report = json.loads(absent.stdout.decode("utf-8"))
+        self.assertEqual(absent_report["totals"]["skill_count"], 1)
+        self.assertEqual(absent_report["resident_description_total"]["o200k_base"],
+                         len(NEW_PATH_OTHER_DESC))
+        self.write_g05_skill(repo, files)
+        target = self.run_g05_check(repo, baseline)
+        self.assertEqual(target.returncode, 0, target.stderr.decode("utf-8", "replace"))
+        report = json.loads(target.stdout.decode("utf-8"))
+        entry, = [item for item in report["skills"] if item["path"] == G05_PATH]
+        self.assertEqual(entry["documents_sha256"], _item["documents_sha256"])
+        self.assertEqual(entry["directory_sha256"], _item["directory_sha256"])
+        self.assertEqual(entry["description_tokens"], _item["description_tokens"])
+        self.assertEqual(entry["reachable_references"], [G05_REFERENCE_PATH])
+        self.assertEqual(entry["unreferenced_references"], [])
+        self.assertEqual(report["unreferenced_references"], [])
+
+    def test_g05_target_tamper_in_entry_reference_or_script_is_rejected(self):
+        for rel in ("SKILL.md", "references/board-contract.md", "scripts/check.py",
+                    "tests/test_check.py"):
+            with self.subTest(tampered=rel):
+                repo, files, _item, baseline = self.g05_fixture(root=f"tamper-{rel.replace('/', '_')}")
+                self.write_g05_skill(repo, {**files, rel: files[rel] + "!"})
+                result = self.run_g05_check(repo, baseline)
+                self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+                report = json.loads(result.stdout.decode("utf-8"))
+                self.assertFalse(report["evaluation"]["check_passed"])
+                self.assertIn(G05_PATH, result.stderr.decode("utf-8"))
+
+    def test_g05_missing_reference_link_is_rejected(self):
+        for changes in (
+            {"SKILL.md": skill_text(G05_NAME, "只读汇总跨项目进度、阻塞与证据缺口；非派发、写回、审批与会话接手。",
+                                    "# PMO\n\nRead [check](scripts/check.py).\n")},
+        ):
+            with self.subTest(changes=changes):
+                repo, files, _item, baseline = self.g05_fixture(root="unlinked")
+                self.write_g05_skill(repo, {**files, **changes})
+                result = self.run_g05_check(repo, baseline)
+                self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+                report = json.loads(result.stdout.decode("utf-8"))
+                self.assertFalse(report["evaluation"]["check_passed"])
+                self.assertIn(G05_PATH, result.stderr.decode("utf-8"))
+
+    def test_g05_extra_unregistered_skill_is_rejected(self):
+        repo, files, _item, baseline = self.g05_fixture(root="extra-skill")
+        self.write_g05_skill(repo, files)
+        extra = repo / "skills/writing/unregistered"
+        write_text(extra / "SKILL.md", skill_text("unregistered", "Unregistered extra skill."))
+        result = self.run_g05_check(repo, baseline)
+        self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertFalse(report["evaluation"]["check_passed"])
+        self.assertIn("skills/writing/unregistered", result.stderr.decode("utf-8"))
+
+    def test_g05_wrong_or_expired_date_is_rejected(self):
+        # An expired or malformed expiry is rejected structurally with exit 2.
+        for expires in ("2020-01-01", "2027-13-01", "bad"):
+            with self.subTest(expires=expires):
+                repo, files, item, baseline = self.g05_fixture(root=f"expiry-{expires}")
+                self.write_g05_skill(repo, files)
+                baseline["new_path_transitions"][G05_PATH] = {**item, "expires": expires}
+                result = self.run_g05_check(repo, baseline)
+                self.assertEqual(result.returncode, 2, result.stderr.decode("utf-8", "replace"))
+                self.assertEqual(result.stdout, b"")
+                self.assertIn("new path transition", result.stderr.decode("utf-8"))
+        # Any other valid future expiry passes the structural CLI check, but is not the
+        # locked G05 date: changing only the expiry rejects the real repository state.
+        repo, files, item, baseline = self.g05_fixture(root="expiry-alternative")
+        self.write_g05_skill(repo, files)
+        baseline["new_path_transitions"][G05_PATH] = {**item, "expires": "2027-02-01"}
+        self.assertEqual(self.run_g05_check(repo, baseline).returncode, 0)
+
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        baseline = copy.deepcopy(self.baseline)
+        self.assertEqual(baseline["new_path_transitions"][G05_PATH]["expires"], G05_EXPIRES)
+        self.assertIn(assert_g05_dual_state_baseline(self, report, baseline), {"absent", "target"})
+        tampered = copy.deepcopy(baseline)
+        tampered["new_path_transitions"][G05_PATH]["expires"] = "2027-02-01"
+        original = baseline["new_path_transitions"][G05_PATH]
+        changed = tampered["new_path_transitions"][G05_PATH]
+        self.assertEqual({key: value for key, value in changed.items() if key != "expires"},
+                         {key: value for key, value in original.items() if key != "expires"})
+        self.assertEqual(changed["expires"], "2027-02-01")
+        with self.assertRaises(AssertionError):
+            assert_g05_dual_state_baseline(self, report, tampered)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,17 @@
 {
   "transitions": {},
+  "new_path_transitions": {
+    "skills/engineering/project-portfolio-coordinator": {
+      "documents_sha256": "eebd1e0876fbaa5c808f7a40b8c82ad83f8b405544c39e9ba8763de61eec02da",
+      "directory_sha256": "c7b194dc4540f3eafb6815a9fef07bcad12a1e16a7f915d207eb087bb29966f5",
+      "description_tokens": {"o200k_base": 31, "cl100k_base": 39},
+      "resident_description_total": {"o200k_base": 678, "cl100k_base": 876},
+      "resident_description_margin": 40,
+      "reference_count": 1,
+      "reason": "SK-2027-OKR2 G05 登记 PMO 只读技能 project-portfolio-coordinator 新路径 absent/target 双态过渡，S02 落地后收口为单态基线",
+      "expires": "2027-01-31"
+    }
+  },
   "skills/engineering/agent-dispatch-coordinator": "37d7795970a399d93b752eec47327cd28b7e6efbac9b673ff8199d1ae7b43664",
   "skills/engineering/bug-diagnostician": "62db767d77c0379941f7919ae7bb9a224635ccd1f027ae7469548339aeec3a93",
   "skills/engineering/complexity-reviewer": "90b5bea240d3d7840d646427ad0009de707338efa858cb29c9fc58355d6e87a4",
