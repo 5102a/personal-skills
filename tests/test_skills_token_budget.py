@@ -11,6 +11,7 @@ the reviewed 22-skill baseline.
 from __future__ import annotations
 
 import contextlib
+import copy
 from datetime import date, datetime, timezone
 import hashlib
 import io
@@ -1381,6 +1382,10 @@ class G05PmoNewPathRegistrationTest(unittest.TestCase):
         self.assertEqual(item["description_tokens"], {"o200k_base": 31, "cl100k_base": 39})
         self.assertEqual(item["reference_count"], G05_REFERENCE_COUNT)
         self.assertEqual(item["resident_description_total"], {"o200k_base": 678, "cl100k_base": 876})
+        for field in ("description_tokens", "resident_description_total"):
+            for encoding in ("o200k_base", "cl100k_base"):
+                self.assertIs(type(item[field][encoding]), int, f"{field}.{encoding}")
+        self.assertIs(type(item["reference_count"]), int)
         self.assertEqual(item["resident_description_margin"], 718 - 678)
         self.assertEqual(item["resident_description_margin"], G05_MARGIN)
         self.assertRegex(item["documents_sha256"], r"\A[0-9a-f]{64}\Z")
@@ -1553,13 +1558,32 @@ class G05PmoNewPathRegistrationTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr.decode("utf-8", "replace"))
                 self.assertEqual(result.stdout, b"")
                 self.assertIn("new path transition", result.stderr.decode("utf-8"))
-        # Any other future expiry is not the locked G05 date and fails the repository assertion.
-        repo, files, item, baseline = self.g05_fixture(root="expiry-tampered")
+        # Any other valid future expiry passes the structural CLI check, but is not the
+        # locked G05 date: changing only the expiry rejects the real repository state.
+        repo, files, item, baseline = self.g05_fixture(root="expiry-alternative")
         self.write_g05_skill(repo, files)
-        baseline["new_path_transitions"][G05_PATH] = {**item, "expires": "2027-01-30"}
+        baseline["new_path_transitions"][G05_PATH] = {**item, "expires": "2027-02-01"}
         self.assertEqual(self.run_g05_check(repo, baseline).returncode, 0)
+
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        baseline = copy.deepcopy(self.baseline)
+        self.assertEqual(baseline["new_path_transitions"][G05_PATH]["expires"], G05_EXPIRES)
+        self.assertIn(assert_g05_dual_state_baseline(self, report, baseline), {"absent", "target"})
+        tampered = copy.deepcopy(baseline)
+        tampered["new_path_transitions"][G05_PATH]["expires"] = "2027-02-01"
+        original = baseline["new_path_transitions"][G05_PATH]
+        changed = tampered["new_path_transitions"][G05_PATH]
+        self.assertEqual({key: value for key, value in changed.items() if key != "expires"},
+                         {key: value for key, value in original.items() if key != "expires"})
+        self.assertEqual(changed["expires"], "2027-02-01")
         with self.assertRaises(AssertionError):
-            assert_g05_dual_state_baseline(self, {"skills": [], "unreferenced_references": []}, baseline)
+            assert_g05_dual_state_baseline(self, report, tampered)
 
 
 if __name__ == "__main__":
