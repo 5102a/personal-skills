@@ -141,7 +141,10 @@ ROLE_PACK_MAX_BYTES = 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-NEWLINE = re.compile(r"[\r\n]")
+# Shared with the schema: CR, LF, U+0085, U+2028, U+2029, U+FEFF and U+001C-U+001F never appear in restriction text.
+TEXT_FORBIDDEN = re.compile(r"[\r\n\x85\u2028\u2029\x1c-\x1f\ufeff]")
+# ...and at least one character must sit outside the common whitespace set of both regex engines.
+TEXT_VISIBLE = re.compile(r"[^\t\n\v\f\r \x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff\x1c-\x1f]")
 # Minimal role packs reference existing profiles only; a skill is never registered twice.
 ROLE_PACKS: dict[str, tuple[str, ...]] = {
     "orca-coordinator": ("coordination",),
@@ -215,7 +218,7 @@ def seal_role_pack(manifest):
 
 def compile_role_pack(repo, role, *, source_commit=None):
     """Build the deterministic offline manifest for one role from a skill catalog."""
-    require(role in ROLE_PACKS, f"unknown role pack: {role}")
+    require(isinstance(role, str) and role in ROLE_PACKS, f"unknown role pack: {role}")
     require(source_commit is None or (isinstance(source_commit, str) and COMMIT.fullmatch(source_commit)),
             "source commit must be a 40 digit hex sha")
     repo = Path(repo)
@@ -233,13 +236,13 @@ def compile_role_pack(repo, role, *, source_commit=None):
                                explicitOnly=entries[name]["explicit_only"],
                                sha256=version(source)[1], entrySha256=entry_sha256))
     commit = head_commit(repo) if source_commit is None else source_commit
-    return seal_role_pack(dict(
+    return validate_role_pack(seal_role_pack(dict(
         schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=list(ROLE_PACKS[role]),
         skills=skills,
         optionalSkills=[dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1],
                              status="present" if PMO_OPTIONAL_SKILL[0] in entries else "absent")]
         if role == "pmo" else [],
-        manualRestrictions=[dict(id=key, text=text) for key, text in ROLE_PACK_RESTRICTIONS[role]]))
+        manualRestrictions=[dict(id=key, text=text) for key, text in ROLE_PACK_RESTRICTIONS[role]])))
 
 
 def role_pack_bytes(manifest):
@@ -254,7 +257,7 @@ def validate_role_pack(data):
     require(not missing and not unknown, f"invalid role pack: missing fields {missing}, unknown fields {unknown}")
     require(data["schemaVersion"] == ROLE_PACK_SCHEMA_VERSION, "unsupported role pack schemaVersion")
     role = data["role"]
-    require(role in ROLE_PACKS, f"unknown role pack: {role!r}")
+    require(isinstance(role, str) and role in ROLE_PACKS, f"unknown role pack: {role!r}")
     commit = data["sourceCommit"]
     require(commit is None or (isinstance(commit, str) and COMMIT.fullmatch(commit)),
             "sourceCommit must be null or a 40 digit hex sha")
@@ -289,8 +292,8 @@ def validate_role_pack(data):
         require(isinstance(item, dict) and item.keys() == RESTRICTION_KEYS, f"invalid manual restriction: {item!r}")
         require(isinstance(item["id"], str) and len(item["id"]) <= 48 and KEBAB.fullmatch(item["id"]),
                 f"invalid manual restriction id: {item.get('id')!r}")
-        require(isinstance(item["text"], str) and 1 <= len(item["text"]) <= 240 and item["text"].strip()
-                and not NEWLINE.search(item["text"]), f"{item.get('id')!r}: invalid restriction text")
+        require(isinstance(item["text"], str) and 1 <= len(item["text"]) <= 240 and TEXT_VISIBLE.search(item["text"])
+                and not TEXT_FORBIDDEN.search(item["text"]), f"{item.get('id')!r}: invalid restriction text")
     require(isinstance(data["manifestSha256"], str) and HEX64.fullmatch(data["manifestSha256"]),
             "manifestSha256 must be 64 digit hex")
     require(data == seal_role_pack(data), "manifestSha256 does not match the manifest content")
@@ -412,7 +415,7 @@ def main():
             if args.skill or args.profile or args.installed or args.exact:
                 parser.error("role pack options cannot be combined with --skill, --profile, --installed or --exact")
             if args.diff_role_pack:
-                if args.source_commit:
+                if args.source_commit is not None:
                     parser.error("--source-commit requires --compile-role-pack")
                 result = diff_role_pack(args.diff_role_pack, args.role_pack_actual or ROOT)
                 print(json.dumps(result, sort_keys=True))
@@ -423,7 +426,7 @@ def main():
             sys.stdout.buffer.write(role_pack_bytes(manifest))
             sys.stdout.buffer.flush()
             return 0
-        if args.role_pack_actual or args.source_commit:
+        if args.role_pack_actual is not None or args.source_commit is not None:
             parser.error("--role-pack-actual and --source-commit require a role pack option")
         result = report(ROOT, args.profile, args.installed, args.exact, skill_names=args.skill)
     except (ValueError, OSError, yaml.YAMLError) as exc:

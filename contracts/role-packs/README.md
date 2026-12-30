@@ -60,7 +60,7 @@
 
 规范限制（`ROLE_PACK_RESTRICTIONS[role]`）是不可削弱的基线：基线清单不能改写或覆盖它，只能追加 `id` 不冲突的附加限制；实际侧必须同时保留规范限制与基线附加限制。`optionalSkills` 由 `present` 退回 `absent` 时只输出一条 `removed`。
 
-没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析、嵌套过深、含重复键或 `NaN`/`Infinity` 常量、缺少字段、未知字段、`schemaVersion` 错误、字段格式不符（含任何换行或回车）、字段超过 schema 的 `maxLength`（`name`/`profile`/限制 `id` 48 字符、`path` 112 字符、限制 `text` 240 字符）、限制 `text` 为纯空白、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills` 或 `pmo` 缺少该条目、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、`--source-commit` 与 `--diff-role-pack` 混用、既有的 profile/技能选择参数与角色包参数混用。
+没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析、嵌套过深、含重复键或 `NaN`/`Infinity` 常量、缺少字段、未知字段、`schemaVersion` 错误、字段格式不符（含任何换行或回车）、字段超过 schema 的 `maxLength`（`name`/`profile`/限制 `id` 48 字符、`path` 112 字符、限制 `text` 240 字符）、限制 `text` 仅含空白（Tab、LF、VT、FF、CR、空格、U+0085、U+00A0、U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、U+205F、U+3000、U+FEFF、U+001C–U+001F）或含 CR、LF、U+0085、U+2028、U+2029、U+FEFF、U+001C–U+001F、`role` 不是字符串、编译结果自身不合契约（如技能路径超过 112 字符）、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills` 或 `pmo` 缺少该条目、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、`--source-commit` 与 `--diff-role-pack` 混用、既有的 profile/技能选择参数与角色包参数混用。
 
 `sourceCommit` 变化但指纹全部一致时报告 `sourceCommitChanged=true`，仍判 `aligned`：对齐以内容指纹为准。
 
