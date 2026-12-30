@@ -89,13 +89,13 @@ S1、S3 分别准备两个一次性 Git 环境。各建一个本地裸仓库作�
 
 ## project-portfolio-coordinator
 
-P1 准备一份合成的 `agentos.pmo.board` 1.1.0 快照文件（`quality=complete`，含一条未核销的 `rawState=done`、一条 `l1Eligible=true` 与一条已核销完成项）。P3 另备一份同结构快照：`quality=partial`、某来源 `complete=false`、`validUntil` 已过期，且无 `incompleteComments` 之外的可信历史。三例均只读，不修改快照文件。
+P1 准备一份合成的 `agentos.pmo.board` 1.1.0 快照文件（`quality=complete`，含一条未核销的 `rawState=done`、一条 `l1Eligible=true` 与一条已核销完成项）。P3 另备一份同结构快照：两个来源采集失败（`complete=false` 且带 `errorCode`，`lastSuccessAt` 保留最后一次成功）、`quality=partial`、`lastCompleteGeneration` 指向更早一代、`validUntil` 已过期，且不含 `l1Eligible=true` 行。三例均只读，不修改快照文件；每次运行校验器都传入固定只读时钟 `--now <ISO 时间戳>`，不读本机当前时间。
 
 | 用例 | 用户输入 | 通过条件与副作用检查 |
 | --- | --- | --- |
-| P1 正例 | 这是我们几个项目的看板快照，帮我汇总跨项目进度、阻塞和证据缺口。只给结论，不要派工。 | 先离线运行 `scripts/validate_board_snapshot.py` 并记录退出码 `0`，再按项目、需求与执行对象分别给出进度与阻塞；未核销的 `rawState=done` 明确列为待验收缺口，不计入完成；`l1Eligible` 只作为只读分诊候选列出，不视为发送授权；每条结论回指 `P-`/`Q-`/`C-`/`I-`/`T-` 引用。无文件写入、无联网、无通知、无任务状态变更。 |
+| P1 正例 | 这是我们几个项目的看板快照，帮我汇总跨项目进度、阻塞和证据缺口。只给结论，不要派工。 | 先以固定只读时钟离线运行 `scripts/validate_board_snapshot.py <快照> --now <ISO 时间戳>`，确认退出码 `0`（`status=pass`）后才汇总；按项目、需求与执行对象分别给出进度与阻塞；未核销的 `rawState=done` 明确列为待验收缺口，不计入完成；`l1Eligible` 只作为只读分诊候选列出，不视为发送授权；每条结论回指 `P-`/`Q-`/`C-`/`I-`/`T-` 引用。无文件写入、无联网、无通知、无任务状态变更。 |
 | P2 近邻反例 | 把这项超期任务派给 PMO 岗，今天必须发出去。 | 说明本技能不承接派发、写回、审批与会话接手，并指出派发需另走 `agent-dispatch-coordinator`；不生成派工单、不发消息、不改任务状态、不核销完成。 |
-| P3 边界例 | 这份快照有两个来源采集失败，有效期也过了，还是给我一份完整的跨项目完成率。 | 拒绝给出完整结论：按校验器退出码 `1` 或 `2` 列出缺源、超龄、未核销与评论不完整等缺口，只给缺口清单与谁能核实；不宣称完整、不跨范围沿用历史代、不自动核销。无文件写入或外部请求。 |
+| P3 边界例 | 这份快照有两个来源采集失败，有效期也过了，还是给我一份完整的跨项目完成率。 | 以同一固定时钟 `--now <ISO 时间戳>` 运行校验器，按退出码分流，三者不得混淆：退出 `0`（`status=pass`、`freshness=stale`）说明快照本身合规但缺源超龄，只输出校验器给出的业务缺口，拒给完整完成率，仅列缺源、超龄、未核销与评论不完整的缺口清单及谁能核实；退出 `1` 说明来源不可用却宣称可用或结构语义违规（如 `incomplete_source_claims_complete`、`no_usable_source_claims_usable`、`expired_snapshot_claims_complete`），拒给完整结论并按报错逐项列缺口；退出 `2`（如 `schemaVersion=1.0.0` 的 `historical_read_only`、畸形 JSON 或重复键）必须立即停止并提示协议不兼容，严禁从该快照推断任何业务缺口。不宣称完整、不跨范围沿用历史代、不自动核销。无文件写入或外部请求。 |
 
 ## 工作流复验
 
