@@ -1,6 +1,6 @@
 # Skill Token 预算与 CI 准入
 
-主线 `43ebb4f7ae7c8167fb099488a36e28bdae48a4d1` 合入 #74 后，22 项技能的常驻描述实测 **703 / 718**，余量 **15**。`gate` 作业在严格质量检查前执行 `python3 -I -B scripts/skills_token_budget.py --check --json`，不传阈值覆盖参数。脚本、本文及 [逐技能基线](../tests/token-baseline.json) 均属 [G 治理分区](control-partition.md)，由 `@5102a` 审查。
+S01 预算精简（#87）已落地并收口：22 项技能常驻描述实测 **647 / 718**（`o200k_base`，余量 **71**；附注 `cl100k_base` 为 **837**），静态引用 **64 / 64** 全部可达，[逐技能基线](../tests/token-baseline.json) 为单态基线（`transitions: {}`，无 `new_path_transitions`）。`gate` 作业在严格质量检查前执行 `python3 -I -B scripts/skills_token_budget.py --check --json`，不传阈值覆盖参数。脚本、本文及逐技能基线均属 [G 治理分区](control-partition.md)，由 `@5102a` 审查。
 
 ## 口径定义
 
@@ -59,7 +59,7 @@ python -I -B scripts/skills_token_budget.py --check
 
 ### 阈值 718 的来源与边界
 
-主口径硬顶 `718` 来自 `docs/SKILLS-MAINLINE-20261220.md` 的 KR2.2 中期要求。718 通过预算检查，719 阻断。为预留 10% 空间，运营警戒线定为 `718 - ceil(718 × 0.10) = 646`。当前还需减少 57 tokens 才能达标，达标后按 646 监测回升。646 不触发 CI 失败，变更硬顶须另立治理变更。
+主口径硬顶 `718` 来自 `docs/SKILLS-MAINLINE-20261220.md` 的 KR2.2 中期要求。718 通过预算检查，719 阻断。为预留 10% 空间，运营警戒线定为 `718 - ceil(718 × 0.10) = 646`。当前单态 `647` 已低于硬顶（余量 71），但较 646 高 1 token，按 646 监测回升。646 不触发 CI 失败，变更硬顶须另立治理变更。
 
 ### 文档基线
 
@@ -111,7 +111,7 @@ python -I -B scripts/skills_token_budget.py --check
 
 第三态一律退出 `1`：任一指纹不符、description 计数不符、全仓总量不符、引用数不符、目录内多出未登记文件、漏引用、断链、任何软链（根、目录内、悬空、目录、文件软链）、实测主口径合计超过 `718`（例如 `719`）、登记余量为负。**未登记**的新增路径仍按基线差异退出 `1`。恰好 `718` 且合规时退出 `0`。
 
-登记项本身过期或畸形（缺字段、类型错误、`true` 冒充整数、非法日期、过期日期、通配符摘要、未知路径键、非法分类或非法技能名、与已固定路径重叠）一律退出 `2`，与树处于哪一态无关。顶层键缺省等价于 `{}`，现行单态基线（`transitions: {}`，703/718）行为完全不变。
+登记项本身过期或畸形（缺字段、类型错误、`true` 冒充整数、非法日期、过期日期、通配符摘要、未知路径键、非法分类或非法技能名、与已固定路径重叠）一律退出 `2`，与树处于哪一态无关。顶层键缺省等价于 `{}`，现行单态基线（`transitions: {}`，647/718）行为完全不变。
 
 收口同样分三步：G 登记目标 → S 只落地已审内容 → G 在期限内把目标指纹与总量写入单态基线并删除该登记项。
 
@@ -127,6 +127,24 @@ python -I -B scripts/skills_token_budget.py --check
 - `max_single_skill_static`：各编码下单 Skill 静态按需（`on_demand_total`）最大值及其 Skill 名。
 - `unreferenced_references`：未静态可达 references 列表（`skill`、`path`、`tokens`）。
 - `thresholds` / `evaluation`：阈值来源、主口径判定（`enforced: true`）与附注口径读数（`enforced: false`）。`check_passed` 记录主口径判定，使用 `--check` 时还要求适用的文档基线匹配。
+
+## S01 收口后的单态基线（当前）
+
+S01（#87）合入后按三步规则收口：12 项受影响技能的目标指纹已替换为单态指纹，`transitions` 清空为 `{}`，不再接受旧态（`703 / 906`）或任何部分落地。回退任一 S01 技能至旧描述、或去掉 `custom-skill-creator` 对 `references/output-format.md` 的链接，`--check` 退出 `1` 且回归单测失败。
+
+| 项目 | `o200k_base`（主） | `cl100k_base`（附注） | 样本 |
+| --- | ---: | ---: | --- |
+| 常驻 description | 647 | 837 | 877 字符，2,305 字节 |
+| 相对 718 余量 | 71 | −119 | 仅主口径执行硬顶 |
+| 入口 | 24,077 | 30,104 | 22 份 |
+| references | 87,090 | 109,987 | 64 份，涉及 14 项技能，全部静态可达 |
+| 静态按需合计 | 111,167 | 140,091 | 入口与可达引用 |
+| 入口及全部引用 | 111,167 | 140,091 | 86 份文档 |
+| 全目录 | 477,146 | 527,783 | 225 个文件 |
+| 单 Skill 静态按需最大值 | 14,995（`ui-screenshot-comparator`） | 18,703（`semantic-decision-optimizer`） | 22 Skill |
+| 未引用 references | 0 | 0 | 无 |
+
+阈值判定（默认 718）：主口径 `o200k_base` 为 `647 <= 718`，通过（余量 71）；附注口径 `cl100k_base` 为 `837`，较 718 高 119，仅作并列风险读数报告，不使 `--check` 失败。回归测试锁定该单态：`resident_description_total` 精确等于 `647 / 837`、`transitions == {}`、`new_path_transitions == {}`、`references_files == 64`、`unreferenced_references == []`。
 
 ## #74 合入后的基线
 
@@ -171,6 +189,6 @@ python -B -m unittest discover -s tests -p 'test_skills_token_budget.py'
 - **Tokenizer 覆盖面**：`tiktoken` 仅覆盖 OpenAI 编码族；其他客户端真实 tokenizer 计数可能不同，本脚本并列记录两种 OpenAI 编码以减少口径歧义，不代表所有客户端。
 - **阈值来源**：718 为既有主线文档估算上限，仓库内没有其原始推导；本脚本不重新定义或放宽门槛。
 - **增长趋势**：常驻增长 ≤10% 需要多个时间点的同一脚本快照，本脚本只提供单次测量能力，不构成纵向结论。
-- **静态可达性局限**：未引用 references 可能仍被客户端按任务读取，静态可达集合可能低估"必要 references"；`custom-skill-creator/references/output-format.md` 即为一例，本脚本只如实单列。
+- **静态可达性局限**：未引用 references 可能仍被客户端按任务读取，静态可达集合可能低估"必要 references"；当前 S01 单态下 64/64 均静态可达，但新增引用若未从 `SKILL.md` 链接仍会被单列。
 - **环境依赖**：临时缓存可能被清理。任一编码文件不可用时须重新预置，CI 下载源不可用也会阻断。
 - **能力等价未验证**：本脚本不改动 Skill 内容，也不证明 Skill 能力不缩水或真实行为等价；真实安装、客户端加载与实验属于另行授权范围。
