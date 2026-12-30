@@ -1,6 +1,6 @@
 ---
 name: fast-forward-synchronizer
-description: 仅在明确要求 Git 快进同步时使用。保护暂存、未暂存和未跟踪改动，分叉即停。
+description: 仅在明确要求 Git 快进同步时用，保护未提交改动。
 argument-hint: "[repo path] [branch]"
 disable-model-invocation: true
 allowed-tools: Read, Grep, Bash

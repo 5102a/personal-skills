@@ -46,6 +46,108 @@ ALPHA_BODY = (
     "```md\n[hidden](references/hidden.md)\n```\n"
 )
 BETA_BODY = "# Beta\n\nNo references here.\n"
+NEW_PATH_OTHER_DESC = "Other description"
+NEW_PATH_KEY = "skills/writing/fresh"
+NEW_PATH_OTHER = "skills/writing/other"
+# SK-2027-OKR1 G04: locked S01 single-state fixtures. S01_DESCRIPTIONS holds the
+# reviewed targets as the pinned state; the pre-S01 texts exist only to build
+# rollback and partial-landing regressions in isolated copies.
+# path -> (pre-S01 description, reviewed S01 description)
+S01_DESCRIPTIONS = {
+    "skills/engineering/bug-diagnostician": (
+        "排查难以复现、偶发或多处都可能引起的故障，用对照实验定位根因。排除纯设计评审和原因已明确的小修。",
+        "排查难复现、偶发或多因故障，对照实验定位根因；非纯设计评审与原因已明的小修。",
+    ),
+    "skills/engineering/complexity-reviewer": (
+        "用 YAGNI 评估过度设计、复杂重构和最小兼容改法，核对共享逻辑的调用方。疑难故障定位另选。",
+        "用 YAGNI 评估过度设计、复杂重构与最小兼容改法，核对共享逻辑调用方；疑难故障定位另选。",
+    ),
+    "skills/meta/custom-skill-creator": (
+        "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
+        "创建、审查或改造可跨项目复用的 Agent Skill。执行原业务另选。",
+    ),
+    "skills/engineering/design-reviewer": (
+        "核对方案、设计与实现偏差。用户只要求评审时交付设计结论与验证建议，授权落地再实施验证。",
+        "核对方案、设计与实现偏差；评审、拟案与授权落地。",
+    ),
+    "skills/git-workflow/fast-forward-synchronizer": (
+        "仅在明确要求 Git 快进同步时使用。保护暂存、未暂存和未跟踪改动，分叉即停。",
+        "仅在明确要求 Git 快进同步时用，保护未提交改动。",
+    ),
+    "skills/engineering/semantic-decision-optimizer": (
+        "任务、编码或审阅时，识别语义判断并设计分流、组合选路、反例复核与成本对照。排除纯规则计算与常识问答。",
+        "任务、编码或审阅时识别语义判断，设计分流、组合选路、反例复核与成本对照；非纯规则计算与常识问答。",
+    ),
+    "skills/writing/technical-proposal-writer": (
+        "撰写或评审技术设计、RFC、ADR、实施计划。排除工作消息。",
+        "撰写或评审技术设计、RFC、ADR、实施计划；非工作消息。",
+    ),
+    "skills/engineering/test-first-developer": (
+        "用户要求 TDD、先写失败测试再实现，或需要逐个公开行为验证复杂规则和回归修复时使用。简单文案和纯评审无需套用。",
+        "要求 TDD、先写失败测试再实现，或需逐个公开行为验证复杂规则与回归修复；简单文案和纯评审不套用。",
+    ),
+    "skills/frontend-qa/ui-screenshot-comparator": (
+        "同状态 Web 或 Figma-Web 双截图样式验收，单图缺证则停。排除自然图。",
+        "同状态 Web 或 Figma-Web 双截图样式验收；非自然图。",
+    ),
+    "skills/frontend-qa/web-performance-optimizer": (
+        "定位和复测 Web 加载、LCP、INP、交互和包体积等性能问题。排除单纯文案改写。",
+        "定位复测 Web 加载、LCP、INP、交互和包体积等性能问题；非单纯文案改写。",
+    ),
+    "skills/writing/workplace-writer": (
+        "起草或改写工作消息、进展、评审意见。不发出，排除私人创作。",
+        "起草或改写工作消息、进展、评审意见；非私人创作。",
+    ),
+    "skills/git-workflow/worktree-change-classifier": (
+        "大型脏工作区只读分桶，核对提交范围、他人改动、排除和待审路径。",
+        "大型脏工作区分桶，核对提交范围、他人改动、排除和待审路径。",
+    ),
+}
+S01_LINK_FIX = (
+    "skills/meta/custom-skill-creator",
+    "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately.",
+    "6. Use [the final report](assets/templates/final-report.md) to record structural results and actual behavior evidence separately, and follow [the output format](references/output-format.md) for the reply sections.",
+)
+S01_RESIDENT = {"o200k_base": 647, "cl100k_base": 837}
+S01_LIMIT = 718
+S01_MARGIN = 71
+S01_REFERENCES_FILES = 64
+# Pre-S01 rollback fixtures: only used to build isolated copies that must be rejected.
+S01_OLD_RESIDENT = {"o200k_base": 703, "cl100k_base": 906}
+S01_OLD_UNREFERENCED = ("custom-skill-creator", "references/output-format.md")
+# Reviewed totals of the 21 non-dispatch skills at the pinned single state; the
+# frozen dispatch entry is added by the smoke test from its actual documents.
+S01_SMOKE_STATE = {
+    "descriptions": {"o200k_base": 634, "cl100k_base": 825},
+    "instructions": {"o200k_base": 23267, "cl100k_base": 29069},
+    "references": {"o200k_base": 80893, "cl100k_base": 102356},
+    "on_demand": {"o200k_base": 104160, "cl100k_base": 131425},
+    "combined": {"o200k_base": 104160, "cl100k_base": 131425},
+    "max_static": 14995,
+    "margin": {"dispatch": 71, "plain": 84},
+    "unreferenced": False,
+}
+
+
+def assert_single_state_baseline(case, report, baseline):
+    """Fail unless the repository matches the locked S01 single-state baseline.
+
+    There is no second accepted state: transitions and new_path_transitions
+    must both be empty, every pinned skill must match its exact fingerprint,
+    and the resident total, reference count and reachability must be exact.
+    """
+    case.assertEqual(baseline.get("transitions", {}), {})
+    case.assertEqual(baseline.get("new_path_transitions", {}), {})
+    pinned = {path: digest for path, digest in baseline.items() if path.startswith("skills/")}
+    case.assertEqual(len(pinned), 22)
+    case.assertEqual(set(pinned), {item["path"] for item in report["skills"]})
+    for item in report["skills"]:
+        case.assertEqual(item["documents_sha256"], pinned[item["path"]], item["path"])
+    case.assertEqual(report["resident_description_total"], S01_RESIDENT)
+    case.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+    case.assertEqual(report["unreferenced_references"], [])
+
+
 WRAPPER = (
     "import sys\n"
     "sys.path.insert(0, sys.argv[1])\n"
@@ -373,6 +475,243 @@ class TokenBudgetTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.check_transition(key, original, {**baseline, "transitions": value}, 2)
 
+    def fingerprint(self, documents):
+        return hashlib.sha256(
+            json.dumps(documents, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+
+    def new_path_case(self, *, description="Fresh skill description",
+                      body="[read](references/a.md)", reference="New reference body",
+                      expires="2099-12-31", reason="Register the reviewed new skill path",
+                      root="new_path"):
+        repo = self.tmp / root
+        other_doc = skill_text("other", NEW_PATH_OTHER_DESC, "No references here.\n")
+        documents = {"SKILL.md": skill_text("fresh", description, body)}
+        if reference is not None:
+            documents["references/a.md"] = reference
+        files = dict(documents)
+        write_text(repo / NEW_PATH_OTHER / "SKILL.md", other_doc)
+        primary_total = len(description) + len(NEW_PATH_OTHER_DESC)
+        item = {
+            "documents_sha256": self.fingerprint(documents),
+            "directory_sha256": self.fingerprint(files),
+            "description_tokens": {
+                "o200k_base": len(description), "cl100k_base": 2 * len(description)},
+            "resident_description_total": {
+                "o200k_base": primary_total, "cl100k_base": 2 * primary_total},
+            "resident_description_margin": budget.RESIDENT_DESCRIPTION_LIMIT - primary_total,
+            "reference_count": len(documents) - 1,
+            "reason": reason,
+            "expires": expires,
+        }
+        baseline = {
+            NEW_PATH_OTHER: self.fingerprint({"SKILL.md": other_doc}),
+            "transitions": {},
+            "new_path_transitions": {NEW_PATH_KEY: item},
+        }
+        return repo, files, item, baseline
+
+    def write_new_path(self, repo, files):
+        directory = repo / NEW_PATH_KEY
+        if directory.exists():
+            shutil.rmtree(directory)
+        for rel, content in files.items():
+            write_text(directory / rel, content)
+
+    def check_new_path(self, repo, baseline, expected):
+        write_text(repo / "tests/token-baseline.json", json.dumps(baseline))
+        code, out, err = self.run_main(["--repo", repo, "--json", "--check"])
+        self.assertEqual(code, expected, err)
+        if expected == 2:
+            self.assertEqual(out, "")
+            self.assertIn("transition", err)
+        else:
+            self.assertEqual(json.loads(out)["evaluation"]["check_passed"], expected == 0)
+        return err
+
+    def test_new_path_transition_accepts_absent_and_exact_target(self):
+        repo, files, _item, baseline = self.new_path_case()
+        self.check_new_path(repo, baseline, 0)
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, baseline, 0)
+
+    def test_new_path_transition_rejects_third_state(self):
+        repo, files, _item, baseline = self.new_path_case()
+        for rel in files:
+            with self.subTest(tampered=rel):
+                self.write_new_path(repo, {**files, rel: files[rel] + "!"})
+                self.check_new_path(repo, baseline, 1)
+        self.write_new_path(repo, {**files, "scripts/tool.py": "print('tool')\n"})
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_rejects_unregistered_paths(self):
+        repo, files, _item, baseline = self.new_path_case()
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, {k: v for k, v in baseline.items() if k != "new_path_transitions"}, 1)
+        self.write_new_path(repo, {"references/a.md": "orphaned without an entry\n"})
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_requires_complete_reachable_references(self):
+        for changes in ({"body": "No link here"}, {"reference": "[lost](missing.md)"}):
+            with self.subTest(changes=changes):
+                repo, files, _item, baseline = self.new_path_case(**changes)
+                self.write_new_path(repo, files)
+                self.check_new_path(repo, baseline, 1)
+        repo, files, item, baseline = self.new_path_case()
+        baseline["new_path_transitions"][NEW_PATH_KEY]["reference_count"] = item["reference_count"] + 1
+        self.write_new_path(repo, files)
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_enforces_catalog_budget(self):
+        for total, expected in ((718, 0), (719, 1)):
+            with self.subTest(total=total):
+                description = "x" * (total - len(NEW_PATH_OTHER_DESC))
+                repo, files, _item, baseline = self.new_path_case(description=description)
+                self.write_new_path(repo, files)
+                self.check_new_path(repo, baseline, expected)
+        repo, _files, _item, baseline = self.new_path_case(
+            description="x" * (719 - len(NEW_PATH_OTHER_DESC)))
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_registration_must_be_well_formed(self):
+        repo, files, item, baseline = self.new_path_case()
+        self.write_new_path(repo, files)
+        malformed = [
+            {}, {**item, "skip": True}, {**item, "reason": " "},
+            {**item, "expires": "2000-01-01"}, {**item, "expires": "bad"},
+            {**item, "documents_sha256": "*"}, {**item, "directory_sha256": "*"},
+            {**item, "description_tokens": {}},
+            {**item, "description_tokens": {"o200k_base": True, "cl100k_base": 2}},
+            {**item, "resident_description_total": {}},
+            {**item, "resident_description_margin": "0"},
+            {**item, "resident_description_margin": item["resident_description_margin"] + 1},
+            {**item, "reference_count": -1},
+            {**item, "reference_count": True},
+        ]
+        malformed.extend({k: v for k, v in item.items() if k != missing} for missing in item)
+        values = [None, [], {"*": item}, {"skills/writing/Fresh": item},
+                  {"skills/writing/fresh/extra": item},
+                  {NEW_PATH_KEY: item, NEW_PATH_OTHER: item},
+                  *({NEW_PATH_KEY: bad} for bad in malformed)]
+        for value in values:
+            with self.subTest(value=value):
+                self.check_new_path(repo, {**baseline, "new_path_transitions": value}, 2)
+
+    def test_new_path_transition_rejects_symlinked_third_states(self):
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_dangling_root")
+        os.symlink("missing-target", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_dir_root")
+        os.symlink("other", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, _files, _item, baseline = self.new_path_case(root="symlink_file_root")
+        write_text(repo / "payload.md", "not a skill directory\n")
+        os.symlink("../../payload.md", repo / NEW_PATH_KEY)
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_dangling_inside")
+        self.write_new_path(repo, files)
+        os.symlink("missing.md", repo / NEW_PATH_KEY / "extra")
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_dir_inside")
+        self.write_new_path(repo, files)
+        os.symlink("../other", repo / NEW_PATH_KEY / "extra")
+        self.check_new_path(repo, baseline, 1)
+
+        repo, files, _item, baseline = self.new_path_case(root="symlink_file_inside")
+        self.write_new_path(repo, files)
+        write_text(repo / "payload.md", files["references/a.md"])
+        (repo / NEW_PATH_KEY / "references/a.md").unlink()
+        os.symlink("../../../../payload.md", repo / NEW_PATH_KEY / "references/a.md")
+        self.check_new_path(repo, baseline, 1)
+
+    def test_new_path_transition_rejects_illegal_path_keys(self):
+        repo, _files, item, baseline = self.new_path_case(root="illegal_keys")
+        keys = [
+            "skills/engineering/a--b",
+            "skills/engineering/end-",
+            "skills/engineering/" + "x" * 49,
+            "skills/a/-",
+            "skills/unlisted/omega",
+        ]
+        for key in keys:
+            with self.subTest(key=key):
+                self.check_new_path(repo, {**baseline, "new_path_transitions": {key: item}}, 2)
+
+    def run_new_path_check(self, repo, baseline):
+        write_text(repo / "tests/token-baseline.json", json.dumps(baseline))
+        code, out, err = self.run_main(["--repo", repo, "--json", "--check"])
+        return code, (json.loads(out) if out else None), err
+
+    def test_new_path_transition_rejects_unlistable_subdirectories(self):
+        repo, files, _item, baseline = self.new_path_case(root="unlistable")
+        self.write_new_path(repo, files)
+        hidden = repo / NEW_PATH_KEY / "hidden"
+        hidden.mkdir()
+        os.symlink("missing.md", hidden / "dangling.md")
+        self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+        try:
+            hidden.chmod(0o100)
+            self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+            hidden.chmod(0o700)
+            self.assertEqual(self.run_new_path_check(repo, baseline)[0], 1)
+        finally:
+            hidden.chmod(0o700)
+        shutil.rmtree(hidden)
+        self.assertEqual(self.run_new_path_check(repo, baseline)[0], 0)
+
+    def test_new_path_transition_rejects_symlinked_categories(self):
+        for state in ("absent", "target"):
+            for count in (1, 2):
+                with self.subTest(state=state, count=count):
+                    repo, files, _item, baseline = self.new_path_case(
+                        root=f"category_{state}_{count}")
+                    if state == "target":
+                        self.write_new_path(repo, files)
+                    if count == 2:
+                        write_text(repo / "skills/engineering/extra/SKILL.md",
+                                   skill_text("extra", "Extra description text"))
+                    moved = []
+                    for category in sorted((repo / "skills").iterdir()):
+                        real = repo / f"{category.name}-real"
+                        category.rename(real)
+                        os.symlink(f"../{real.name}", category)
+                        moved.append((category, real))
+                    code, report, err = self.run_new_path_check(repo, baseline)
+                    self.assertEqual(code, 1, err)
+                    self.assertEqual(report["skills"], [])
+                    self.assertFalse(report["evaluation"]["check_passed"])
+                    for link, real in moved:
+                        link.unlink()
+                        real.rename(link)
+
+    def test_new_path_transition_rejects_symlinked_skills_root(self):
+        repo, _files, _item, baseline = self.new_path_case(root="skills_root_symlink")
+        real = repo / "skills-real"
+        (repo / "skills").rename(real)
+        os.symlink("skills-real", repo / "skills")
+        try:
+            code, report, err = self.run_new_path_check(repo, baseline)
+            self.assertEqual(code, 1, err)
+            self.assertEqual(report["skills"], [])
+            self.assertFalse(report["evaluation"]["check_passed"])
+        finally:
+            (repo / "skills").unlink()
+            real.rename(repo / "skills")
+
+    def test_new_path_transition_is_optional_and_keeps_transitions_strict(self):
+        repo, _files, _item, baseline = self.new_path_case()
+        self.check_new_path(repo, {k: v for k, v in baseline.items() if k != "new_path_transitions"}, 0)
+        unknown = {"skills/writing/missing": {
+            "documents_sha256": "0" * 64,
+            "description_tokens": {"o200k_base": 1, "cl100k_base": 1},
+            "reason": "Reviewed", "expires": "2099-12-31"}}
+        self.check_new_path(repo, {**baseline, "transitions": unknown}, 2)
+        self.check_new_path(repo, {**baseline, "transitions": {NEW_PATH_KEY: unknown["skills/writing/missing"]}}, 2)
+
     def test_json_schema_keys_and_determinism(self):
         report = self.report()
         self.assertEqual(set(report), {
@@ -527,6 +866,12 @@ class TokenBudgetTest(unittest.TestCase):
         shutil.copytree(ROOT / "skills", repo / "skills")
         baseline = repo / "tests/token-baseline.json"
         write_text(baseline, (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        baseline_data = json.loads(baseline.read_text(encoding="utf-8"))
+        pristine = run_cli("--repo", repo, "--check", "--json")
+        self.assertEqual(pristine.returncode, 0, pristine.stderr)
+        pristine_report = json.loads(pristine.stdout)
+        assert_single_state_baseline(self, pristine_report, baseline_data)
+        resident = pristine_report["resident_description_total"]
         entry = repo / DISPATCH_DIR.relative_to(ROOT) / "SKILL.md"
         ref = next((entry.parent / "references").glob("*.md"))
         for case, target, replacement in (
@@ -551,8 +896,7 @@ class TokenBudgetTest(unittest.TestCase):
                     self.assertFalse(report["evaluation"]["check_passed"])
                     self.assertIn("baseline mismatch", res.stderr.decode("utf-8"))
                     if case != "missing entry":
-                        self.assertEqual(report["resident_description_total"],
-                                         {"o200k_base": 703, "cl100k_base": 906})
+                        self.assertEqual(report["resident_description_total"], resident)
                 finally:
                     target.write_bytes(original)
         restored = run_cli("--repo", repo, "--check", "--json")
@@ -657,6 +1001,9 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr.decode("utf-8", "replace"))
         report = json.loads(res.stdout.decode("utf-8"))
         self.assertEqual(report["encoder"]["version"], "0.14.0")
+        baseline_data = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        assert_single_state_baseline(self, report, baseline_data)
+        expected = S01_SMOKE_STATE
         workflow = (ROOT / ".github/workflows/skill-gate.yml").read_text(encoding="utf-8")
         guide = (ROOT / "docs/skills-token-budget.md").read_text(encoding="utf-8")
         for name, filename in CACHE_FILES.items():
@@ -670,16 +1017,17 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(design["reachable_references"], ["references/design-version.md"])
         self.assertEqual(report["totals"]["references_files"], 64)
         self.assertEqual(report["totals"]["skills_with_references"], 14)
-        descriptions = {"o200k_base": 690, "cl100k_base": 894}
-        instructions = {"o200k_base": 23305, "cl100k_base": 29119}
-        references = {"o200k_base": 80893, "cl100k_base": 102356}
-        on_demand = {"o200k_base": 104077, "cl100k_base": 131355}
-        combined = {"o200k_base": 104198, "cl100k_base": 131475}
+        descriptions = dict(expected["descriptions"])
+        instructions = dict(expected["instructions"])
+        references = dict(expected["references"])
+        on_demand = dict(expected["on_demand"])
+        combined = dict(expected["combined"])
         files = 60
         if WITH_DISPATCH:
-            descriptions = {"o200k_base": 703, "cl100k_base": 906}
             entry, = [item for item in report["skills"] if item["name"] == DISPATCH]
-            self.assertEqual(entry["description_tokens"], {"o200k_base": 13, "cl100k_base": 12})
+            entry_tokens = {"o200k_base": 13, "cl100k_base": 12}
+            self.assertEqual(entry["description_tokens"], entry_tokens)
+            descriptions = {name: descriptions[name] + entry_tokens[name] for name in budget.ENCODINGS}
             # Only the description is frozen before the implementation PR.
             # Count its new documents directly, requiring every reference to be reachable.
             text = (DISPATCH_DIR / "SKILL.md").read_text(encoding="utf-8")
@@ -702,16 +1050,20 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertEqual(report["totals"]["on_demand_total"], on_demand)
         self.assertEqual(report["totals"]["skill_md_plus_all_references"], combined)
         self.assertEqual(report["max_single_skill_static"]["o200k_base"], {
-            "skill": "ui-screenshot-comparator", "tokens": 15003,
+            "skill": "ui-screenshot-comparator", "tokens": expected["max_static"],
         })
-        self.assertEqual(report["unreferenced_references"], [{
+        unreferenced = [{
             "skill": "custom-skill-creator",
             "path": "references/output-format.md",
             "tokens": {"o200k_base": 121, "cl100k_base": 120},
-        }])
+        }] if expected["unreferenced"] else []
+        self.assertEqual(report["unreferenced_references"], unreferenced)
         self.assertEqual(report["evaluation"]["primary"]["value"], descriptions["o200k_base"])
         self.assertEqual(report["evaluation"]["primary"]["limit"], 718)
-        self.assertEqual(report["evaluation"]["primary"]["margin"], 15 if WITH_DISPATCH else 28)
+        self.assertEqual(report["evaluation"]["primary"]["margin"],
+                         expected["margin"]["dispatch" if WITH_DISPATCH else "plain"])
+        self.assertEqual(S01_LIMIT - report["resident_description_total"]["o200k_base"], S01_MARGIN)
+        self.assertEqual(report["evaluation"]["annotation"]["value"], S01_RESIDENT["cl100k_base"])
         self.assertTrue(report["evaluation"]["primary"]["within_threshold"])
         self.assertTrue(report["evaluation"]["primary"]["enforced"])
         self.assertEqual(report["evaluation"]["annotation"]["value"], descriptions["cl100k_base"])
@@ -726,6 +1078,190 @@ class TokenBudgetTest(unittest.TestCase):
         )
         self.assertEqual(check.returncode, 0, check.stderr.decode("utf-8", "replace"))
         self.assertIn("Check result: PASS", check.stdout.decode("utf-8"))
+
+
+class S01SingleStateBaselineTest(unittest.TestCase):
+    """SK-2027-OKR1 G04: locked S01 single-state baseline, no second accepted state."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = Path(temp.name)
+        self.baseline = json.loads((ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+
+    def state_repo(self, name, states=None, link_fix=True):
+        """Isolated copy with every S01 skill at its pinned state except overrides."""
+        repo = self.tmp / name
+        shutil.copytree(ROOT / "skills", repo / "skills")
+        write_text(repo / "tests/token-baseline.json",
+                   (ROOT / "tests/token-baseline.json").read_text(encoding="utf-8"))
+        for path in S01_DESCRIPTIONS:
+            self.set_state(repo, path, (states or {}).get(path, "target"), link_fix)
+        return repo
+
+    def rewrite_description(self, text, old, new):
+        for old_line, new_line in (
+            (f"description: {old}\n", f"description: {new}\n"),
+            (f"description: {json.dumps(old, ensure_ascii=False)}\n",
+             f"description: {json.dumps(new, ensure_ascii=False)}\n"),
+        ):
+            if old_line in text:
+                return text.replace(old_line, new_line, 1)
+        self.fail(f"unreviewed description form: {old!r}")
+
+    def set_state(self, repo, path, state, link_fix=True):
+        """Normalize one skill to the pre-S01 or the reviewed S01 pinned state."""
+        skill_file = repo / path / "SKILL.md"
+        text = skill_file.read_text(encoding="utf-8")
+        description, _meta, _raw = budget.parse_skill_metadata(skill_file, text, Path(path).name)
+        before, after = S01_DESCRIPTIONS[path]
+        wanted = before if state == "old" else after
+        if description != wanted:
+            text = self.rewrite_description(text, description, wanted)
+        if path == S01_LINK_FIX[0]:
+            old_line, new_line = S01_LINK_FIX[1], S01_LINK_FIX[2]
+            if state == "target" and link_fix and new_line not in text:
+                self.assertIn(old_line, text)
+                text = text.replace(old_line, new_line, 1)
+            elif (state == "old" or not link_fix) and new_line in text:
+                text = text.replace(new_line, old_line, 1)
+        skill_file.write_text(text, encoding="utf-8")
+
+    def run_check(self, repo):
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(SCRIPT), "--repo", str(repo), "--check", "--json"],
+            cwd=str(ROOT), capture_output=True, creationflags=NO_WINDOW,
+            env=child_env(), timeout=300,
+        )
+
+    def equal_token_variant(self, text, encoders):
+        counts = {name: len(encoder.encode(text, disallowed_special=()))
+                  for name, encoder in encoders.items()}
+        for index, char in enumerate(text):
+            for replacement in "，。、；：与非即":
+                if replacement == char:
+                    continue
+                candidate = text[:index] + replacement + text[index + 1:]
+                if {name: len(encoder.encode(candidate, disallowed_special=()))
+                        for name, encoder in encoders.items()} == counts:
+                    return candidate
+        self.fail("no equal-token variant found")
+
+    def test_g04_repository_baseline_is_locked_single_state(self):
+        skill_paths = {
+            path.relative_to(ROOT).parent.as_posix()
+            for path in (ROOT / "skills").glob("*/*/SKILL.md")
+        }
+        self.assertEqual(len(skill_paths), 22)
+        self.assertTrue(set(S01_DESCRIPTIONS).issubset(skill_paths))
+        self.assertEqual(set(self.baseline), {"transitions", *skill_paths})
+        self.assertEqual(self.baseline["transitions"], {})
+        self.assertNotIn("new_path_transitions", self.baseline)
+        result = self.run_check(ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        assert_single_state_baseline(self, report, self.baseline)
+        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
+        self.assertEqual(report["resident_description_total"], {"o200k_base": 647, "cl100k_base": 837})
+        self.assertNotEqual(report["resident_description_total"], S01_OLD_RESIDENT)
+        self.assertEqual(report["evaluation"]["primary"]["margin"], S01_MARGIN)
+        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        self.assertEqual(report["unreferenced_references"], [])
+        # A re-registered transition is not a second accepted state.
+        second_state = {**self.baseline, "transitions": {next(iter(S01_DESCRIPTIONS)): {
+            "documents_sha256": "0" * 64,
+            "description_tokens": {"o200k_base": 1, "cl100k_base": 1},
+            "reason": "re-registered", "expires": "2099-12-31"}}}
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, second_state)
+
+    def test_g04_reverting_any_s01_skill_to_old_state_is_rejected(self):
+        encoders, meta = budget.load_encoders()
+        for index, path in enumerate(S01_DESCRIPTIONS):
+            with self.subTest(path=path):
+                repo = self.state_repo(f"rollback-{index}", {path: "old"})
+                result = self.run_check(repo)
+                self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+                self.assertIn(path, result.stderr.decode("utf-8"))
+                report = json.loads(result.stdout.decode("utf-8"))
+                self.assertFalse(report["evaluation"]["check_passed"])
+                with self.assertRaises(AssertionError):
+                    assert_single_state_baseline(self, report, self.baseline)
+                with self.assertRaises(AssertionError):
+                    assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
+
+    def test_g04_full_rollback_to_703_state_is_rejected(self):
+        repo = self.state_repo("rollback-all", dict.fromkeys(S01_DESCRIPTIONS, "old"))
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(report["resident_description_total"], S01_OLD_RESIDENT)
+        self.assertEqual(report["evaluation"]["primary"]["value"], 703)
+        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
+                         [S01_OLD_UNREFERENCED])
+        self.assertFalse(report["evaluation"]["check_passed"])
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, self.baseline)
+
+    def test_g04_missing_custom_skill_creator_link_is_rejected(self):
+        encoders, meta = budget.load_encoders()
+        repo = self.state_repo("unlinked", dict.fromkeys(S01_DESCRIPTIONS, "target"), link_fix=False)
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1, result.stderr.decode("utf-8", "replace"))
+        report = json.loads(result.stdout.decode("utf-8"))
+        self.assertEqual(report["resident_description_total"], S01_RESIDENT)
+        self.assertEqual(report["totals"]["references_files"], S01_REFERENCES_FILES)
+        self.assertEqual([(item["skill"], item["path"]) for item in report["unreferenced_references"]],
+                         [S01_OLD_UNREFERENCED])
+        self.assertFalse(report["evaluation"]["check_passed"])
+        self.assertIn(S01_LINK_FIX[0], result.stderr.decode("utf-8"))
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, report, self.baseline)
+        with self.assertRaises(AssertionError):
+            assert_single_state_baseline(self, budget.build_report(repo, encoders, meta), self.baseline)
+
+    def test_g04_pinned_state_tamper_and_broken_link_are_rejected(self):
+        repo = self.state_repo("target", dict.fromkeys(S01_DESCRIPTIONS, "target"))
+        landed = self.run_check(repo)
+        self.assertEqual(landed.returncode, 0, landed.stderr.decode("utf-8", "replace"))
+        report = json.loads(landed.stdout.decode("utf-8"))
+        assert_single_state_baseline(self, report, self.baseline)
+
+        # Equal-token tampering: same description tokens, different documents.
+        encoders, _meta = budget.load_encoders()
+        tampered_path = "skills/engineering/bug-diagnostician"
+        skill_file = repo / tampered_path / "SKILL.md"
+        text = skill_file.read_text(encoding="utf-8")
+        description, _meta2, _raw = budget.parse_skill_metadata(skill_file, text, "bug-diagnostician")
+        variant = self.equal_token_variant(description, encoders)
+        skill_file.write_text(self.rewrite_description(text, description, variant), encoding="utf-8")
+        tampered = self.run_check(repo)
+        self.assertEqual(tampered.returncode, 1)
+        self.assertIn(tampered_path, tampered.stderr.decode("utf-8"))
+        skill_file.write_text(text, encoding="utf-8")
+
+        # Third state: extra body line.
+        third = repo / "skills/writing/workplace-writer/SKILL.md"
+        third_text = third.read_text(encoding="utf-8")
+        third.write_text(third_text + "\n", encoding="utf-8")
+        result = self.run_check(repo)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("skills/writing/workplace-writer", result.stderr.decode("utf-8"))
+        third.write_text(third_text, encoding="utf-8")
+
+        # Broken link inside a pinned skill.
+        linked = repo / "skills/engineering/design-reviewer/SKILL.md"
+        linked_text = linked.read_text(encoding="utf-8")
+        self.assertIn("references/design-version.md", linked_text)
+        linked.write_text(linked_text.replace("references/design-version.md", "references/absent.md", 1),
+                          encoding="utf-8")
+        broken = self.run_check(repo)
+        self.assertEqual(broken.returncode, 1)
+        self.assertIn("skills/engineering/design-reviewer", broken.stderr.decode("utf-8"))
+        linked.write_text(linked_text, encoding="utf-8")
+
+        restored = self.run_check(repo)
+        self.assertEqual(restored.returncode, 0, restored.stderr.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

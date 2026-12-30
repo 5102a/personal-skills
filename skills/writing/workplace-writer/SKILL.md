@@ -1,6 +1,6 @@
 ---
 name: workplace-writer
-description: 起草或改写工作消息、进展、评审意见。不发出，排除私人创作。
+description: 起草或改写工作消息、进展、评审意见；非私人创作。
 ---
 
 # 工作沟通写作
