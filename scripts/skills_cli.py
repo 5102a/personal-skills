@@ -107,12 +107,27 @@ def is_pmo_skill(name):
 
 def is_pmo_source_path(path):
     """A source location (catalog entry, marker or link target) in the PMO group or a reserved name."""
-    parts = [p for p in str(path).replace("\\", "/").lower().split("/") if p not in ("", ".")]
-    if parts and parts[-1] in PMO_SKILL_NAMES:
-        return True
-    if "skills" in parts:
-        return PMO_GROUPS[0] in parts[parts.index("skills") + 1:]
-    return bool(parts) and parts[0] == PMO_GROUPS[0]
+    raw_parts = [
+        p for p in str(path).replace("\\", "/").lower().split("/") if p not in ("", ".")
+    ]
+    folded_parts = []
+    for part in raw_parts:
+        if part == "..":
+            if folded_parts:
+                folded_parts.pop()
+        else:
+            folded_parts.append(part)
+    # Both the raw segments and the ".."-folded segments count: a trailing
+    # "/sub/.." must not hide the reserved name or skills/pmo group it lands in.
+    for parts in (raw_parts, folded_parts):
+        if parts and parts[-1] in PMO_SKILL_NAMES:
+            return True
+        if "skills" in parts:
+            if PMO_GROUPS[0] in parts[parts.index("skills") + 1:]:
+                return True
+        elif parts and parts[0] == PMO_GROUPS[0]:
+            return True
+    return False
 
 
 def is_pmo_source(name, source):
@@ -133,8 +148,13 @@ def entry_is_pmo(path):
         if is_link(path):
             return is_pmo_source_path(read_link_target(path))
         marker = path / MARKER_NAME
-        if marker.is_file() and not is_link(marker):
+        if is_link(marker):
+            # A symlinked managed-copy marker cannot be trusted to name its source.
+            return True
+        if marker.is_file():
             return is_pmo_source_path(marker.read_text(encoding="utf-8").strip())
+        if marker.exists():
+            return True
     except (OSError, UnicodeError):
         # An unreadable link target or managed-copy marker cannot be verified as
         # foreign to PMO: fail closed so it stays protected from removal.
@@ -508,7 +528,7 @@ def load_source_catalog(source_root):
             continue
         rel_candidate = candidate.relative_to(source_root).as_posix()
         if is_pmo_source(candidate.name, rel_candidate):
-            pmo_names.add(candidate.name)
+            pmo_names.add(candidate.name.lower())
     for skill_file in sorted(skills_root.glob("*/*/SKILL.md")):
         skill_dir = skill_file.parent
         name = skill_dir.name
@@ -533,7 +553,7 @@ def load_source_catalog(source_root):
         except (OSError, UnicodeError, ValueError) as exc:
             problems.append(f"{name}: {exc}")
             continue
-        entry_pmo = is_pmo_source(name, skill_dir.relative_to(source_root).as_posix()) or name in pmo_names
+        entry_pmo = is_pmo_source(name, skill_dir.relative_to(source_root).as_posix()) or name.lower() in pmo_names
         if name in entries and (entries[name].get("pmo") or entry_pmo):
             # A same-named directory in another category must never strip the
             # PMO restriction from a reserved name or a skills/pmo/ entry.

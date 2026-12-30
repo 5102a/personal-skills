@@ -25,10 +25,10 @@ bash scripts/install.sh --dry-run --targets agents,codex --category writing --le
 ### `install.sh`
 
 - **保留选择子在参数阶段拒绝。** 技能名或 `--category` 的任一项，经大小写折叠、反斜杠转斜杠、`.` 与 `..` 规范化后，若含 `pmo` 段或以 `project-portfolio-coordinator` 结尾（例如 `PMO`、`skills/pmo/x`、`writing/../pmo/x`、`Engineering/Project-Portfolio-Coordinator`、`--category writing,pmo`），整次请求立即以退出码 `1` 失败并输出 `[pmo] Refused selector`，不依赖检出内容，`--dry-run`、`--strict`、`--targets` 与否都一样。混入的其他技能不会写入。
-- **技能名段级拦截。** 无论检出内 `skills/pmo/<name>/SKILL.md` 是否损坏，`skills/pmo/` 下任一目录名与保留名 `project-portfolio-coordinator` 都会进入保留集合：点名、路径写法或批量遇到其他分类下的同名目录（如 `skills/writing/risk-board`）时，点名以退出码 `1` 失败，`--all`/`--category` 以 `[pmo] Excluded from bulk selection` 跳过，不允许字典序遮蔽绕过隔离。
+- **技能名段级拦截。** 无论检出内 `skills/pmo/<name>/SKILL.md` 是否损坏，`skills/pmo/` 下任一目录名（含断裂软链）与保留名 `project-portfolio-coordinator` 都会进入保留集合，收集与点名、路径、`--category` 比对全程不区分大小写（如 `skills/pmo/Risk-Board` 使 `skills/writing/risk-board`、`skills/aaa/risk-board` 同样受限）：点名、路径写法或批量遇到其他分类下的同名目录时，点名以退出码 `1` 失败，`--all`/`--category` 以 `[pmo] Excluded from bulk selection` 跳过，不允许字典序遮蔽绕过隔离。
 - **批量选择自动排除。** `--all`、`--category` 和默认预演只处理非 PMO 的真实目录技能，并在 stderr 用 `[pmo] Excluded from bulk selection` 列出被排除的条目。`--list` 会列出真实的 PMO 目录，只用于核对；批量卸载同样排除，已有的 PMO 条目保持原样。
 - **软链目录不是来源。** 分类目录或技能目录本身是软链，或其物理路径不在本检出的 `skills/` 下时，该条目不会进入 `--list`、批量选择或点名安装，stderr 输出 `[source] Excluded symlinked or external skill directory`；点名这类别名按未知技能处理（`--target` 下退出码 `1`）。
-- **客户端目录不得逃出 HOME。** 无论目标目录的叶子是否存在，从 `$HOME` 向下到目标目录的每一级已存在及其祖先目录（含软链）的物理路径都必须位于 HOME 的物理路径之内（`pwd -P` 核验），否则整次请求以退出码 `1` 失败（`Refusing a client directory outside HOME`），不创建任何文件；`$HOME/.claude -> outside` 且 `outside/skills -> $HOME/real_skills` 的回跳写法同样拒绝，断裂父目录软链给出明确错误而非 `cd` 原始报错。
+- **客户端目录不得逃出 HOME。** 无论目标目录的叶子是否存在，从 `$HOME` 向下到目标目录的每一级已存在及其祖先目录（含软链）的物理路径都必须位于 HOME 的物理路径之内（`pwd -P` 核验），否则整次请求以退出码 `1` 失败（`Refusing a client directory outside HOME`），不创建任何文件；检查止于词法 `$HOME`，不越过 HOME 检查其父目录，因此软链 `$HOME` 或字面 `/tmp/...` 下的合法安装仍可执行；`$HOME/.claude -> outside` 且 `outside/skills -> $HOME/real_skills` 的回跳写法同样拒绝，断裂父目录软链给出明确错误而非 `cd` 原始报错。`--dry-run` 同样执行路径边界检查，逃逸或回跳时返回 `1`。
 - **`skills/` 根目录不得为软链。** 检出的 `skills/` 自身是软链或物理路径不在本检出内时，安装器在参数与选择校验之后立即以退出码 `1` 失败（`[source] Refusing a symlinked skills directory`），`--list`、批量预演和安装都不输出、不写入任何技能。
 
 ### `scripts/skills_cli.py`
@@ -50,7 +50,8 @@ bash scripts/install.sh --dry-run --targets agents,codex --category writing --le
 ### 来源比对与拒绝时的写入
 
 - 软链目标按操作系统语义解析（先经过软链再处理 `..`），再与期望来源的物理路径比较；例如 `hop/../skills/x` 在 `hop` 是软链时不会被词法折叠成仓内路径。macOS 上 `/var` 与 `/private/var` 视为同一路径，合法受管软链仍为 `symlink_current`。
-- 来源标记与软链目标按路径段判定，忽略空段和尾斜杠：指向 `skills/pmo/` 或 `skills/writing/project-portfolio-coordinator/`（带尾斜杠）的标记与链接，即使设备侧目录被重命名，仍按 PMO 条目拒绝，不会被 `--revoke-role` 或受管清理删除。
+- 来源标记与软链目标按路径段判定，忽略空段和尾斜杠，同时检查原始分段与 `..` 栈折叠后的分段：指向 `skills/pmo/` 或 `skills/writing/project-portfolio-coordinator/`（含尾斜杠、`/sub/..`、`/./sub/..` 等写法）的标记与链接，即使设备侧目录被重命名，仍按 PMO 条目拒绝，不会被 `--revoke-role` 或受管清理删除。
+- 受管副本的 `.personal-skills-install-source` 标记本身是软链或不可读时 fail-closed 按 PMO 条目处理，不尝试沿软链解析来源。
 - 同名真实技能目录跨分类重复时（如 `skills/writing/risk-board` 与 `skills/pmo/risk-board`），目录来源标记具有粘性：任一命中 PMO 即整名按 PMO 技能处理，普通分类的同名目录不能解除隔离。
 - 指向其他来源的软链或受管副本记为 `foreign_source`，悬空软链记为 `broken_link`：`connect` 与 `sync` 以冲突（退出码 `1`）保留原条目，不覆盖该目标条目；`load` 将悬空软链视为无效条目（退出码 `1`）。
 - `foreign_source`/`broken_link` 冲突时的落盘：`connect --apply` 与 `sync --apply` 仍会写入 `state.json`，其中 `assignments.targets` 记录本次请求的目标范围与技能，`installed` 不新增该目标条目（保留已有记录），`operations` 追加或更新一条 `status: failed`（无其他成功变更时）或 `partial` 的操作记录并列出 `conflicts`、`changed` 与 `next`；目标设备上的冲突条目本身逐字节保持不变，不创建新条目或暂存目录。`--dry-run`/预览不写 `state.json`。

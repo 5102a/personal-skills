@@ -793,6 +793,72 @@ run_pmo_isolation_suite() (
   err="$(<"$fixture/verr.txt")"
   [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded from bulk selection"* && ! -e "$shadow_home/.agents/skills/risk-board" ]] \
     || fail "--all installed shadowed PMO name: rc=$rc err=$err out=$out"
+
+  # D-R4-1: a symlinked HOME and a literal /tmp HOME are both legal as long
+  # as the client directory resolves inside HOME's physical path.
+  local sym_real="$fixture/symlink-home-real" sym_link="$fixture/symlink-home-link"
+  mkdir -p "$sym_real"
+  ln -s "$sym_real" "$sym_link"
+  rc=0
+  out="$(HOME="$sym_link" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && -f "$sym_real/.claude/skills/workplace-writer/$marker" ]] \
+    || fail "symlinked HOME refused with .claude absent: rc=$rc err=$err"
+  local sym_real2="$fixture/symlink-home-real2" sym_link2="$fixture/symlink-home-link2"
+  mkdir -p "$sym_real2/.claude"
+  ln -s "$sym_real2" "$sym_link2"
+  rc=0
+  out="$(HOME="$sym_link2" TMPDIR="$fixture/tmp" bash "$install" --target claude workplace-writer --mode copy 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 0 && -f "$sym_real2/.claude/skills/workplace-writer/$marker" ]] \
+    || fail "symlinked HOME refused with .claude present: rc=$rc err=$err"
+  local lit_home lit_rc=0
+  lit_home="$(mktemp -d /tmp/g02-pmo-home.XXXXXXXX)"
+  out="$(HOME="$lit_home" TMPDIR="$fixture/tmp" bash "$install" --target agents workplace-writer --mode copy 2>"$fixture/verr.txt")" || lit_rc=$?
+  err="$(<"$fixture/verr.txt")"
+  rm -rf -- "$lit_home"
+  [[ "$lit_rc" -eq 0 ]] || fail "literal /tmp HOME refused: rc=$lit_rc err=$err"
+
+  # D-R4-4: --dry-run also validates the HOME boundary and refuses an escape.
+  rc=0
+  out="$(HOME="$bounce_home" TMPDIR="$fixture/tmp" bash "$install" --dry-run --target claude workplace-writer 2>"$fixture/verr.txt")" || rc=$?
+  err="$(<"$fixture/verr.txt")"
+  [[ "$rc" -eq 1 && "$err" == *"outside HOME"* ]] \
+    || fail "dry-run skipped HOME boundary check: rc=$rc err=$err"
+
+  # D-R4-3/D-R4-4: PMO name collection is case-insensitive and includes a
+  # broken symlink under skills/pmo/, so lower-case decoys stay excluded.
+  local case_repo="$test_home/pmo-case"
+  mkdir -p "$case_repo/scripts" "$case_repo/skills/pmo/Risk-Board" \
+    "$case_repo/skills/writing/risk-board" "$case_repo/skills/aaa/risk-board" \
+    "$case_repo/skills/writing/ghost-skill"
+  cp -- "$repo/scripts/install.sh" "$case_repo/scripts/install.sh"
+  cp -- "$repo/scripts/skill-names.tsv" "$case_repo/scripts/skill-names.tsv"
+  printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/writing/risk-board/SKILL.md"
+  printf -- '---\nname: risk-board\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/aaa/risk-board/SKILL.md"
+  printf -- '---\nname: ghost-skill\ndescription: decoy\n---\n# decoy\n' \
+    > "$case_repo/skills/writing/ghost-skill/SKILL.md"
+  ln -s "$case_repo/skills/does-not-exist" "$case_repo/skills/pmo/ghost-skill"
+  local case_home="$fixture/case-home"
+  mkdir -p "$case_home"
+  for selector in risk-board Risk-Board ghost-skill; do
+    rc=0
+    out="$(HOME="$case_home" bash "$case_repo/scripts/install.sh" --target agents "$selector" --mode copy 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 1 && "$err" == *"[pmo]"* && ! -e "$case_home/.agents/skills/$selector" ]] \
+      || fail "case-insensitive PMO selector installed: [$selector] rc=$rc err=$err"
+  done
+  for category in aaa writing; do
+    rc=0
+    out="$(HOME="$case_home" bash "$case_repo/scripts/install.sh" --target agents --category "$category" --legacy-global --mode copy 2>"$fixture/verr.txt")" || rc=$?
+    err="$(<"$fixture/verr.txt")"
+    [[ "$rc" -eq 0 && "$err" == *"[pmo] Excluded from bulk selection"* ]] \
+      || fail "case-insensitive bulk exclusion failed: [$category] rc=$rc err=$err"
+    [[ ! -e "$case_home/.agents/skills/risk-board" && ! -e "$case_home/.agents/skills/ghost-skill" ]] \
+      || fail "case-insensitive bulk installed PMO decoy: [$category]"
+  done
 )
 
 # Leftover staging directories of any transaction state.

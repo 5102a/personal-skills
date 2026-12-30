@@ -61,8 +61,14 @@ MARKER_NAME=".personal-skills-install-source"
 PMO_GROUPS=" pmo "
 PMO_SKILL_NAMES=" project-portfolio-coordinator "
 PMO_SKILL_NAME="project-portfolio-coordinator"
+lower() {
+  printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'
+}
 is_pmo_skill() {
-  [[ "$PMO_SKILL_NAMES" == *" ${1#*/} "* || "$PMO_GROUPS" == *" ${1%%/*} "* ]]
+  local name cat
+  name="$(lower "${1##*/}")"
+  cat="$(lower "${1%%/*}")"
+  [[ "$PMO_SKILL_NAMES" == *" $name "* || "$PMO_GROUPS" == *" $cat "* ]]
 }
 LIST_ONLY=0
 DRY_RUN=0
@@ -246,12 +252,13 @@ for cat_dir in "$SKILLS_DIR"/*/; do
   cat_name="${cat_dir%/}"
   cat_name="${cat_name##*/}"
   cat_physical="$(cd -P -- "$cat_dir" 2>/dev/null && pwd -P)" || continue
-  for sub_dir in "$cat_dir"*/; do
-    [[ -d "$sub_dir" ]] || continue
-    sub_name="${sub_dir%/}"
-    sub_name="${sub_name##*/}"
-    if [[ "$PMO_GROUPS" == *" $cat_name "* || "$PMO_SKILL_NAMES" == *" $sub_name "* ]]; then
-      PMO_NAMES+="$sub_name "
+  cat_name_lc="$(lower "$cat_name")"
+  for sub_dir in "$cat_dir"*; do
+    [[ -d "$sub_dir" || -L "$sub_dir" ]] || continue
+    sub_name="${sub_dir##*/}"
+    sub_name_lc="$(lower "$sub_name")"
+    if [[ "$PMO_GROUPS" == *" $cat_name_lc "* || "$PMO_SKILL_NAMES" == *" $sub_name_lc "* ]]; then
+      PMO_NAMES+="$sub_name_lc "
     fi
   done
   for skill_dir in "$cat_dir"*/; do
@@ -287,7 +294,7 @@ done < "$REPO_ROOT/scripts/skill-names.tsv"
 MATCHED=()
 if [[ ${#SELECTED[@]} -gt 0 ]]; then
   for want in "${SELECTED[@]}"; do
-    if [[ "$PMO_NAMES" == *" ${want#*/} "* ]]; then
+    if [[ "$PMO_NAMES" == *" $(lower "${want##*/}") "* ]]; then
       echo "[pmo] $want is a PMO-only skill: this installer refuses to install or remove it; see docs/install.md." >&2
       exit 1
     fi
@@ -325,9 +332,9 @@ elif [[ -n "$CATEGORIES" ]]; then
     [[ -d "$SKILLS_DIR/$want_cat" ]] || die "Unknown category: $want_cat (see --list)"
   done
   for item in "${ALL_PATHS[@]}"; do
-    cname="${item%%/*}"
+    cname="$(lower "${item%%/*}")"
     for want_cat in "${CAT_LIST[@]}"; do
-      if [[ "$cname" == "$want_cat" ]]; then
+      if [[ "$cname" == "$(lower "$want_cat")" ]]; then
         MATCHED+=("$item")
         break
       fi
@@ -344,7 +351,7 @@ PMO_EXCLUDED=()
 FILTERED=()
 if [[ ${#MATCHED[@]} -gt 0 ]]; then
   for item in "${MATCHED[@]}"; do
-    if is_pmo_skill "$item" || [[ "$PMO_NAMES" == *" ${item#*/} "* ]]; then
+    if is_pmo_skill "$item" || [[ "$PMO_NAMES" == *" $(lower "${item##*/}") "* ]]; then
       PMO_EXCLUDED+=("$item")
     else
       FILTERED+=("$item")
@@ -437,7 +444,7 @@ check_write_paths() (
         [[ "$physical" == "$home_physical" || "$physical" == "$home_physical"/* ]] \
           || die "Refusing a client directory outside HOME: $root -> $physical"
       fi
-      [[ ( "$level" == "$HOME" && "$HOME" == "$home_physical" ) || "$level" == "$home_physical" || "$level" == "/" ]] && break
+      [[ "${level%/}" == "${HOME%/}" || "$level" == "$home_physical" || "$level" == "/" ]] && break
       local parent="${level%/*}"
       [[ -n "$parent" ]] || parent="/"
       [[ "$parent" == "$level" ]] && break
@@ -463,9 +470,7 @@ check_write_paths() (
   fi
 )
 
-if [[ "$DRY_RUN" -eq 0 ]]; then
-  check_write_paths
-fi
+check_write_paths
 
 # Git Bash's default ln can copy the source when it cannot create a symlink.
 if [[ ( "$OSTYPE" == cygwin || "$OSTYPE" == msys* ) && " ${MSYS-} " != *" winsymlinks:sys "* ]]; then

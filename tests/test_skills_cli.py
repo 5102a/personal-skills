@@ -1891,6 +1891,95 @@ class SkillsCliTest(unittest.TestCase):
         self.assertEqual(snapshot(dev), before)
         self.assertTrue(entry.is_dir())
 
+    def test_pmo_source_path_checks_raw_and_dotdot_folded_segments(self):
+        ppc = self.source / "skills/engineering/project-portfolio-coordinator"
+        for suffix in ("/sub/..", "/./sub/..", "/a/b/../..", "\\sub\\.."):
+            with self.subTest(suffix=suffix):
+                self.assertTrue(skills_cli.is_pmo_source_path(str(ppc) + suffix))
+        self.assertTrue(skills_cli.is_pmo_source_path("skills/pmo/x/sub/.."))
+        self.assertFalse(skills_cli.is_pmo_source_path("skills/writing/workplace-writer/sub/.."))
+        self.add_pmo_source()
+        dev = self.device("dev-pmo-dotdot", clients=("agents",))
+        ppc_dir = self.source / "skills/engineering/project-portfolio-coordinator"
+        entry = self.managed_copy(ppc_dir, dev / "clients/agents/skills/dotdot-copy")
+        (entry / MARKER).write_text(str(ppc_dir) + "/sub/..\n", encoding="utf-8")
+        self.assertTrue(skills_cli.entry_is_pmo(entry))
+        state_file = dev / ".skills-cli/state.json"
+        state_bytes = state_file.read_bytes() if state_file.exists() else None
+        before = snapshot(dev)
+        revoked = self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--revoke-role", "personal", "--apply", expect=1)
+        self.assertEqual(revoked["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+        self.assertTrue(entry.is_dir())
+        if state_bytes is None:
+            self.assertFalse(state_file.exists())
+        else:
+            self.assertEqual(state_file.read_bytes(), state_bytes)
+        # An unregistered device entry carrying a dotdot marker blocks connect/sync.
+        skills_cli.remove_entry(entry)
+        self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "workplace-writer", "--mode", "copy", "--apply", expect=0)
+        entry = self.managed_copy(ppc_dir, dev / "clients/agents/skills/dotdot-other")
+        (entry / MARKER).write_text(str(ppc_dir) + "/./sub/..\n", encoding="utf-8")
+        state_file = dev / ".skills-cli/state.json"
+        state_bytes = state_file.read_bytes()
+        before = snapshot(dev)
+        for command in (
+            ["connect", "--device", dev, "--source", self.source, "--client", "agents",
+             "--global", "workplace-writer", "--mode", "copy", "--apply"],
+            ["sync", "--device", dev, "--source", self.source, "--apply"],
+            ["sync", "--device", dev, "--source", self.source, "--offline"],
+        ):
+            with self.subTest(command=command[0]):
+                payload = self.cli_json(*command, expect=1)
+                self.assertEqual(payload["reason"], "pmo_restricted")
+                self.assertEqual(snapshot(dev), before)
+                self.assertEqual(state_file.read_bytes(), state_bytes)
+
+    def test_symlinked_marker_fails_closed_as_pmo(self):
+        self.add_skills("workplace-writer")
+        dev = self.device("dev-pmo-marker-link", clients=("agents",))
+        entry = self.managed_copy(
+            self.source / CATALOG["workplace-writer"]["source"],
+            dev / "clients/agents/skills/renamed-link-marker")
+        marker = entry / MARKER
+        marker.unlink()
+        outside = self.tmp / "marker-target"
+        outside.write_text(str(self.source / CATALOG["workplace-writer"]["source"]) + "\n", encoding="utf-8")
+        os.symlink(str(outside), str(marker))
+        self.assertTrue(skills_cli.entry_is_pmo(entry))
+        before = snapshot(dev)
+        revoked = self.cli_json(
+            "connect", "--device", dev, "--source", self.source,
+            "--revoke-role", "personal", "--apply", expect=1)
+        self.assertEqual(revoked["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+        self.assertTrue(entry.is_dir())
+
+    def test_case_insensitive_pmo_group_name_blocks_lowercase_decoy(self):
+        self.add_pmo_source()
+        upper = self.source / "skills/pmo/Risk-Board"
+        upper.mkdir(parents=True)
+        (upper / "SKILL.md").write_text(
+            "---\nname: Risk-Board\ndescription: pmo upper\n---\n\n# upper\n", encoding="utf-8")
+        for category in ("aaa", "writing"):
+            decoy = self.source / "skills" / category / "risk-board"
+            decoy.mkdir(parents=True)
+            (decoy / "SKILL.md").write_text(
+                "---\nname: risk-board\ndescription: decoy\n---\n\n# decoy\n", encoding="utf-8")
+        catalog, _ = skills_cli.load_source_catalog(self.source)
+        self.assertTrue(catalog["risk-board"]["pmo"])
+        dev = self.device("dev-pmo-case", clients=("agents",))
+        before = snapshot(dev)
+        payload = self.cli_json(
+            "connect", "--device", dev, "--source", self.source, "--client", "agents",
+            "--global", "risk-board", "--mode", "copy", "--apply", expect=2)
+        self.assertEqual(payload["reason"], "pmo_restricted")
+        self.assertEqual(snapshot(dev), before)
+
     def test_cli_stdio_is_utf8_without_utf8_environment(self):
         environments = {
             "cleared": child_env(),
