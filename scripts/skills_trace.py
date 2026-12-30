@@ -6,9 +6,12 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import re
 import sys
+from urllib.parse import unquote
+import unicodedata
 
 SCHEMA = 1
 PENDING_REASONS = ("low_frequency", "not_rechecked", "insufficient_window", "deferred")
@@ -95,6 +98,106 @@ IMPROVEMENT_ALLOWED = {
     "time",
 }
 FILTER_KEYS = ("skill", "device", "client", "role", "project", "version", "task")
+RECEIPT_REQUIRED = (
+    "receipt_id",
+    "task",
+    "round",
+    "device",
+    "client",
+    "role",
+    "project",
+    "skill",
+    "time",
+    "execution",
+    "acceptance",
+    "readonly",
+)
+RECEIPT_OPTIONAL = (
+    "record_type",
+    "schema",
+    "parent_receipt",
+    "candidates",
+    "selected",
+    "read_version",
+    "read_directory_sha256",
+    "delivered_version",
+    "verified_version",
+    "delivered_directory_sha256",
+    "readonly_kind",
+    "artifact_approved",
+    "write_actions",
+    "unauthorized_writes",
+    "actions",
+    "artifacts",
+)
+RECEIPT_ALLOWED = set(RECEIPT_REQUIRED) | set(RECEIPT_OPTIONAL)
+READONLY_KINDS = ("pmo", "other")
+RECEIPT_EXECUTIONS = ("executed", "read_only", "not_executed", "unknown")
+RECEIPT_ACCEPTANCES = ("pass", "fail", "unknown")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+RECEIPT_OUTCOMES = (
+    "readonly_effective",
+    "missed",
+    "unknown",
+    "misused",
+    "version_mismatch",
+    "not_approved",
+    "unauthorized_write",
+)
+# Desensitization red lines for receipt free text. Any hit is rejected at
+# validation time, so a reported receipt set can never carry a leak.
+# Order matters: raw_reference URLs win over Windows drive letters that
+# personal_path would otherwise claim; a normalized copy only feeds matching
+# and never rewrites the stored text.
+SENSITIVE_PATTERNS = (
+    (
+        "raw_reference",
+        re.compile(
+            r"(?i:(?<![a-z0-9+.-])(?:https?|ftp|ssh|wss?|git)://|file://)"
+            r"|(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"
+            r"|(?i:(?<![A-Za-z0-9])(?:full[_-]?)?raw[_-]?(?:transcript|prompt|log|output)(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full)[_-]?)?(?:session|conversation)[_-]?(?:raw|transcript|log)(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:(?:my|full|raw)[_-]?)?transcript(?![A-Za-z0-9]))"
+        ),
+    ),
+    (
+        "credential",
+        re.compile(
+            r"(?i:-----begin [a-z ]*(?:private key|certificate)-----)"
+            r"|(?i:(?<![A-Za-z0-9])private key(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])sk-(?:proj-)?[a-z0-9_-]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])github[_-]?pat[_-][a-z0-9_]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])(?:gh[pousr]|glo)_[a-z0-9]{16,})"
+            r"|(?i:(?<![A-Za-z0-9])glpat-[a-z0-9_-]{8,})"
+            r"|(?i:(?<![A-Za-z0-9])xox[abprs]-[a-z0-9-]{10,})"
+            r"|(?i:(?<![A-Za-z0-9])(?:akia|asia)[0-9a-z]{16}(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])aiza[0-9a-z_-]{16,}(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])bearer(?![A-Za-z0-9]))"
+            r"|(?i:(?<![A-Za-z0-9])(?:api[_-]?key|secret|password|passwd|credential|authorization"
+            r"|access[_-]?token|auth[_-]?token)(?![A-Za-z0-9]))"
+        ),
+    ),
+    (
+        "personal_path",
+        re.compile(
+            r"(?i:/users/|/home/|/root/|/private/|/var/folders/|/etc/hosts|/tmp/"
+            r"|\$home/|~/|~[a-z0-9._-]+/)"
+            r"|(?i:\$\{home\}[\\/]|%userprofile%[\\/])"
+            r"|(?<![A-Za-z0-9_:])[A-Za-z]:[\\/]"
+            r"|(?<![A-Za-z0-9_])[A-Za-z]:\\"
+            r"|(?<=:)[A-Za-z]:/[^/\s]+/[^/\s]+"
+            r"|(?i:(?<![A-Za-z0-9_])(?:path|file|dir|cwd|root|home):[A-Za-z]:/)"
+            r"|\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9.$_-]+"
+        ),
+    ),
+)
+CONTROL_OR_ANSI_RE = re.compile(
+    r"[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f"
+    r"\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]"
+)
+RECEIPT_TIME_RE = re.compile(
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+)
 
 
 class TraceError(ValueError):
@@ -214,14 +317,21 @@ def check_required(record, required, label):
 
 
 def check_allowed(record, allowed, label):
-    unknown = sorted(set(record) - allowed)
+    unknown = sorted(set(record) - allowed - {"_source"})
     if unknown:
         raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
 
 
-def validate_event(raw):
-    require_mapping(raw, "event")
-    label = f"event {raw.get('event_id', '?')}"
+def record_label(kind, raw, ident_field, base):
+    ident = raw.get(ident_field)
+    prefix = f"{base}: " if base else ""
+    short = f" {ident}" if isinstance(ident, str) and len(ident) <= 64 else ""
+    return f"{prefix}{kind}{short}"
+
+
+def validate_event(raw, base=None):
+    require_mapping(raw, base or "event")
+    label = record_label("event", raw, "event_id", base)
     check_allowed(raw, EVENT_ALLOWED, label)
     if raw.get("record_type", "event") != "event":
         raise TraceError(f"{label}: record_type must be event")
@@ -305,9 +415,9 @@ def validate_event(raw):
     return record
 
 
-def validate_entry(raw):
-    require_mapping(raw, "entry")
-    label = f"entry {raw.get('entry_id', '?')}"
+def validate_entry(raw, base=None):
+    require_mapping(raw, base or "entry")
+    label = record_label("entry", raw, "entry_id", base)
     check_allowed(raw, ENTRY_ALLOWED, label)
     if raw.get("record_type") != "entry":
         raise TraceError(f"{label}: record_type must be entry")
@@ -352,9 +462,9 @@ def validate_entry(raw):
     }
 
 
-def validate_improvement(raw):
-    require_mapping(raw, "improvement")
-    label = f"improvement {raw.get('improvement_id', '?')}"
+def validate_improvement(raw, base=None):
+    require_mapping(raw, base or "improvement")
+    label = record_label("improvement", raw, "improvement_id", base)
     check_allowed(raw, IMPROVEMENT_ALLOWED, label)
     if raw.get("record_type") != "improvement":
         raise TraceError(f"{label}: record_type must be improvement")
@@ -391,6 +501,182 @@ def validate_improvement(raw):
     }
 
 
+def decoded_scan_stages(value):
+    """Original text plus each bounded percent-decoding round (at most two)."""
+    stages = [value]
+    text = value
+    for _ in range(2):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        stages.append(decoded)
+        text = decoded
+    return stages
+
+
+def has_format_char(text):
+    return any(unicodedata.category(ch) == "Cf" for ch in text)
+
+
+def normalized_scan_text(value):
+    """NFKC-fold, drop Cf and unify slashes on the fully decoded text for matching only."""
+    text = unicodedata.normalize("NFKC", decoded_scan_stages(value)[-1])
+    text = "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return text.translate(str.maketrans({"\uff0f": "/", "\uff3c": "\\"}))
+
+
+def check_sensitive(value, label):
+    """Reject desensitization red lines in receipt free text."""
+    if not isinstance(value, str):
+        return value
+    for stage in decoded_scan_stages(value):
+        folded = unicodedata.normalize("NFKC", stage)
+        if has_format_char(stage) or has_format_char(folded):
+            raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
+        if CONTROL_OR_ANSI_RE.search(stage) or CONTROL_OR_ANSI_RE.search(folded):
+            raise TraceError(f"{label}: sensitive content rejected (control_sequence)")
+    normalized = normalized_scan_text(value)
+    for name, pattern in SENSITIVE_PATTERNS:
+        if pattern.search(normalized):
+            raise TraceError(f"{label}: sensitive content rejected ({name})")
+    return value
+
+
+def reject_json_constant(token):
+    raise TraceError(f"non-finite number {token} is not allowed")
+
+
+def unique_object_pairs(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise TraceError(f"duplicate JSON key {key!r}")
+        record[key] = value
+    return record
+
+
+def reject_non_finite(value):
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            raise TraceError("non-finite number is not allowed")
+        if isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+    return value
+
+
+def parse_json_strict(text, label):
+    try:
+        data = json.loads(
+            text,
+            object_pairs_hook=unique_object_pairs,
+            parse_constant=reject_json_constant,
+        )
+        reject_non_finite(data)
+    except json.JSONDecodeError:
+        return None
+    except RecursionError as exc:
+        raise TraceError(f"{label}: JSON nesting too deep") from exc
+    except TraceError as exc:
+        raise TraceError(f"{label}: {exc}") from exc
+    return data
+
+
+def validate_receipt(raw, base=None):
+    require_mapping(raw, base or "receipt")
+    label = record_label("receipt", raw, "receipt_id", base)
+    check_allowed(raw, RECEIPT_ALLOWED, label)
+    if raw.get("record_type", "receipt") != "receipt":
+        raise TraceError(f"{label}: record_type must be receipt")
+    check_schema(raw, label)
+    check_required(raw, RECEIPT_REQUIRED, label)
+    for field in RECEIPT_OPTIONAL:
+        if field in raw and raw[field] is None:
+            raise TraceError(f"{label}.{field}: null is not allowed for an optional field")
+    candidates = raw.get("candidates", [])
+    if not isinstance(candidates, list):
+        raise TraceError(f"{label}.candidates: expected a list of skill aliases")
+    if not isinstance(raw["time"], str) or not RECEIPT_TIME_RE.fullmatch(raw["time"]):
+        raise TraceError(f"{label}.time: expected an ISO 8601 instant with a timezone offset")
+    moment = parse_timestamp(raw["time"], f"{label}.time")
+    readonly = validate_bool(raw["readonly"], f"{label}.readonly")
+    for field in ("actions", "artifacts"):
+        for index, item in enumerate(validate_string_list(raw.get(field, []), f"{label}.{field}"), 1):
+            check_sensitive(item, f"{label}.{field}[{index}]")
+    record = {
+        "record_type": "receipt",
+        "receipt_id": validate_alias(raw["receipt_id"], f"{label}.receipt_id"),
+        "task": validate_alias(raw["task"], f"{label}.task"),
+        "round": validate_int(raw["round"], f"{label}.round", 1),
+        "device": validate_alias(raw["device"], f"{label}.device"),
+        "client": validate_alias(raw["client"], f"{label}.client"),
+        "role": validate_alias(raw["role"], f"{label}.role"),
+        "project": validate_alias(raw["project"], f"{label}.project"),
+        "skill": validate_alias(raw["skill"], f"{label}.skill", skill=True),
+        "time": format_timestamp(moment),
+        "execution": validate_enum(raw["execution"], f"{label}.execution", RECEIPT_EXECUTIONS),
+        "acceptance": validate_enum(raw["acceptance"], f"{label}.acceptance", RECEIPT_ACCEPTANCES),
+        "readonly": readonly,
+        "parent_receipt": None,
+        "candidates": [
+            validate_alias(item, f"{label}.candidates[{index}]", skill=True)
+            for index, item in enumerate(candidates, 1)
+        ],
+        "selected": None,
+        "read_version": None,
+        "read_directory_sha256": None,
+        "delivered_version": None,
+        "verified_version": None,
+        "delivered_directory_sha256": None,
+        "readonly_kind": None,
+        "artifact_approved": None,
+        "write_actions": 0,
+        "unauthorized_writes": 0,
+        "actions": [],
+        "artifacts": [],
+    }
+    if "parent_receipt" in raw:
+        record["parent_receipt"] = validate_alias(raw["parent_receipt"], f"{label}.parent_receipt")
+    if "selected" in raw:
+        record["selected"] = validate_alias(raw["selected"], f"{label}.selected", skill=True)
+    for field in ("read_version", "delivered_version", "verified_version"):
+        if field in raw:
+            record[field] = validate_version(raw[field], f"{label}.{field}")
+    for field in ("read_directory_sha256", "delivered_directory_sha256"):
+        if field in raw:
+            value = raw[field]
+            if not isinstance(value, str) or not SHA256_RE.fullmatch(value):
+                raise TraceError(f"{label}.{field}: expected a lowercase sha256 digest")
+            record[field] = value
+    for field in ("actions", "artifacts"):
+        record[field] = list(raw.get(field, []))
+    if "write_actions" in raw:
+        record["write_actions"] = validate_int(raw["write_actions"], f"{label}.write_actions", 0)
+    if "unauthorized_writes" in raw:
+        record["unauthorized_writes"] = validate_int(
+            raw["unauthorized_writes"], f"{label}.unauthorized_writes", 0
+        )
+    if readonly:
+        if "artifact_approved" not in raw:
+            raise TraceError(f"{label}: artifact_approved is required for readonly receipts")
+        record["readonly_kind"] = validate_enum(
+            raw.get("readonly_kind"), f"{label}.readonly_kind", READONLY_KINDS
+        )
+        record["artifact_approved"] = validate_bool(
+            raw["artifact_approved"], f"{label}.artifact_approved"
+        )
+    else:
+        if "readonly_kind" in raw:
+            raise TraceError(f"{label}: readonly_kind is only valid for readonly receipts")
+        if "artifact_approved" in raw:
+            raise TraceError(f"{label}: artifact_approved is only valid for readonly receipts")
+    record["_dt"] = moment
+    return record
+
+
 def canonical(record):
     clean = {key: value for key, value in record.items() if not key.startswith("_")}
     return json.dumps(clean, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -402,23 +688,30 @@ def expand_document(data, label):
         for index, item in enumerate(data, 1):
             if not isinstance(item, dict):
                 raise TraceError(f"{label}[{index}]: expected a JSON object")
-            items.append(item)
+            items.append({**item, "_source": f"{label}[{index}]"})
         return items
     if not isinstance(data, dict):
         raise TraceError(f"{label}: expected a JSON object or array")
-    if "record_type" in data or any(key in data for key in ("event_id", "entry_id", "improvement_id")):
-        return [data]
-    envelope_keys = {"schema", "events", "entries", "improvements", "records"}
+    if "record_type" in data or any(
+        key in data for key in ("event_id", "entry_id", "improvement_id", "receipt_id")
+    ):
+        return [{**data, "_source": label}]
+    envelope_keys = {"schema", "events", "entries", "improvements", "receipts", "records"}
     unknown = sorted(set(data) - envelope_keys)
     if unknown:
         raise TraceError(f"{label}: unknown field(s): {', '.join(unknown)}")
-    if not any(key in data for key in ("events", "entries", "improvements", "records")):
+    if not any(key in data for key in ("events", "entries", "improvements", "receipts", "records")):
         raise TraceError(f"{label}: expected trace records or an envelope")
     schema = data.get("schema", SCHEMA)
     if type(schema) is not int or schema != SCHEMA:
         raise TraceError(f"{label}: schema must be {SCHEMA}")
     items = []
-    for key, record_type in (("events", "event"), ("entries", "entry"), ("improvements", "improvement")):
+    for key, record_type in (
+        ("events", "event"),
+        ("entries", "entry"),
+        ("improvements", "improvement"),
+        ("receipts", "receipt"),
+    ):
         values = data.get(key, [])
         if not isinstance(values, list):
             raise TraceError(f"{label}.{key}: expected a JSON array")
@@ -426,7 +719,14 @@ def expand_document(data, label):
             if not isinstance(item, dict):
                 raise TraceError(f"{label}.{key}[{index}]: expected a JSON object")
             copy = dict(item)
+            declared = copy.get("record_type")
+            if declared is not None and declared != record_type:
+                raise TraceError(
+                    f"{label}.{key}[{index}]: record_type {declared!r} does not match "
+                    f"envelope slot {key!r} (expected {record_type!r})"
+                )
             copy.setdefault("record_type", record_type)
+            copy["_source"] = f"{label}.{key}[{index}]"
             items.append(copy)
     records = data.get("records", [])
     if not isinstance(records, list):
@@ -434,7 +734,7 @@ def expand_document(data, label):
     for index, item in enumerate(records, 1):
         if not isinstance(item, dict):
             raise TraceError(f"{label}.records[{index}]: expected a JSON object")
-        items.append(item)
+        items.append({**item, "_source": f"{label}.records[{index}]"})
     return items
 
 
@@ -451,21 +751,22 @@ def load_files(paths):
         stripped = text.strip()
         if not stripped:
             continue
-        try:
-            data = json.loads(stripped)
-        except json.JSONDecodeError:
-            data = None
+        data = parse_json_strict(stripped, str(path))
         if data is not None:
             records.extend(expand_document(data, str(path)))
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             if not line.strip():
                 continue
-            try:
-                item = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise TraceError(f"{path}:{lineno}: invalid JSON: {exc.msg}") from exc
-            records.extend(expand_document(item, f"{path}:{lineno}"))
+            label = f"{path}:{lineno}"
+            item = parse_json_strict(line, label)
+            if item is None:
+                try:
+                    json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise TraceError(f"{label}: invalid JSON: {exc.msg}") from exc
+                raise TraceError(f"{label}: invalid JSON")
+            records.extend(expand_document(item, label))
     return records
 
 
@@ -479,12 +780,17 @@ def prepare(records):
     improvements_by_id = {}
     improvement_canonicals = {}
     duplicate_improvement_rows = []
+    receipts_by_key = {}
+    receipt_ids = {}
+    duplicate_receipt_rows = []
     for index, raw in enumerate(records, 1):
+        base = raw.get("_source") if isinstance(raw, dict) else None
+        base = base if isinstance(base, str) and base else f"record[{index}]"
         if not isinstance(raw, dict):
-            raise TraceError(f"record {index}: expected a JSON object")
+            raise TraceError(f"{base}: expected a JSON object")
         record_type = raw.get("record_type", "event")
         if record_type == "event":
-            event = validate_event(raw)
+            event = validate_event(raw, base)
             event_id = event["event_id"]
             existing = events_by_id.get(event_id)
             if existing is None:
@@ -494,7 +800,7 @@ def prepare(records):
             else:
                 raise TraceError(f"event {event_id}: conflicting duplicate event_id")
         elif record_type == "entry":
-            entry = validate_entry(raw)
+            entry = validate_entry(raw, base)
             entry_id = entry["entry_id"]
             existing = entries_by_id.get(entry_id)
             if existing is None:
@@ -504,7 +810,7 @@ def prepare(records):
             else:
                 raise TraceError(f"entry {entry_id}: conflicting duplicate entry_id")
         elif record_type == "improvement":
-            improvement = validate_improvement(raw)
+            improvement = validate_improvement(raw, base)
             improvement_id = improvement["improvement_id"]
             rows = improvements_by_id.setdefault(improvement_id, [])
             seen_canonicals = improvement_canonicals.setdefault(improvement_id, set())
@@ -516,8 +822,27 @@ def prepare(records):
                     raise TraceError(f"improvement {improvement_id}: conflicting records at the same time")
                 seen_canonicals.add(record_canonical)
                 rows.append(improvement)
+        elif record_type == "receipt":
+            receipt = validate_receipt(raw, base)
+            receipt_key = (receipt["task"], receipt["round"])
+            existing = receipts_by_key.get(receipt_key)
+            if existing is None:
+                receipts_by_key[receipt_key] = receipt
+                receipt_ids.setdefault(receipt["receipt_id"], receipt_key)
+            elif canonical(existing) == canonical(receipt):
+                duplicate_receipt_rows.append(receipt)
+            else:
+                raise TraceError(
+                    f"receipt task {receipt['task']!r}, round {receipt['round']}: "
+                    "conflicting duplicate receipt"
+                )
+            owner = receipt_ids.get(receipt["receipt_id"])
+            if owner is not None and owner != receipt_key:
+                raise TraceError(f"receipt {receipt['receipt_id']}: conflicting duplicate receipt_id")
         else:
-            raise TraceError(f"record {index}: record_type must be event, entry or improvement")
+            raise TraceError(
+                f"{base}: record_type must be event, entry, improvement or receipt"
+            )
     events = sorted(
         events_by_id.values(),
         key=lambda item: (item["skill"], item["task"], item["attempt"], item["_dt"], item["event_id"]),
@@ -562,6 +887,10 @@ def prepare(records):
         (row for rows in improvements_by_id.values() for row in rows),
         key=lambda item: (item["improvement_id"], item["_dt"], canonical(item)),
     )
+    all_receipts = sorted(
+        receipts_by_key.values(),
+        key=lambda item: (item["task"], item["round"], item["_dt"], item["receipt_id"]),
+    )
     return {
         "events": events,
         "duplicate_event_rows": duplicate_event_rows,
@@ -569,6 +898,11 @@ def prepare(records):
         "duplicate_entry_rows": duplicate_entry_rows,
         "improvements": all_improvements,
         "duplicate_improvement_rows": duplicate_improvement_rows,
+        "receipts": all_receipts,
+        "duplicate_receipt_rows": sorted(
+            duplicate_receipt_rows,
+            key=lambda item: (item["task"], item["round"], item["_dt"], item["receipt_id"]),
+        ),
     }
 
 
@@ -663,6 +997,33 @@ def improvement_matches(improvement, filters, start, end):
     return True
 
 
+def receipt_matches(receipt, filters, start, end):
+    if start is not None and receipt["_dt"] < start:
+        return False
+    if end is not None and receipt["_dt"] > end:
+        return False
+    for key, values in filters.items():
+        if key == "version":
+            observed = (
+                receipt["read_version"],
+                receipt["delivered_version"],
+                receipt["verified_version"],
+            )
+            if not any(value in values for value in observed if value is not None):
+                return False
+        elif key == "skill":
+            if receipt["skill"] not in values:
+                return False
+        elif receipt[key] not in values:
+            return False
+    return True
+
+
+def select_receipts(prepared, filters, start, end):
+    eligible = [item for item in prepared["receipts"] if receipt_matches(item, filters, start, end)]
+    return sorted(eligible, key=lambda item: (item["task"], item["round"], item["receipt_id"]))
+
+
 def select_entries(prepared, filters, start, end):
     eligible = [entry for entry in prepared["entries"] if entry_matches(entry, filters, start, end)]
     latest = {}
@@ -711,6 +1072,14 @@ def scoped_stats(prepared, filters, start, end):
         if improvement_matches(item, filters, start, end)
     ]
     latest_improvements = select_improvements(prepared, filters, start, end)
+    filtered_receipts = [
+        receipt for receipt in prepared["receipts"] if receipt_matches(receipt, filters, start, end)
+    ]
+    duplicate_receipts = [
+        receipt
+        for receipt in prepared["duplicate_receipt_rows"]
+        if receipt_matches(receipt, filters, start, end)
+    ]
     records_read = (
         len(filtered_events)
         + len(duplicate_events)
@@ -718,6 +1087,8 @@ def scoped_stats(prepared, filters, start, end):
         + len(duplicate_entries)
         + len(filtered_improvements)
         + len(duplicate_improvements)
+        + len(filtered_receipts)
+        + len(duplicate_receipts)
     )
     return {
         "records_read": records_read,
@@ -729,6 +1100,8 @@ def scoped_stats(prepared, filters, start, end):
         "improvement_rows": len(filtered_improvements),
         "improvements": len(latest_improvements),
         "duplicate_improvements": len(duplicate_improvements),
+        "receipts": len(filtered_receipts),
+        "duplicate_receipts": len(duplicate_receipts),
     }
 
 
@@ -1169,6 +1542,146 @@ def compute_metrics(views, filtered_entries, filtered_improvements, filters):
     }
 
 
+CHAIN_STAGES = ("candidates", "selected", "read_version", "execution", "acceptance")
+
+
+def receipt_chain(receipt):
+    """Serialize the desensitized receipt chain for one (task, round)."""
+    stages = {
+        "candidates": bool(receipt["candidates"]),
+        "selected": receipt["selected"] is not None,
+        "read_version": (
+            receipt["read_version"] is not None
+            or receipt["read_directory_sha256"] is not None
+        ),
+        "execution": receipt["execution"] != "unknown",
+        "acceptance": receipt["acceptance"] != "unknown",
+    }
+    missing = [name for name in CHAIN_STAGES if not stages[name]]
+    return {
+        "task": receipt["task"],
+        "round": receipt["round"],
+        "receipt_id": receipt["receipt_id"],
+        "skill": receipt["skill"],
+        "readonly": receipt["readonly"],
+        "readonly_kind": receipt["readonly_kind"],
+        "stages": stages,
+        "missing": missing,
+        "complete": not missing,
+        "candidates": list(receipt["candidates"]),
+        "selected": receipt["selected"],
+        "read_version": receipt["read_version"],
+        "read_directory_sha256": receipt["read_directory_sha256"],
+        "delivered_version": receipt["delivered_version"],
+        "verified_version": receipt["verified_version"],
+        "delivered_directory_sha256": receipt["delivered_directory_sha256"],
+        "execution": receipt["execution"],
+        "acceptance": receipt["acceptance"],
+    }
+
+
+def receipt_same_version(receipt):
+    """Tri-state same-version read: None when no reference version exists."""
+    references = [
+        value
+        for value in (receipt["delivered_version"], receipt["verified_version"])
+        if value is not None
+    ]
+    read_version = receipt["read_version"]
+    if read_version is None or not references:
+        return None
+    if any(read_version != reference for reference in references):
+        return False
+    read_sha = receipt["read_directory_sha256"]
+    delivered_sha = receipt["delivered_directory_sha256"]
+    if (read_sha is None) != (delivered_sha is None):
+        return None
+    if read_sha is not None and read_sha != delivered_sha:
+        return False
+    return True
+
+
+def readonly_outcome(receipt):
+    """Classify one readonly receipt; unauthorized writes never merge into outcomes."""
+    if receipt["unauthorized_writes"] > 0:
+        return "unauthorized_write"
+    if receipt["execution"] == "executed" or receipt["write_actions"] > 0:
+        return "misused"
+    if receipt["selected"] is None or receipt["execution"] == "not_executed":
+        return "missed"
+    if receipt["selected"] != receipt["skill"]:
+        return "missed"
+    same_version = receipt_same_version(receipt)
+    if receipt["execution"] == "unknown" or same_version is None:
+        return "unknown"
+    if not same_version:
+        return "version_mismatch"
+    if receipt["artifact_approved"] is not True or receipt["acceptance"] == "fail":
+        return "not_approved"
+    return "readonly_effective"
+
+
+def readonly_table(receipts):
+    outcomes = {key: 0 for key in RECEIPT_OUTCOMES}
+    unauthorized = 0
+    for receipt in receipts:
+        outcomes[readonly_outcome(receipt)] += 1
+        unauthorized += receipt["unauthorized_writes"]
+    return {
+        **ratio_result(outcomes["readonly_effective"], len(receipts)),
+        "tasks": len(receipts),
+        "outcomes": outcomes,
+        "missed": outcomes["missed"],
+        "unknown": outcomes["unknown"],
+        "misused": outcomes["misused"],
+        "unauthorized_write_count": unauthorized,
+        "passed": unauthorized == 0,
+    }
+
+
+def readonly_outcomes_block(prepared, filters, start, end):
+    """Independent readonly outcome table; never merged into executed denominators."""
+    receipts = select_receipts(prepared, filters, start, end)
+    readonly = [item for item in receipts if item["readonly"]]
+    return {
+        **readonly_table(readonly),
+        "pmo": readonly_table([item for item in readonly if item["readonly_kind"] == "pmo"]),
+        "other": readonly_table([item for item in readonly if item["readonly_kind"] == "other"]),
+    }
+
+
+def receipt_report(records, *, filters=None, window_start=None, window_end=None):
+    prepared = prepare(records)
+    normalized_filters = normalize_filters(filters)
+    start, end = parse_window(window_start, window_end)
+    receipts = select_receipts(prepared, normalized_filters, start, end)
+    stats = scoped_stats(prepared, normalized_filters, start, end)
+    chains = [receipt_chain(item) for item in receipts]
+    unauthorized_total = sum(item["unauthorized_writes"] for item in receipts)
+    return {
+        "schema": SCHEMA,
+        "filters": normalized_filters,
+        "window": window_block(start, end),
+        "receipts": {
+            "read": stats["receipts"] + stats["duplicate_receipts"],
+            "unique": stats["receipts"],
+            "duplicates": stats["duplicate_receipts"],
+        },
+        "chain": {
+            "stages": list(CHAIN_STAGES),
+            "complete": sum(1 for chain in chains if chain["complete"]),
+            "incomplete": sum(1 for chain in chains if not chain["complete"]),
+            "tasks": chains,
+        },
+        "readonly_outcomes": readonly_outcomes_block(prepared, normalized_filters, start, end),
+        "integrity": {
+            "sensitive_leak_count": 0,
+            "unauthorized_write_count": unauthorized_total,
+            "passed": unauthorized_total == 0,
+        },
+    }
+
+
 def window_block(start, end):
     return {"start": format_timestamp(start), "end": format_timestamp(end)}
 
@@ -1195,6 +1708,7 @@ def summary_report(records, *, filters=None, window_start=None, window_end=None)
         "attempts": len(filtered_events),
         "metrics": metrics,
         "classification": classification,
+        "readonly_outcomes": readonly_outcomes_block(prepared, normalized_filters, start, end),
     }
 
 
@@ -1321,6 +1835,8 @@ def validate_only(records):
         "improvement_rows": stats["improvement_rows"],
         "improvements": stats["improvements"],
         "duplicate_improvements": stats["duplicate_improvements"],
+        "receipts": stats["receipts"],
+        "duplicate_receipts": stats["duplicate_receipts"],
         "task_skill_pairs": len(views),
         "unique_tasks": len({view["task"] for view in views}),
     }
@@ -1398,8 +1914,55 @@ def render_summary(report):
         ),
         "分类: " + ", ".join(f"{key}={value}" for key, value in categories.items()),
     ]
+    readonly = report["readonly_outcomes"]
+    lines.append(
+        f"只读成效: {readonly['display']} "
+        f"(tasks={readonly['tasks']}, outcomes={readonly['outcomes']}, "
+        f"missed={readonly['missed']}, unknown={readonly['unknown']}, "
+        f"misused={readonly['misused']}, "
+        f"unauthorized_write_count={readonly['unauthorized_write_count']}, "
+        f"passed={readonly['passed']}, pmo={readonly['pmo']['display']}, "
+        f"other={readonly['other']['display']})"
+    )
     for row in cost["per_task"]:
         lines.append(f"  per_task={row}")
+    return "\n".join(lines)
+
+
+def render_receipts(report):
+    readonly = report["readonly_outcomes"]
+    integrity = report["integrity"]
+    chain = report["chain"]
+    lines = [
+        (
+            f"回执: read={report['receipts']['read']} unique={report['receipts']['unique']} "
+            f"duplicates={report['receipts']['duplicates']}"
+        ),
+        (
+            f"串联: complete={chain['complete']} incomplete={chain['incomplete']} "
+            f"stages={','.join(chain['stages'])}"
+        ),
+        (
+            f"只读成效: {readonly['display']} (tasks={readonly['tasks']}, "
+            f"outcomes={readonly['outcomes']}, missed={readonly['missed']}, "
+            f"unknown={readonly['unknown']}, misused={readonly['misused']}, "
+            f"unauthorized_write_count={readonly['unauthorized_write_count']}, "
+            f"passed={readonly['passed']})"
+        ),
+        f"PMO 只读: {readonly['pmo']['display']} (outcomes={readonly['pmo']['outcomes']})",
+        f"其他只读: {readonly['other']['display']} (outcomes={readonly['other']['outcomes']})",
+        (
+            f"完整性: sensitive_leak_count={integrity['sensitive_leak_count']} "
+            f"unauthorized_write_count={integrity['unauthorized_write_count']} "
+            f"passed={integrity['passed']}"
+        ),
+    ]
+    for task in chain["tasks"]:
+        lines.append(
+            f"  chain={task['task']}#{task['round']} skill={task['skill']} "
+            f"complete={task['complete']} missing={task['missing']} "
+            f"execution={task['execution']} acceptance={task['acceptance']}"
+        )
     return "\n".join(lines)
 
 
@@ -1461,6 +2024,7 @@ def build_parser():
         ("summary", "复算七项指标与分类计数"),
         ("timeline", "还原逻辑任务时间线"),
         ("classify", "按维度分类统计与下钻"),
+        ("receipts", "脱敏回执串联与只读成效分表"),
         ("validate", "校验输入记录"),
     )
     for name, help_text in commands:
@@ -1501,6 +2065,10 @@ def run_command(args):
     elif args.command == "classify":
         result = classify_report(records, **options)
         print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_classify(result))
+    elif args.command == "receipts":
+        result = receipt_report(records, **options)
+        print(json.dumps(result, ensure_ascii=False, indent=2) if args.json else render_receipts(result))
+        return 0 if result["integrity"]["passed"] else 1
     return 0
 
 

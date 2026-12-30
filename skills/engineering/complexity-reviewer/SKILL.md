@@ -1,6 +1,6 @@
 ---
 name: complexity-reviewer
-description: 用 YAGNI 评估过度设计、复杂重构和最小兼容改法，核对共享逻辑的调用方。疑难故障定位另选。
+description: 用 YAGNI 评估过度设计、复杂重构与最小兼容改法，核对共享逻辑调用方；疑难故障定位另选。
 ---
 
 # 复杂度审查
