@@ -326,6 +326,16 @@ def role_pack_allowed(role, name):
     return name in role_pack_names(role) and name not in role_pack_names("pmo")
 
 
+def role_pack_skill_profile(role, name):
+    """Profile a role pack must declare for an authorized skill name."""
+    for group in ROLE_PACKS[role]:
+        if name in PROFILES[group]:
+            return group
+    if role == "pmo" and name == PMO_OPTIONAL_SKILL[0]:
+        return "governance"
+    return None
+
+
 def diff_role_pack(expected, actual):
     """Compare an authorized baseline manifest with a manifest or a skill catalog directory."""
     expected = load_role_pack(expected) if isinstance(expected, (str, Path)) else validate_role_pack(expected)
@@ -351,12 +361,32 @@ def diff_role_pack(expected, actual):
                 differences["duplicate_name"].append(dict(side=side, name=name, count=len(rows)))
     wanted, found = index(expected["skills"]), index(actual["skills"])
     reported = set()
+    allowed_profiles = set(ROLE_PACKS[role])
+    # Top-level profiles and every skill's declared profile are authorized per role, on both sides.
+    for side, manifest in (("expected", expected), ("actual", actual)):
+        for profile in manifest["profiles"]:
+            if profile not in allowed_profiles:
+                differences["unauthorized_resource"].append(dict(
+                    side=side, scope="profiles", profile=profile, role=role,
+                    reason=f"profile {profile} is not granted to role {role}"))
     # Both sides are held to the same allowed set; a tampered baseline is never trusted.
     for side, rows_by_name in (("expected", wanted), ("actual", found)):
+        seen_profiles = set()
         for name, rows in sorted(rows_by_name.items()):
             if not role_pack_allowed(role, name):
                 differences["unauthorized_resource"].append(dict(side=side, name=name, path=rows[0]["path"], role=role))
                 reported.add(name)
+                continue
+            registered = role_pack_skill_profile(role, name)
+            for row in rows:
+                profile = row["profile"]
+                if (profile in allowed_profiles and profile == registered) or (name, profile) in seen_profiles:
+                    continue
+                seen_profiles.add((name, profile))
+                reason = (f"profile {profile} is not granted to role {role}" if profile not in allowed_profiles
+                          else f"{name} belongs to profile {registered}, not {profile}")
+                differences["unauthorized_resource"].append(dict(
+                    side=side, scope="skills", name=name, profile=profile, role=role, reason=reason))
     for name, rows in sorted(found.items()):
         if role_pack_allowed(role, name) and name not in wanted:
             differences["added"].append(dict(name=name, path=rows[0]["path"]))
@@ -370,6 +400,9 @@ def diff_role_pack(expected, actual):
             if wanted[name][0][field] != found[name][0][field]:
                 differences["drifted"].append(dict(name=name, field=field,
                                                    expected=wanted[name][0][field], actual=found[name][0][field]))
+    if expected["profiles"] != actual["profiles"]:
+        differences["drifted"].append(dict(scope="profiles", field="profiles",
+                                           expected=expected["profiles"], actual=actual["profiles"]))
     if role == "pmo":
         before, after = expected["optionalSkills"][0], actual["optionalSkills"][0]
         if before["status"] != after["status"] and PMO_OPTIONAL_SKILL[0] not in reported:
@@ -394,6 +427,21 @@ def diff_role_pack(expected, actual):
                 sourceCommitChanged=expected["sourceCommit"] != actual["sourceCommit"])
 
 
+class SingleValueAction(argparse.Action):
+    """Reject an empty value and any second occurrence of a single-value option before conversion."""
+
+    def __init__(self, option_strings, dest, *, as_path=False, **kwargs):
+        self.as_path = as_path
+        super().__init__(option_strings, dest, **kwargs)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error(f"{option_string} may be given at most once")
+        if not isinstance(values, str) or values == "":
+            parser.error(f"{option_string} requires a non-empty value")
+        setattr(namespace, self.dest, Path(values) if self.as_path else values)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
@@ -402,25 +450,27 @@ def main():
     parser.add_argument("--installed", type=Path, help="compare selected versions with this flat directory")
     parser.add_argument("--exact", action="store_true", help="also reject unselected entries from this catalog")
     role_pack = parser.add_mutually_exclusive_group()
-    role_pack.add_argument("--compile-role-pack", choices=ROLE_PACKS, metavar="ROLE",
+    role_pack.add_argument("--compile-role-pack", action=SingleValueAction, choices=ROLE_PACKS, metavar="ROLE",
                            help="print the deterministic role pack manifest for " + ", ".join(ROLE_PACKS))
-    role_pack.add_argument("--diff-role-pack", type=Path, metavar="MANIFEST",
+    role_pack.add_argument("--diff-role-pack", action=SingleValueAction, as_path=True, metavar="MANIFEST",
                            help="compare an authorized role pack manifest; exit 1 on any difference")
-    parser.add_argument("--role-pack-actual", type=Path, metavar="PATH",
+    parser.add_argument("--role-pack-actual", action=SingleValueAction, as_path=True, metavar="PATH",
                         help="actual manifest or catalog directory for --diff-role-pack, default this repository")
-    parser.add_argument("--source-commit", help="--compile-role-pack only: record this commit as sourceCommit instead of the local HEAD")
+    parser.add_argument("--source-commit", action=SingleValueAction,
+                        help="--compile-role-pack only: record this commit as sourceCommit instead of the local HEAD")
     args = parser.parse_args()
     try:
-        if args.compile_role_pack or args.diff_role_pack:
+        if args.compile_role_pack is not None or args.diff_role_pack is not None:
             if args.skill or args.profile or args.installed or args.exact:
                 parser.error("role pack options cannot be combined with --skill, --profile, --installed or --exact")
-            if args.diff_role_pack:
+            if args.diff_role_pack is not None:
                 if args.source_commit is not None:
                     parser.error("--source-commit requires --compile-role-pack")
-                result = diff_role_pack(args.diff_role_pack, args.role_pack_actual or ROOT)
+                actual = args.role_pack_actual if args.role_pack_actual is not None else ROOT
+                result = diff_role_pack(args.diff_role_pack, actual)
                 print(json.dumps(result, sort_keys=True))
                 return 1 if result["status"] != "aligned" else 0
-            if args.role_pack_actual:
+            if args.role_pack_actual is not None:
                 parser.error("--role-pack-actual requires --diff-role-pack")
             manifest = compile_role_pack(ROOT, args.compile_role_pack, source_commit=args.source_commit)
             sys.stdout.buffer.write(role_pack_bytes(manifest))

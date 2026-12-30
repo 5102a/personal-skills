@@ -53,14 +53,14 @@
 | --- | --- |
 | `added` | 实际侧多出基线未授权的条目（含 `optionalSkills` 由 `absent` 变为 `present`） |
 | `removed` | 基线条目在实际侧缺失 |
-| `drifted` | 同名条目的 `path`、`profile`、`explicitOnly`、`sha256` 或 `entrySha256` 与基线不同 |
+| `drifted` | 同名条目的 `path`、`profile`、`explicitOnly`、`sha256` 或 `entrySha256` 与基线不同；两侧顶层 `profiles` 列表不同时也记一条 `{"scope":"profiles","field":"profiles","expected":[...],"actual":[...]}` |
 | `duplicate_name` | 同一清单内同名技能重复出现（`side` 标明 `expected` 或 `actual`） |
-| `unauthorized_resource` | 角色未获授权的技能，包括非 PMO 角色混入 PMO 技能。基线与实际两侧按同一允许集合对称检查（`side` 标明 `expected` 或 `actual`）：基线自身混入越权技能同样拒绝，不返回 `aligned` |
+| `unauthorized_resource` | 角色未获授权的技能与 profile，基线与实际两侧按同一允许集合对称检查（`side` 标明 `expected` 或 `actual`）：技能名不在角色允许集（含非 PMO 角色混入 PMO 技能）记 `{"side","name","path","role"}`；顶层 `profiles` 含非该角色 `ROLE_PACKS[role]` 允许的 profile（如 `personal`、`frontend`、`maintainer`）记 `{"side","scope":"profiles","profile","role","reason"}`；条目 `skills[].profile` 不在角色允许集或与该技能在注册表中的合法 profile（含 `project-portfolio-coordinator` 的条件登记）不符记 `{"side","scope":"skills","name","profile","role","reason"}`。基线自身越权同样拒绝，不返回 `aligned` |
 | `missing_restriction` | 规范限制或基线附加限制缺失（`absent`）或文本被改写（`changed`），`side` 标明发生在哪一侧 |
 
 规范限制（`ROLE_PACK_RESTRICTIONS[role]`）是不可削弱的基线：基线清单不能改写或覆盖它，只能追加 `id` 不冲突的附加限制；实际侧必须同时保留规范限制与基线附加限制。`optionalSkills` 由 `present` 退回 `absent` 时只输出一条 `removed`。
 
-没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析、嵌套过深、含重复键或 `NaN`/`Infinity` 常量、缺少字段、未知字段、`schemaVersion` 错误、字段格式不符（含任何换行或回车）、字段超过 schema 的 `maxLength`（`name`/`profile`/限制 `id` 48 字符、`path` 112 字符、限制 `text` 240 字符）、限制 `text` 仅含空白（Tab、LF、VT、FF、CR、空格、U+0085、U+00A0、U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、U+205F、U+3000、U+FEFF、U+001C–U+001F）或含 CR、LF、U+0085、U+2028、U+2029、U+FEFF、U+001C–U+001F、`role` 不是字符串、编译结果自身不合契约（如技能路径超过 112 字符）、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills` 或 `pmo` 缺少该条目、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、`--source-commit` 与 `--diff-role-pack` 混用、既有的 profile/技能选择参数与角色包参数混用。
+没有静默放行：以下情况退出码 `2`，不产生 `aligned`：文件缺失或超过 1 MiB、JSON 无法解析、嵌套过深、含重复键或 `NaN`/`Infinity` 常量、缺少字段、未知字段、`schemaVersion` 错误、字段格式不符（含任何换行或回车）、字段超过 schema 的 `maxLength`（`name`/`profile`/限制 `id` 48 字符、`path` 112 字符、限制 `text` 240 字符）、限制 `text` 仅含空白（Tab、LF、VT、FF、CR、空格、U+0085、U+00A0、U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、U+205F、U+3000、U+FEFF、U+001C–U+001F）或含 CR、LF、U+0085、U+2028、U+2029、U+FEFF、U+001C–U+001F、`role` 不是字符串、编译结果自身不合契约（如技能路径超过 112 字符）、`path` 与 `name` 不一致、`pmo` 以外的角色带 `optionalSkills` 或 `pmo` 缺少该条目、`manifestSha256` 与内容不符、基线与实际 `role` 不同、未知角色、`--source-commit` 与 `--diff-role-pack` 混用、既有的 profile/技能选择参数与角色包参数混用、单值选项（`--compile-role-pack`、`--diff-role-pack`、`--role-pack-actual`、`--source-commit`）在命令行出现多于一次或任一次值为空串（含 `--role-pack-actual ""`、`--role-pack-actual=` 等写法，解析阶段即拒绝，不扫描当前目录）。参数省略时 `--role-pack-actual` 仍默认为当前仓库，显式传入 `.` 正常比对。
 
 `sourceCommit` 变化但指纹全部一致时报告 `sourceCommitChanged=true`，仍判 `aligned`：对齐以内容指纹为准。
 
