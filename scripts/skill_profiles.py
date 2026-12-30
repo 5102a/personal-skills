@@ -15,6 +15,11 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Admitted only once its directory exists, and only by the PMO pack, in a group of
+# its own. While it is absent the registry keeps the ordinary profiles and the PMO
+# manifest reports the skill as absent instead of listing a phantom entry.
+PMO_GROUP = "pmo"
+PMO_OPTIONAL_SKILL = ("project-portfolio-coordinator", "skills/engineering/project-portfolio-coordinator")
 PROFILES: dict[str, tuple[str, ...]] = {
     "personal": ("requirements-clarifier", "workplace-writer"),
     "engineering": ("bug-diagnostician", "test-first-developer", "design-reviewer",
@@ -35,9 +40,13 @@ if any((ROOT / "skills/writing" / name / "SKILL.md").is_file() for name in DIAGR
 if (ROOT / "skills/engineering/agent-dispatch-coordinator/SKILL.md").is_file():
     PROFILES["coordination"] += ("agent-dispatch-coordinator",)
 
+# The PMO skill never shares a profile with an ordinary role.
+if (ROOT / PMO_OPTIONAL_SKILL[1] / "SKILL.md").is_file():
+    PROFILES[PMO_GROUP] = (PMO_OPTIONAL_SKILL[0],)
+
 
 def catalog(root, profiles=None):
-    profiles = PROFILES if profiles is None else profiles
+    profiles = catalog_for(root) if profiles is None else profiles
     counts = Counter(name for group in profiles.values() for name in group)
     duplicates = sorted(name for name, count in counts.items() if count > 1)
     if duplicates:
@@ -86,8 +95,9 @@ def declared_name(file):
 def report(root, profiles=None, installed=None, exact=False, *, skill_names=None):
     if exact and installed is None:
         raise ValueError("--exact requires --installed")
-    entries = catalog(root)
-    groups = list(dict.fromkeys(profiles or PROFILES))
+    registry = catalog_for(root)
+    entries = catalog(root, registry)
+    groups = list(dict.fromkeys(profiles or registry))
     requested = set(skill_names or ())
     if requested:
         if profiles:
@@ -95,12 +105,12 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
         unknown = requested - entries.keys()
         if unknown:
             raise ValueError(f"unknown skills: {sorted(unknown)}")
-        groups = [group for group in groups if requested.intersection(PROFILES[group])]
+        groups = [group for group in groups if requested.intersection(registry[group])]
     # Only load the trusted implementation next to this script, never a client copy.
     version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     skills, errors = [], []
     for group in groups:
-        for name in PROFILES[group]:
+        for name in registry[group]:
             if requested and name not in requested:
                 continue
             entry = entries[name]
@@ -151,9 +161,6 @@ ROLE_PACKS: dict[str, tuple[str, ...]] = {
     "pmo": ("governance",),
     "executor": ("engineering", "manual-git"),
 }
-# Admitted only once its directory exists, and only by the PMO pack. While it is
-# absent the PMO manifest reports it as absent instead of listing a phantom entry.
-PMO_OPTIONAL_SKILL = ("project-portfolio-coordinator", "skills/engineering/project-portfolio-coordinator")
 ROLE_PACK_RESTRICTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "orca-coordinator": (
         ("no-pmo-skills", "Must not include PMO skills: the governance profile or project-portfolio-coordinator."),
@@ -183,13 +190,26 @@ def require(condition, message):
 
 
 def catalog_for(root):
-    # Existing profiles stay untouched. The optional PMO skill joins governance
+    # Existing profiles stay untouched. The optional PMO skill joins its own group
     # only while no profile has registered it, so a later registration wins.
     profiles = dict(PROFILES)
     assigned = {name for group in profiles.values() for name in group}
     if (root / PMO_OPTIONAL_SKILL[1] / "SKILL.md").is_file() and PMO_OPTIONAL_SKILL[0] not in assigned:
-        profiles["governance"] += (PMO_OPTIONAL_SKILL[0],)
+        profiles[PMO_GROUP] = (PMO_OPTIONAL_SKILL[0],)
     return profiles
+
+
+def role_pack_groups(role, profiles):
+    """Profile groups one role compiles from, in order; the PMO pack adds its own group only while it exists."""
+    groups = list(ROLE_PACKS[role])
+    if role == "pmo" and PMO_GROUP in profiles:
+        groups.append(PMO_GROUP)
+    return groups
+
+
+def role_pack_allowed_profiles(role):
+    """Profiles a manifest of this role may name; only the PMO pack may name the PMO group."""
+    return set(ROLE_PACKS[role]) | ({PMO_GROUP} if role == "pmo" else set())
 
 
 def role_pack_names(role):
@@ -224,10 +244,11 @@ def compile_role_pack(repo, role, *, source_commit=None):
     repo = Path(repo)
     profiles = catalog_for(repo)
     entries = catalog(repo, profiles)
+    groups = role_pack_groups(role, profiles)
     # Only load the trusted implementation next to this script, never a client copy.
     version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     skills = []
-    for group in ROLE_PACKS[role]:
+    for group in groups:
         for name in profiles[group]:
             source = repo / entries[name]["source"]
             with (source / "SKILL.md").open("rb") as stream:
@@ -237,7 +258,7 @@ def compile_role_pack(repo, role, *, source_commit=None):
                                sha256=version(source)[1], entrySha256=entry_sha256))
     commit = head_commit(repo) if source_commit is None else source_commit
     return validate_role_pack(seal_role_pack(dict(
-        schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=list(ROLE_PACKS[role]),
+        schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=groups,
         skills=skills,
         optionalSkills=[dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1],
                              status="present" if PMO_OPTIONAL_SKILL[0] in entries else "absent")]
@@ -332,7 +353,7 @@ def role_pack_skill_profile(role, name):
         if name in PROFILES[group]:
             return group
     if role == "pmo" and name == PMO_OPTIONAL_SKILL[0]:
-        return "governance"
+        return PMO_GROUP
     return None
 
 
@@ -361,7 +382,7 @@ def diff_role_pack(expected, actual):
                 differences["duplicate_name"].append(dict(side=side, name=name, count=len(rows)))
     wanted, found = index(expected["skills"]), index(actual["skills"])
     reported = set()
-    allowed_profiles = set(ROLE_PACKS[role])
+    allowed_profiles = role_pack_allowed_profiles(role)
     # Top-level profiles and every skill's declared profile are authorized per role, on both sides.
     for side, manifest in (("expected", expected), ("actual", actual)):
         for profile in manifest["profiles"]:
