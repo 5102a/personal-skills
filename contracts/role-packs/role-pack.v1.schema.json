@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/5102a/personal-skills/contracts/role-packs/role-pack.v1.schema.json",
+  "title": "personal-skills role pack manifest",
+  "description": "Deterministic offline manifest of the minimal skill set granted to one role. Compiled by scripts/skill_profiles.py --compile-role-pack and compared by --diff-role-pack. No field carries a timestamp, host path or user name.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "role", "sourceCommit", "profiles", "skills", "optionalSkills", "manualRestrictions", "manifestSha256"],
+  "allOf": [
+    {
+      "if": { "properties": { "role": { "const": "pmo" } }, "required": ["role"] },
+      "then": { "properties": { "optionalSkills": { "minItems": 1, "maxItems": 1 } } },
+      "else": { "properties": { "optionalSkills": { "maxItems": 0 } } }
+    }
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "personal-skills.role-pack/v1",
+      "description": "Contract version. Any other value is rejected before comparison."
+    },
+    "role": {
+      "description": "Role that receives this pack. A manifest only ever describes one role.",
+      "type": "string",
+      "enum": ["orca-coordinator", "pmo", "executor"]
+    },
+    "sourceCommit": {
+      "description": "Full 40 digit commit of the checkout the pack was compiled from, or null when the directory is not a Git checkout. Content fingerprints, not this field, decide alignment.",
+      "type": ["string", "null"],
+      "pattern": "^[0-9a-f]{40}$",
+      "not": { "type": "string", "pattern": "[\\r\\n]" },
+      "minLength": 40,
+      "maxLength": 40
+    },
+    "profiles": {
+      "description": "Existing skill_profiles.py profiles the role is built from, in compile order. Profiles are referenced, never re-registered.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+        "not": { "pattern": "[\\r\\n]" },
+        "minLength": 1,
+        "maxLength": 48
+      }
+    },
+    "skills": {
+      "description": "Exact skill set of the pack. Listed in profile order and, inside a profile, in registration order; every name is unique.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "path", "profile", "explicitOnly", "sha256", "entrySha256"],
+        "properties": {
+          "name": {
+            "description": "Canonical skill name; equal to the directory name.",
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "path": {
+            "description": "Repository-relative skill directory, skills/<category>/<name>. Absolute paths, parent segments and backslashes are rejected.",
+            "type": "string",
+            "pattern": "^skills/[a-z0-9]+(?:-[a-z0-9]+)*/[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 9,
+            "maxLength": 112
+          },
+          "profile": {
+            "description": "Profile that contributes this skill to the pack.",
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "explicitOnly": {
+            "description": "True when the skill sets disable-model-invocation and may only be invoked by name (manual-git skills).",
+            "type": "boolean"
+          },
+          "sha256": {
+            "description": "SHA-256 of the whole skill directory, computed by skills/meta/skill-evaluator/scripts/evidence.py skill_version().",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "entrySha256": {
+            "description": "SHA-256 of the SKILL.md entry file alone.",
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 64,
+            "maxLength": 64
+          }
+        }
+      }
+    },
+    "optionalSkills": {
+      "description": "Skills whose admission depends on their directory existing. Exactly one entry for the pmo pack and an empty list for every other role, enforced by the allOf rule.",
+      "type": "array",
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "path", "status"],
+        "properties": {
+          "name": {
+            "const": "project-portfolio-coordinator"
+          },
+          "path": {
+            "const": "skills/engineering/project-portfolio-coordinator"
+          },
+          "status": {
+            "description": "present: the directory exists and the skill is also listed in skills. absent: the skill is not in the catalog and no phantom entry is listed.",
+            "type": "string",
+            "enum": ["present", "absent"]
+          }
+        }
+      }
+    },
+    "manualRestrictions": {
+      "description": "Restrictions that are stated, not derived. A missing or reworded restriction is reported as missing_restriction.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "not": { "pattern": "[\\r\\n]" },
+            "minLength": 1,
+            "maxLength": 48
+          },
+          "text": {
+            "description": "Restriction wording. Must contain at least one character outside the shared whitespace set (tab, LF, VT, FF, CR, space, U+0085, U+00A0, U+1680, U+2000-U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, U+001C-U+001F) and must not contain CR, LF, U+0085, U+2028, U+2029, U+FEFF or U+001C-U+001F. A changed text counts as a weakened restriction.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240,
+            "pattern": "[^\\t\\n\\u000b\\u000c\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff\\u001c-\\u001f]",
+            "not": { "pattern": "[\\r\\n\\u0085\\u2028\\u2029\\u001c-\\u001f\\ufeff]" }
+          }
+        }
+      }
+    },
+    "manifestSha256": {
+      "description": "SHA-256 of the manifest without this field, serialized as UTF-8 JSON with sorted keys and (\",\", \":\") separators. The stored manifest is that same serialization plus this field and one trailing newline.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "minLength": 64,
+      "maxLength": 64
+    }
+  }
+}
