@@ -5,6 +5,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -15,12 +16,21 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The registry below is static: importing this module never changes it with the
+# state of the checkout it was imported from. Conditional skills are derived per
+# root by profiles_for(root), so a caller that reads PROFILES directly (skills_cli)
+# never grants or refuses a skill because of another root's directory state.
+# The PMO skill is admitted only by the PMO pack, in a group of its own. While it
+# is absent the PMO manifest reports the skill as absent instead of listing a
+# phantom entry.
+PMO_GROUP = "pmo"
+PMO_OPTIONAL_SKILL = ("project-portfolio-coordinator", "skills/engineering/project-portfolio-coordinator")
 PROFILES: dict[str, tuple[str, ...]] = {
     "personal": ("requirements-clarifier", "workplace-writer"),
     "engineering": ("bug-diagnostician", "test-first-developer", "design-reviewer",
                     "complexity-reviewer", "semantic-decision-optimizer",
                     "worktree-change-classifier", "technical-proposal-writer"),
-    "coordination": ("session-coordinator", "worktree-coordinator"),
+    "coordination": ("session-coordinator", "worktree-coordinator", "agent-dispatch-coordinator"),
     "frontend": ("js-ts-reviewer", "web-performance-optimizer", "ui-screenshot-comparator"),
     "governance": ("engineering-controls-auditor", "quality-assurance-coordinator", "open-source-maintainer"),
     "manual-git": ("fast-forward-synchronizer", "single-commit-rebaser"),
@@ -29,21 +39,116 @@ PROFILES: dict[str, tuple[str, ...]] = {
 
 # Contracts land before the skill PR. Once either entry exists, require the pair.
 DIAGRAM_SKILLS = ("svg-diagram-creator", "excalidraw-diagram-creator")
-if any((ROOT / "skills/writing" / name / "SKILL.md").is_file() for name in DIAGRAM_SKILLS):
-    PROFILES["engineering"] += DIAGRAM_SKILLS
 
-if (ROOT / "skills/engineering/agent-dispatch-coordinator/SKILL.md").is_file():
-    PROFILES["coordination"] += ("agent-dispatch-coordinator",)
+
+def inside_repo(root, path):
+    """True when path resolves inside the real root; a symlinked root stays valid, an escaping link does not."""
+    try:
+        path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def link_hops(entry, resolved):
+    """Walk one symlink chain hop by hop; every hop must stay inside the real root.
+
+    The final target alone is not enough: a chain that leaves the repository and points back
+    in still hands the copy to a path the repository does not own, and a chain that loops
+    never resolves at all.
+    """
+    path = Path(entry)
+    for _ in range(64):
+        if not path.is_symlink():
+            return
+        try:
+            hop = Path(os.readlink(path))
+        except OSError as exc:
+            raise ValueError(f"unreadable symlink: {path}") from exc
+        hop = Path(os.path.normpath(hop if hop.is_absolute() else path.parent / hop))
+        # The hop's own directory is resolved, the final component is not: a legitimate link may
+        # spell the root through a symlinked parent, while a chain that leaves the repository
+        # stays outside even when it points back in.
+        hop = Path(os.path.realpath(hop.parent)) / hop.name
+        if not hop.is_relative_to(resolved):
+            raise ValueError(f"symlink escapes the repository: {path}")
+        path = hop
+    raise ValueError(f"symlink loop under the skills tree: {entry}")
+
+
+def scan_links(root):
+    """Reject every symlink under the skills tree that leaves the real repository root.
+
+    Directory and SKILL.md checks only cover the registered entry points; a link deeper in a
+    skill (references, scripts, assets, a single file, an extra directory, a dangling entry,
+    a multi-hop chain or a loop) would otherwise be followed by a client copy without ever
+    being registered. In-repo directory links are followed once per real directory, so a
+    skill that links to another in-repo directory is scanned as deeply as its target.
+    """
+    resolved = Path(os.path.realpath(root))
+    top = resolved / "skills"
+    if not top.is_dir():
+        return
+    seen, pending = {str(top)}, [top]
+    while pending:
+        directory = pending.pop()
+        try:
+            with os.scandir(directory) as stream:
+                entries = sorted(stream, key=lambda item: item.name)
+        except OSError as exc:
+            raise ValueError(f"unreadable skills directory: {directory}") from exc
+        for item in entries:
+            link_hops(item.path, resolved)
+            try:
+                # strict resolution turns a dangling entry or a loop into a controlled refusal.
+                real = Path(os.path.realpath(item.path, strict=True))
+            except OSError as exc:
+                raise ValueError(f"unresolvable skills entry: {item.path}") from exc
+            if not real.is_relative_to(resolved):
+                raise ValueError(f"symlink escapes the repository: {item.path}")
+            if not item.is_dir(follow_symlinks=True):
+                continue
+            if item.is_symlink() and (real == directory or directory.is_relative_to(real)):
+                raise ValueError(f"symlink loop under the skills tree: {item.path}")
+            if str(real) not in seen:
+                seen.add(str(real))
+                pending.append(real)
+
+
+def repo_skill(root, relative):
+    """The in-repo SKILL.md of one skill directory, or None when it is missing or escapes the root."""
+    directory = root / relative
+    entry = directory / "SKILL.md"
+    if not entry.is_file() or not inside_repo(root, directory) or not inside_repo(root, entry):
+        return None
+    return entry
+
+
+def profiles_for(root):
+    """Profiles of one root: the static registry plus the conditional skills that root really carries."""
+    scan_links(root)
+    profiles = dict(PROFILES)
+    assigned = {name for names in profiles.values() for name in names}
+    if any(repo_skill(root, f"skills/writing/{name}") for name in DIAGRAM_SKILLS):
+        profiles["engineering"] = profiles.get("engineering", ()) + tuple(
+            name for name in DIAGRAM_SKILLS if name not in assigned)
+    # The PMO skill never shares a profile with an ordinary role.
+    if PMO_OPTIONAL_SKILL[0] not in assigned and repo_skill(root, PMO_OPTIONAL_SKILL[1]):
+        profiles[PMO_GROUP] = (PMO_OPTIONAL_SKILL[0],)
+    return profiles
 
 
 def catalog(root, profiles=None):
-    profiles = PROFILES if profiles is None else profiles
+    profiles = profiles_for(root) if profiles is None else profiles
     counts = Counter(name for group in profiles.values() for name in group)
     duplicates = sorted(name for name, count in counts.items() if count > 1)
     if duplicates:
         raise ValueError(f"duplicate profile assignments: {duplicates}")
     entries = {}
     for file in sorted((root / "skills").glob("*/*/SKILL.md")):
+        # A skill directory or entry that resolves outside the root is never catalogued.
+        if not inside_repo(root, file.parent) or not inside_repo(root, file):
+            raise ValueError(f"skill path escapes the repository: {file.parent}")
         name = file.parent.name
         if name in entries:
             raise ValueError(f"duplicate catalog entry: {name}")
@@ -86,8 +191,12 @@ def declared_name(file):
 def report(root, profiles=None, installed=None, exact=False, *, skill_names=None):
     if exact and installed is None:
         raise ValueError("--exact requires --installed")
-    entries = catalog(root)
-    groups = list(dict.fromkeys(profiles or PROFILES))
+    registry = profiles_for(root)
+    entries = catalog(root, registry)
+    unknown = sorted(set(profiles or ()) - registry.keys())
+    if unknown:
+        raise ValueError(f"unknown profiles: {unknown}")
+    groups = list(dict.fromkeys(profiles)) if profiles else list(registry)
     requested = set(skill_names or ())
     if requested:
         if profiles:
@@ -95,12 +204,15 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
         unknown = requested - entries.keys()
         if unknown:
             raise ValueError(f"unknown skills: {sorted(unknown)}")
-        groups = [group for group in groups if requested.intersection(PROFILES[group])]
+        groups = [group for group in groups if requested.intersection(registry[group])]
+    # A derived group is only named when it is asked for; the default report names the
+    # static registry groups while still covering every skill the root carries.
+    named = list(dict.fromkeys(profiles)) if profiles else (groups if requested else list(PROFILES))
     # Only load the trusted implementation next to this script, never a client copy.
     version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     skills, errors = [], []
     for group in groups:
-        for name in PROFILES[group]:
+        for name in registry[group]:
             if requested and name not in requested:
                 continue
             entry = entries[name]
@@ -130,7 +242,7 @@ def report(root, profiles=None, installed=None, exact=False, *, skill_names=None
                 errors.append(f"{name}: unexpected skill in {folder.name}")
     if errors:
         raise ValueError(", ".join(errors))
-    return dict(profiles=groups, count=len(skills), skills=skills,
+    return dict(profiles=named, count=len(skills), skills=skills,
                 description_chars=sum(s["description_chars"] for s in skills),
                 installed=str(installed) if installed is not None else None, exact=exact)
 
@@ -151,9 +263,6 @@ ROLE_PACKS: dict[str, tuple[str, ...]] = {
     "pmo": ("governance",),
     "executor": ("engineering", "manual-git"),
 }
-# Admitted only once its directory exists, and only by the PMO pack. While it is
-# absent the PMO manifest reports it as absent instead of listing a phantom entry.
-PMO_OPTIONAL_SKILL = ("project-portfolio-coordinator", "skills/engineering/project-portfolio-coordinator")
 ROLE_PACK_RESTRICTIONS: dict[str, tuple[tuple[str, str], ...]] = {
     "orca-coordinator": (
         ("no-pmo-skills", "Must not include PMO skills: the governance profile or project-portfolio-coordinator."),
@@ -182,18 +291,39 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def catalog_for(root):
-    # Existing profiles stay untouched. The optional PMO skill joins governance
-    # only while no profile has registered it, so a later registration wins.
-    profiles = dict(PROFILES)
-    assigned = {name for group in profiles.values() for name in group}
-    if (root / PMO_OPTIONAL_SKILL[1] / "SKILL.md").is_file() and PMO_OPTIONAL_SKILL[0] not in assigned:
-        profiles["governance"] += (PMO_OPTIONAL_SKILL[0],)
-    return profiles
+catalog_for = profiles_for
 
 
-def role_pack_names(role):
-    names = {name for group in ROLE_PACKS[role] for name in PROFILES[group]}
+def role_pack_groups(role, profiles):
+    """Profile groups one role compiles from, in order; the PMO pack adds its own group only while it exists."""
+    groups = list(ROLE_PACKS[role])
+    if role == "pmo" and PMO_GROUP in profiles:
+        groups.append(PMO_GROUP)
+    return groups
+
+
+def role_pack_allowed_profiles(role):
+    """Profiles a manifest of this role may name; only the PMO pack may name the PMO group."""
+    return set(ROLE_PACKS[role]) | ({PMO_GROUP} if role == "pmo" else set())
+
+
+def role_pack_registry():
+    """Profiles a role pack is authorized against.
+
+    A manifest carries no root, and a directory actual side must classify exactly like a
+    manifest actual side, so the conditional diagram pair stays admissible in the engineering
+    group the role already compiles; every other group keeps its static members.
+    """
+    table = dict(PROFILES)
+    assigned = {name for names in table.values() for name in names}
+    table["engineering"] = table["engineering"] + tuple(
+        name for name in DIAGRAM_SKILLS if name not in assigned)
+    return table
+
+
+def role_pack_names(role, profiles=None):
+    table = PROFILES if profiles is None else profiles
+    names = {name for group in ROLE_PACKS[role] for name in table.get(group, ())}
     if role == "pmo":
         names.add(PMO_OPTIONAL_SKILL[0])
     return names
@@ -224,10 +354,11 @@ def compile_role_pack(repo, role, *, source_commit=None):
     repo = Path(repo)
     profiles = catalog_for(repo)
     entries = catalog(repo, profiles)
+    groups = role_pack_groups(role, profiles)
     # Only load the trusted implementation next to this script, never a client copy.
     version = runpy.run_path(str(ROOT / "skills/meta/skill-evaluator/scripts/evidence.py"))["skill_version"]
     skills = []
-    for group in ROLE_PACKS[role]:
+    for group in groups:
         for name in profiles[group]:
             source = repo / entries[name]["source"]
             with (source / "SKILL.md").open("rb") as stream:
@@ -236,13 +367,13 @@ def compile_role_pack(repo, role, *, source_commit=None):
                                explicitOnly=entries[name]["explicit_only"],
                                sha256=version(source)[1], entrySha256=entry_sha256))
     commit = head_commit(repo) if source_commit is None else source_commit
-    return validate_role_pack(seal_role_pack(dict(
-        schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=list(ROLE_PACKS[role]),
+    return require_role_pack_consistency(validate_role_pack(seal_role_pack(dict(
+        schemaVersion=ROLE_PACK_SCHEMA_VERSION, role=role, sourceCommit=commit, profiles=groups,
         skills=skills,
         optionalSkills=[dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1],
                              status="present" if PMO_OPTIONAL_SKILL[0] in entries else "absent")]
         if role == "pmo" else [],
-        manualRestrictions=[dict(id=key, text=text) for key, text in ROLE_PACK_RESTRICTIONS[role]])))
+        manualRestrictions=[dict(id=key, text=text) for key, text in ROLE_PACK_RESTRICTIONS[role]]))))
 
 
 def role_pack_bytes(manifest):
@@ -300,6 +431,61 @@ def validate_role_pack(data):
     return data
 
 
+def role_pack_inconsistencies(data):
+    """Semantic findings of one structurally valid manifest, as structured diff rows.
+
+    Structure, format and the manifest digest stay in validate_role_pack: a manifest that is
+    well formed but contradicts itself must still reach the field-level comparison, so these
+    findings are reported as drift instead of replacing the difference report with a refusal.
+    """
+    role, profiles = data["role"], data["profiles"]
+    skills, optional = data["skills"], data["optionalSkills"]
+    declared = set(profiles)
+    rows = []
+    for item in skills:
+        if item["profile"] not in declared:
+            rows.append(dict(scope="skills", name=item["name"], field="profile",
+                             reason=f"profile {item['profile']} is not declared in profiles"))
+        if item["explicitOnly"] != (item["profile"] == "manual-git"):
+            rows.append(dict(scope="skills", name=item["name"], field="explicitOnly",
+                             reason="explicitOnly must match manual-git membership"))
+    for item in optional:
+        if item["status"] != "present":
+            continue
+        listed = [row for row in skills if row["name"] == item["name"]]
+        if not listed or any(row["path"] != item["path"] for row in listed):
+            rows.append(dict(scope="optionalSkills", name=item["name"], field="path",
+                             reason="optionalSkills path must equal the listed skill path"))
+    if role == "pmo":
+        listed = [item for item in skills if item["name"] == PMO_OPTIONAL_SKILL[0]]
+        if not (all(item["profile"] == PMO_GROUP for item in listed)
+                and bool(listed) == (PMO_GROUP in profiles) == (optional[0]["status"] == "present")):
+            rows.append(dict(scope="optionalSkills", name=PMO_OPTIONAL_SKILL[0], field="status",
+                             reason="optionalSkills status, skills and profiles must describe the same state"))
+    # A pack that keeps its groups but drops a mandatory member is not self-consistent either:
+    # every static group the role requires, and every static group the pack declares, owes all
+    # of its registered members. Conditional skills stay outside this completeness rule.
+    listed_names = {item["name"] for item in skills}
+    for group in dict.fromkeys([*ROLE_PACKS[role], *(name for name in profiles if name in PROFILES)]):
+        if group not in declared:
+            rows.append(dict(scope="profiles", field="profiles",
+                             reason=f"role {role} requires profile {group}"))
+            continue
+        missing = [name for name in PROFILES[group] if name not in listed_names]
+        if missing:
+            rows.append(dict(scope="skills", field="skills", profile=group,
+                             reason=f"profile {group} requires skills {missing}"))
+    return rows
+
+
+def require_role_pack_consistency(data):
+    """The compiler never emits a manifest that contradicts itself."""
+    rows = role_pack_inconsistencies(data)
+    require(not rows, "inconsistent role pack: " + "; ".join(
+        f"{row.get('name') or row['scope']}: {row['reason']}" for row in rows))
+    return data
+
+
 def unique_keys(pairs):
     data = dict(pairs)
     require(len(data) == len(pairs), "duplicate JSON keys in role pack")
@@ -319,20 +505,21 @@ def load_role_pack(file):
     return validate_role_pack(data)
 
 
-def role_pack_allowed(role, name):
+def role_pack_allowed(role, name, profiles=None):
     if role == "pmo":
-        return name in role_pack_names(role)
+        return name in role_pack_names(role, profiles)
     # A non-PMO pack never carries PMO skills, whatever path or profile they claim.
-    return name in role_pack_names(role) and name not in role_pack_names("pmo")
+    return name in role_pack_names(role, profiles) and name not in role_pack_names("pmo", profiles)
 
 
-def role_pack_skill_profile(role, name):
+def role_pack_skill_profile(role, name, profiles=None):
     """Profile a role pack must declare for an authorized skill name."""
+    table = PROFILES if profiles is None else profiles
     for group in ROLE_PACKS[role]:
-        if name in PROFILES[group]:
+        if name in table.get(group, ()):
             return group
     if role == "pmo" and name == PMO_OPTIONAL_SKILL[0]:
-        return "governance"
+        return PMO_GROUP
     return None
 
 
@@ -347,6 +534,8 @@ def diff_role_pack(expected, actual):
     else:
         actual = validate_role_pack(actual)
     require(actual["role"] == role, f"role mismatch: expected {role}, actual {actual['role']}")
+    # Both sides are authorized against the same registry, whatever carrier the actual side uses.
+    registry = role_pack_registry()
 
     def index(skills):
         rows = {}
@@ -361,7 +550,7 @@ def diff_role_pack(expected, actual):
                 differences["duplicate_name"].append(dict(side=side, name=name, count=len(rows)))
     wanted, found = index(expected["skills"]), index(actual["skills"])
     reported = set()
-    allowed_profiles = set(ROLE_PACKS[role])
+    allowed_profiles = role_pack_allowed_profiles(role)
     # Top-level profiles and every skill's declared profile are authorized per role, on both sides.
     for side, manifest in (("expected", expected), ("actual", actual)):
         for profile in manifest["profiles"]:
@@ -373,11 +562,11 @@ def diff_role_pack(expected, actual):
     for side, rows_by_name in (("expected", wanted), ("actual", found)):
         seen_profiles = set()
         for name, rows in sorted(rows_by_name.items()):
-            if not role_pack_allowed(role, name):
+            if not role_pack_allowed(role, name, registry):
                 differences["unauthorized_resource"].append(dict(side=side, name=name, path=rows[0]["path"], role=role))
                 reported.add(name)
                 continue
-            registered = role_pack_skill_profile(role, name)
+            registered = role_pack_skill_profile(role, name, registry)
             for row in rows:
                 profile = row["profile"]
                 if (profile in allowed_profiles and profile == registered) or (name, profile) in seen_profiles:
@@ -388,11 +577,11 @@ def diff_role_pack(expected, actual):
                 differences["unauthorized_resource"].append(dict(
                     side=side, scope="skills", name=name, profile=profile, role=role, reason=reason))
     for name, rows in sorted(found.items()):
-        if role_pack_allowed(role, name) and name not in wanted:
+        if role_pack_allowed(role, name, registry) and name not in wanted:
             differences["added"].append(dict(name=name, path=rows[0]["path"]))
             reported.add(name)
     for name in sorted(set(wanted) - set(found)):
-        if role_pack_allowed(role, name):
+        if role_pack_allowed(role, name, registry):
             differences["removed"].append(dict(name=name, path=wanted[name][0]["path"]))
             reported.add(name)
     for name in sorted(set(wanted) & set(found)):
@@ -408,6 +597,11 @@ def diff_role_pack(expected, actual):
         if before["status"] != after["status"] and PMO_OPTIONAL_SKILL[0] not in reported:
             kind = "added" if after["status"] == "present" else "removed"
             differences[kind].append(dict(name=PMO_OPTIONAL_SKILL[0], path=PMO_OPTIONAL_SKILL[1]))
+    # A manifest that contradicts itself is drift, never a silent alignment and never a refusal
+    # that would hide the field-level differences above.
+    for side, manifest in (("expected", expected), ("actual", actual)):
+        for row in role_pack_inconsistencies(manifest):
+            differences["drifted"].append(dict(side=side, **row))
     # The canonical restrictions cannot be overridden by the baseline; extra baseline ones add to them.
     required = dict(ROLE_PACK_RESTRICTIONS[role])
     for item in expected["manualRestrictions"]:
@@ -446,7 +640,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--skill", action="append", help="repeat a canonical skill name for a union")
-    selection.add_argument("--profile", action="append", choices=PROFILES, help="repeat for a union, default all")
+    selection.add_argument("--profile", action="append", choices=[*PROFILES, PMO_GROUP],
+                           help="repeat for a union, default all; pmo exists only while the root carries that skill")
     parser.add_argument("--installed", type=Path, help="compare selected versions with this flat directory")
     parser.add_argument("--exact", action="store_true", help="also reject unselected entries from this catalog")
     role_pack = parser.add_mutually_exclusive_group()
